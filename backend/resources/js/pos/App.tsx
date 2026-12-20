@@ -13,6 +13,7 @@ import { AdminAssignmentsScreen } from './screens/AdminAssignmentsScreen';
 import { AdminBranchesScreen } from './screens/AdminBranchesScreen';
 import { AdminCatalogImportScreen } from './screens/AdminCatalogImportScreen';
 import { AdminProductsScreen } from './screens/AdminProductsScreen';
+import { AdminQrIncidentsScreen } from './screens/AdminQrIncidentsScreen';
 import { AdminRegistersScreen } from './screens/AdminRegistersScreen';
 import { AdminUsersScreen } from './screens/AdminUsersScreen';
 import { BranchCatalogScreen } from './screens/BranchCatalogScreen';
@@ -35,6 +36,7 @@ import { readPendingSale } from './utils/pendingSale';
 const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
   'admin-catalog-imports',
+  'admin-qr-incidents',
   'admin-users',
   'admin-assignments',
   'admin-branches',
@@ -353,6 +355,10 @@ export function App() {
 
           {activeScreen === 'admin-catalog-imports' && (
             <AdminCatalogImportScreen user={user} />
+          )}
+
+          {activeScreen === 'admin-qr-incidents' && (
+            <AdminQrIncidentsScreen user={user} />
           )}
 
           {activeScreen === 'admin-reports' && (

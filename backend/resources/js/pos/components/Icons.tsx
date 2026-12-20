@@ -257,3 +257,27 @@ export function ShieldIcon({ size = 19 }: IconProps) {
     </svg>
   );
 }
+
+export function SidebarCollapseIcon({
+  size = 18,
+  collapsed = false,
+}: IconProps & { collapsed?: boolean }) {
+  return (
+    <svg {...baseProps(size)}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16" />
+      {collapsed ? <path d="m13 9 3 3-3 3" /> : <path d="m15 9-3 3 3 3" />}
+    </svg>
+  );
+}
+
+export function QrCodeIcon({ size = 19 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <path d="M14 14h3v3h-3zM18 18h3v3h-3zM18 14h3M14 18v3" />
+    </svg>
+  );
+}

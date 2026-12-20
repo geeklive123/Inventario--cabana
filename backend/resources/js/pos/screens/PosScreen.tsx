@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  cancelPreparedQrAttempt,
+  checkQrAttempt,
   createCashSale,
+  createQrAttempt,
   findBranchProductByExactSku,
+  generateQrAttempt,
   getCurrentRegisterSession,
+  getQrAttemptImageUrl,
   getSaleDetail,
   listAssignedBranches,
   listBranchCatalogProducts,
   listRegisterSessionSales,
+  listSessionQrAttempts,
   quotePosItems,
 } from '../api/client';
 import { ApiError } from '../api/errors';
@@ -19,20 +25,26 @@ import {
   CheckCircleIcon,
   ImageIcon,
   LinkBranchIcon,
+  QrCodeIcon,
   RefreshIcon,
   RegisterIcon,
   SearchIcon,
 } from '../components/Icons';
 import { ProductAvailabilityBadge } from '../components/ProductBadges';
+import { QrPaymentModal } from '../components/QrPaymentModal';
 import { SaleDetailModal } from '../components/SaleDetailModal';
 import type {
   AppScreen,
   Branch,
   BranchCatalogProduct,
+  CreateQrAttemptPayload,
   CreateSalePayload,
   CreateSaleResponse,
   MeResponse,
   ProductPresentation,
+  QrAttemptRecord,
+  QrAttemptSnapshotLine,
+  QrAttemptStatus,
   QuoteResponse,
   RegisterSessionDetail,
   SaleDetailResponse,
@@ -78,6 +90,32 @@ export interface UncertainPosSaleState {
   errorMessage: string;
 }
 
+interface ActiveQrAttemptState {
+  publicId: string;
+  status: QrAttemptStatus;
+  totalCents: number;
+  currency: string;
+  linesSummary: string;
+  lockedLines: QrAttemptSnapshotLine[];
+  imageAvailable: boolean;
+  expiresAt: string | null;
+  isRecovered: boolean;
+  communicationError: string | null;
+  issueCode: string | null;
+  bankPaymentConfirmed: boolean;
+  bankReportedPaid: boolean;
+  saleId: number | null;
+}
+
+function extractSnapshotLines(
+  snapshot: QrAttemptRecord['cart_snapshot'],
+): QrAttemptSnapshotLine[] {
+  if (!snapshot) return [];
+  if (Array.isArray(snapshot)) return snapshot;
+  if (Array.isArray(snapshot.lines)) return snapshot.lines;
+  return [];
+}
+
 interface PosScreenProps {
   user: MeResponse;
   workstation: SelectedWorkstation | null;
@@ -86,6 +124,12 @@ interface PosScreenProps {
   uncertainSale: UncertainPosSaleState | null;
   onChangeUncertainSale: (next: UncertainPosSaleState | null) => void;
   recoveryError?: string | null;
+  /**
+   * Mantiene deshabilitado el cobro QR en la aplicación normal (default: false)
+   * hasta integrar el backend QR correspondiente. Solo se habilita explícitamente
+   * en suites de pruebas aisladas.
+   */
+  qrCheckoutEnabled?: boolean;
 }
 
 function defaultPresentation(p: BranchCatalogProduct): ProductPresentation | null {
@@ -117,6 +161,7 @@ export function PosScreen({
   uncertainSale,
   onChangeUncertainSale,
   recoveryError,
+  qrCheckoutEnabled = false,
 }: PosScreenProps) {
   const isAdmin = user.role === 'admin';
 
@@ -140,7 +185,9 @@ export function PosScreen({
   const [skuError, setSkuError] = useState<string | null>(null);
   const [skuInfo, setSkuInfo] = useState<string | null>(null);
   const skuInputRef = useRef<HTMLInputElement | null>(null);
+  const manualSearchRef = useRef<HTMLInputElement | null>(null);
   const receivedInputRef = useRef<HTMLInputElement | null>(null);
+  const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Buscador auxiliar de catálogo de sucursal e imágenes de referencia
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -194,6 +241,36 @@ export function PosScreen({
     (CreateSaleResponse & { replayed: boolean; quotedTotalBeforeSale: number | null }) | null
   >(null);
   const [inspectedSaleDetail, setInspectedSaleDetail] = useState<SaleDetailResponse | null>(null);
+
+  // ==================== ESTADO DE COBRO QR (UI-09 — CONTRATO INTEGRACION_FRONTEND_QR.md) ====================
+  const [activeQrAttempt, setActiveQrAttempt] = useState<ActiveQrAttemptState | null>(null);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [qrGenerating, setQrGenerating] = useState(false);
+  const [qrChecking, setQrChecking] = useState(false);
+  const [qrCancelling, setQrCancelling] = useState(false);
+  const [qrNowMs, setQrNowMs] = useState<number>(() => Date.now());
+  const qrCreateSlotRef = useRef<PendingIdempotentSlot<CreateQrAttemptPayload> | null>(null);
+  const qrCancelSlotRef = useRef<PendingIdempotentSlot<{ attemptId: string }> | null>(null);
+  const qrCheckInFlightRef = useRef(false);
+
+  const hasActiveQrLock =
+    activeQrAttempt !== null &&
+    activeQrAttempt.status !== 'completed' &&
+    activeQrAttempt.status !== 'cancelled';
+
+  const qrIsExpired = useMemo(() => {
+    if (!activeQrAttempt?.expiresAt) return false;
+    const expMs = Date.parse(activeQrAttempt.expiresAt);
+    if (Number.isNaN(expMs)) return false;
+    return qrNowMs >= expMs;
+  }, [activeQrAttempt?.expiresAt, qrNowMs]);
+
+  useEffect(() => {
+    if (!activeQrAttempt?.expiresAt || !hasActiveQrLock) return;
+    setQrNowMs(Date.now());
+    const timer = window.setInterval(() => setQrNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeQrAttempt?.expiresAt, hasActiveQrLock]);
 
   const loadSessionForBranch = useCallback(
     async (branch: Branch) => {
@@ -306,28 +383,51 @@ export function PosScreen({
 
   useEffect(() => {
     function handlePosShortcuts(e: KeyboardEvent) {
-      if (e.key === 'Escape' && previewImage) {
-        e.preventDefault();
-        setPreviewImage(null);
-        skuInputRef.current?.focus();
-        return;
+      if (e.key === 'Escape') {
+        if (previewImage) {
+          e.preventDefault();
+          setPreviewImage(null);
+          skuInputRef.current?.focus();
+          return;
+        }
+        if (catalogOpen) {
+          e.preventDefault();
+          setCatalogOpen(false);
+          skuInputRef.current?.focus();
+          return;
+        }
       }
       if (saleUncertain || selling) return;
       if (e.key === 'F2') {
         e.preventDefault();
         skuInputRef.current?.focus();
         skuInputRef.current?.select();
+      } else if (e.key === 'F3') {
+        e.preventDefault();
+        setCatalogOpen(true);
+        window.setTimeout(() => {
+          manualSearchRef.current?.focus();
+          manualSearchRef.current?.select();
+        }, 0);
       } else if (e.key === 'F4') {
         if (receivedInputRef.current && !receivedInputRef.current.disabled) {
           e.preventDefault();
           receivedInputRef.current.focus();
           receivedInputRef.current.select();
         }
+      } else if (e.key === 'F8') {
+        if (quote) {
+          e.preventDefault();
+          setReceivedBs(centsToDecimalInput(quote.total_cents));
+          window.setTimeout(() => {
+            confirmBtnRef.current?.focus();
+          }, 0);
+        }
       }
     }
     window.addEventListener('keydown', handlePosShortcuts);
     return () => window.removeEventListener('keydown', handlePosShortcuts);
-  }, [previewImage, saleUncertain, selling]);
+  }, [catalogOpen, previewImage, quote, saleUncertain, selling]);
 
   // Recalcular cotización en el servidor cada vez que cambia el carrito (salvo cuando está bloqueado en estado incierto)
   const refreshServerQuote = useCallback(async (branchId: number, rows: PosCartRow[]) => {
@@ -370,10 +470,59 @@ export function PosScreen({
   }, []);
 
   useEffect(() => {
-    if (selectedBranchId !== null && !saleUncertain) {
+    if (selectedBranchId !== null && !saleUncertain && !hasActiveQrLock) {
       void refreshServerQuote(selectedBranchId, cart);
     }
-  }, [cart, refreshServerQuote, saleUncertain, selectedBranchId]);
+  }, [cart, hasActiveQrLock, refreshServerQuote, saleUncertain, selectedBranchId]);
+
+  // Recuperar automáticamente cualquier intento QR pendiente de la sesión activa (cuando el cobro QR está habilitado)
+  useEffect(() => {
+    if (!qrCheckoutEnabled || !currentSession) return;
+    let cancelled = false;
+    async function checkSessionPendingQr() {
+      if (!currentSession) return;
+      try {
+        const res = await listSessionQrAttempts(currentSession.id, 1, 10);
+        if (cancelled) return;
+        const unresolved = res.data.find((a) =>
+          ['prepared', 'generating', 'pending', 'unknown', 'review'].includes(a.status),
+        );
+        if (unresolved) {
+          const snapLines = extractSnapshotLines(unresolved.cart_snapshot);
+          const totalUnits = snapLines.reduce((acc, l) => acc + l.units, 0);
+          setActiveQrAttempt((prev) => {
+            if (prev && prev.publicId === unresolved.public_id) return prev;
+            return {
+              publicId: unresolved.public_id,
+              status: unresolved.status,
+              totalCents: unresolved.total_cents,
+              currency: unresolved.currency,
+              linesSummary:
+                snapLines.length > 0
+                  ? `${snapLines.length} ${snapLines.length === 1 ? 'línea' : 'líneas'} · ${totalUnits} u.`
+                  : 'Intento de sesión',
+              lockedLines: snapLines,
+              imageAvailable: unresolved.status === 'pending',
+              expiresAt: unresolved.expires_at ?? null,
+              isRecovered: true,
+              communicationError: null,
+              issueCode: unresolved.issue_code ?? null,
+              bankPaymentConfirmed: Boolean(unresolved.bank_payment_confirmed),
+              bankReportedPaid: Boolean(unresolved.bank_reported_paid),
+              saleId: unresolved.sale?.id ?? null,
+            };
+          });
+          setQrModalOpen(true);
+        }
+      } catch {
+        // Silencioso al cargar contexto si la ruta QR aún no está activa
+      }
+    }
+    void checkSessionPendingQr();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSession, qrCheckoutEnabled]);
 
   // Si se edita el precio o nombre de un producto en otra pestaña y se regresa al POS, recotizar automáticamente
   useEffect(() => {
@@ -425,7 +574,7 @@ export function PosScreen({
   }, [quote]);
 
   function handleSelectBranch(branch: Branch) {
-    if (saleUncertain || selling) return;
+    if (saleUncertain || selling || hasActiveQrLock) return;
     setSelectedBranchId(branch.id);
     setCart([]);
     setQuote(null);
@@ -438,7 +587,7 @@ export function PosScreen({
   }
 
   function addProductToCart(product: BranchCatalogProduct, quantityToAdd: number) {
-    if (saleUncertain || selling) return;
+    if (saleUncertain || selling || hasActiveQrLock) return;
     setSkuError(null);
     setSkuInfo(null);
     setSaleError(null);
@@ -598,7 +747,7 @@ export function PosScreen({
   }
 
   function updateRowQuantity(rowId: string, nextQuantity: number) {
-    if (saleUncertain || selling) return;
+    if (saleUncertain || selling || hasActiveQrLock) return;
     if (nextQuantity <= 0) {
       setCart((prev) => prev.filter((r) => r.rowId !== rowId));
       skuInputRef.current?.focus();
@@ -609,7 +758,7 @@ export function PosScreen({
   }
 
   function updateRowPresentation(row: PosCartRow, nextPres: ProductPresentation) {
-    if (saleUncertain || selling || row.presentation === nextPres) return;
+    if (saleUncertain || selling || hasActiveQrLock || row.presentation === nextPres) return;
     const targetRowId = `${row.sku}::${nextPres}`;
     setCart((prev) => {
       const duplicate = prev.find((r) => r.rowId === targetRowId);
@@ -638,9 +787,214 @@ export function PosScreen({
     return parsedReceivedCents - quote.total_cents;
   }, [parsedReceivedCents, quote]);
 
+  // ==================== COBRO QR CON IDEMPOTENCY-KEY Y BLOQUEO DE IMPORTE ====================
+  async function handleGenerateQrForAttempt(publicId: string) {
+    setQrGenerating(true);
+    try {
+      const gen = await generateQrAttempt(publicId);
+      setActiveQrAttempt((prev) =>
+        prev && prev.publicId === publicId
+          ? {
+              ...prev,
+              status: gen.status,
+              issueCode: gen.issue_code,
+              imageAvailable: gen.image_available,
+              communicationError: null,
+            }
+          : prev,
+      );
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'Error de comunicación al solicitar la emisión del código QR.';
+      setActiveQrAttempt((prev) =>
+        prev && prev.publicId === publicId
+          ? {
+              ...prev,
+              status:
+                err instanceof ApiError && err.status === 503
+                  ? prev.status
+                  : prev.status === 'prepared'
+                    ? 'unknown'
+                    : prev.status,
+              communicationError: msg,
+            }
+          : prev,
+      );
+    } finally {
+      setQrGenerating(false);
+    }
+  }
+
+  async function handleStartQrCheckout() {
+    if (!qrCheckoutEnabled || !activeBranch || selling || saleUncertain) return;
+    if (activeQrAttempt && hasActiveQrLock) {
+      setQrModalOpen(true);
+      return;
+    }
+    if (!currentSession) {
+      setSaleError('Debes tener una sesión de caja abierta para iniciar un cobro QR.');
+      return;
+    }
+    if (cart.length === 0 || !quote || stockShortageLines.length > 0) {
+      setSaleError('Agrega productos con stock válido y espera la cotización del servidor.');
+      return;
+    }
+
+    setSaleError(null);
+    const payload: CreateQrAttemptPayload = {
+      session_id: currentSession.id,
+      items: cart.map((r) => ({
+        sku: r.sku,
+        presentation: r.presentation,
+        quantity: r.quantity,
+      })),
+    };
+
+    const slot = resolveIdempotentSlot(qrCreateSlotRef.current, 'qr-attempt', payload, 'qra');
+    qrCreateSlotRef.current = slot;
+
+    setQrGenerating(true);
+    try {
+      const { data: created } = await createQrAttempt(slot.payload, slot.key);
+      const lockedLines: QrAttemptSnapshotLine[] = quote.lines.map((l) => ({
+        product_id: l.product_id,
+        sku: l.sku,
+        name: l.name,
+        units: l.units,
+        unit_price_cents: l.unit_price_cents,
+        subtotal_cents: l.subtotal_cents,
+      }));
+      const summaryText = `${cart.length} ${cart.length === 1 ? 'línea' : 'líneas'} · ${totalQuotedUnits} u.`;
+
+      setActiveQrAttempt({
+        publicId: created.id,
+        status: created.status,
+        totalCents: created.total_cents,
+        currency: created.currency,
+        linesSummary: summaryText,
+        lockedLines,
+        imageAvailable: false,
+        expiresAt: null,
+        isRecovered: false,
+        communicationError: null,
+        issueCode: null,
+        bankPaymentConfirmed: false,
+        bankReportedPaid: false,
+        saleId: null,
+      });
+      setQrModalOpen(true);
+      await handleGenerateQrForAttempt(created.id);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setSaleError(err.message);
+      } else {
+        setSaleError('No fue posible preparar el intento de cobro QR en el servidor.');
+      }
+      setQrGenerating(false);
+    }
+  }
+
+  async function handleCheckQrStatus() {
+    if (!activeQrAttempt || qrCheckInFlightRef.current) return;
+    qrCheckInFlightRef.current = true;
+    setQrChecking(true);
+    const targetId = activeQrAttempt.publicId;
+    try {
+      const res = await checkQrAttempt(targetId);
+      setActiveQrAttempt((prev) =>
+        prev && prev.publicId === targetId
+          ? {
+              ...prev,
+              status: res.status,
+              issueCode: res.issue_code,
+              bankPaymentConfirmed: res.bank_payment_confirmed,
+              bankReportedPaid: res.bank_reported_paid,
+              saleId: res.sale_id,
+              communicationError: null,
+            }
+          : prev,
+      );
+      if (res.status === 'completed' && res.sale_id !== null && activeBranch) {
+        qrCreateSlotRef.current = null;
+        await loadSessionForBranch(activeBranch);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.status === 429
+            ? 'Consulta demasiado frecuente (429). Espera unos segundos antes de volver a verificar.'
+            : err.message
+          : 'Error de comunicación con el servidor. El intento QR continúa protegido.';
+      setActiveQrAttempt((prev) =>
+        prev && prev.publicId === targetId
+          ? {
+              ...prev,
+              communicationError: msg,
+            }
+          : prev,
+      );
+    } finally {
+      qrCheckInFlightRef.current = false;
+      setQrChecking(false);
+    }
+  }
+
+  async function handleCancelPreparedQr() {
+    if (!activeQrAttempt || activeQrAttempt.status !== 'prepared' || qrCancelling) return;
+    const targetId = activeQrAttempt.publicId;
+    const slot = resolveIdempotentSlot(
+      qrCancelSlotRef.current,
+      'qr-cancel-prepared',
+      { attemptId: targetId },
+      'qrc',
+    );
+    qrCancelSlotRef.current = slot;
+
+    setQrCancelling(true);
+    try {
+      const { data: res } = await cancelPreparedQrAttempt(targetId, slot.key);
+      qrCancelSlotRef.current = null;
+      qrCreateSlotRef.current = null;
+      setActiveQrAttempt((prev) =>
+        prev && prev.publicId === targetId
+          ? { ...prev, status: res.status, communicationError: null }
+          : prev,
+      );
+    } catch (err) {
+      const msg =
+        err instanceof ApiError ? err.message : 'No fue posible cancelar el intento preparado.';
+      setActiveQrAttempt((prev) =>
+        prev && prev.publicId === targetId ? { ...prev, communicationError: msg } : prev,
+      );
+    } finally {
+      setQrCancelling(false);
+    }
+  }
+
+  function handleFinishCompletedOrCancelledQr() {
+    if (!activeQrAttempt) return;
+    const wasCompleted =
+      activeQrAttempt.status === 'completed' && activeQrAttempt.saleId !== null;
+    const wasCancelled = activeQrAttempt.status === 'cancelled';
+    if (!wasCompleted && !wasCancelled) return;
+
+    setQrModalOpen(false);
+    setActiveQrAttempt(null);
+    qrCreateSlotRef.current = null;
+    qrCancelSlotRef.current = null;
+    if (wasCompleted) {
+      setCart([]);
+      setQuote(null);
+      setReceivedBs('');
+    }
+    skuInputRef.current?.focus();
+  }
+
   // ==================== COBRO EN EFECTIVO CON IDEMPOTENCY-KEY ====================
   async function submitCashCheckout(useLockedSlot = false) {
-    if (!activeBranch || selling) return;
+    if (!activeBranch || selling || hasActiveQrLock) return;
     if (recoveryError) { setSaleError(recoveryError); return; }
 
     setSaleError(null);
@@ -819,6 +1173,9 @@ export function PosScreen({
       <div className="mj-page-header mj-pos-topbar">
         <div className="mj-pos-topbar-title">
           <h1 className="mj-page-title">Punto de Venta (POS)</h1>
+          <span className="mj-pos-cashier-chip">
+            {isAdmin ? 'Admin' : 'Cajera'}: {user.name}
+          </span>
           {!loadingContext && branches.length > 0 && (
             currentSession ? (
               <span className="mj-pos-session-chip is-open">
@@ -1052,7 +1409,7 @@ export function PosScreen({
                       placeholder="Escanea SKU exacto o escribe código parcial / nombre y presiona Enter..."
                       value={skuInput}
                       onChange={(e) => setSkuInput(e.target.value)}
-                      disabled={addingSku || saleUncertain || selling}
+                      disabled={addingSku || saleUncertain || selling || hasActiveQrLock}
                     />
                   </div>
 
@@ -1069,14 +1426,14 @@ export function PosScreen({
                       className="mj-input"
                       value={addQtyInput}
                       onChange={(e) => setAddQtyInput(e.target.value)}
-                      disabled={addingSku || saleUncertain || selling}
+                      disabled={addingSku || saleUncertain || selling || hasActiveQrLock}
                     />
                   </div>
 
                   <button
                     type="submit"
                     className="mj-btn mj-btn-primary"
-                    disabled={addingSku || saleUncertain || selling}
+                    disabled={addingSku || saleUncertain || selling || hasActiveQrLock}
                   >
                     {addingSku ? 'Agregando...' : 'Agregar al carrito'}
                   </button>
@@ -1084,13 +1441,39 @@ export function PosScreen({
                   <button
                     type="button"
                     className="mj-btn mj-btn-secondary"
-                    onClick={() => setCatalogOpen((v) => !v)}
+                    onClick={() => {
+                      setCatalogOpen((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          window.setTimeout(() => manualSearchRef.current?.focus(), 0);
+                        }
+                        return next;
+                      });
+                    }}
                     disabled={saleUncertain || selling}
                   >
                     <SearchIcon size={15} />
                     <span>{catalogOpen ? 'Ocultar catálogo' : 'Catálogo'}</span>
                   </button>
                 </form>
+
+                <div className="mj-pos-shortcuts-bar" aria-label="Atajos de teclado del punto de venta">
+                  <span>
+                    <kbd>F2</kbd> Escáner SKU
+                  </span>
+                  <span>
+                    <kbd>F3</kbd> Buscar nombre/código
+                  </span>
+                  <span>
+                    <kbd>F4</kbd> Efectivo recibido
+                  </span>
+                  <span>
+                    <kbd>F8</kbd> Monto exacto
+                  </span>
+                  <span>
+                    <kbd>Esc</kbd> Volver a escáner
+                  </span>
+                </div>
 
                 {/* BUSCADOR AUXILIAR DE CATÁLOGO */}
                 {catalogOpen && (
@@ -1100,6 +1483,8 @@ export function PosScreen({
                       style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}
                     >
                       <input
+                        ref={manualSearchRef}
+                        id="pos-manual-search-input"
                         type="search"
                         className="mj-input"
                         style={{ flex: '1 1 200px' }}
@@ -1280,7 +1665,7 @@ export function PosScreen({
                           setCart([]);
                           skuInputRef.current?.focus();
                         }}
-                        disabled={saleUncertain || selling}
+                        disabled={saleUncertain || selling || hasActiveQrLock}
                       >
                         Vaciar carrito
                       </button>
@@ -1482,7 +1867,7 @@ export function PosScreen({
                                       onClick={() =>
                                         updateRowQuantity(row.rowId, row.quantity - 1)
                                       }
-                                      disabled={saleUncertain || selling}
+                                      disabled={saleUncertain || selling || hasActiveQrLock}
                                     >
                                       −
                                     </button>
@@ -1498,7 +1883,7 @@ export function PosScreen({
                                           updateRowQuantity(row.rowId, val);
                                         }
                                       }}
-                                      disabled={saleUncertain || selling}
+                                      disabled={saleUncertain || selling || hasActiveQrLock}
                                     />
                                     <button
                                       type="button"
@@ -1506,7 +1891,7 @@ export function PosScreen({
                                       onClick={() =>
                                         updateRowQuantity(row.rowId, row.quantity + 1)
                                       }
-                                      disabled={saleUncertain || selling}
+                                      disabled={saleUncertain || selling || hasActiveQrLock}
                                     >
                                       +
                                     </button>
@@ -1567,7 +1952,7 @@ export function PosScreen({
                                     type="button"
                                     className="mj-btn mj-btn-ghost mj-btn-sm"
                                     onClick={() => updateRowQuantity(row.rowId, 0)}
-                                    disabled={saleUncertain || selling}
+                                    disabled={saleUncertain || selling || hasActiveQrLock}
                                   >
                                     Quitar
                                   </button>
@@ -1601,7 +1986,7 @@ export function PosScreen({
                 </div>
               </div>
 
-              {/* MÉTODO DE PAGO (Efectivo activo, QR claramente identificado como no disponible) */}
+              {/* MÉTODO DE PAGO (Efectivo activo; QR deshabilitado en app normal hasta integración backend) */}
               <div style={{ marginBottom: 12 }}>
                 <div className="mj-label" style={{ marginBottom: 6 }}>
                   Método de pago
@@ -1610,22 +1995,74 @@ export function PosScreen({
                   <button
                     type="button"
                     className="mj-pay-method-btn is-cash-active"
-                    aria-pressed="true"
+                    aria-pressed={!hasActiveQrLock}
+                    disabled={hasActiveQrLock}
                   >
                     <span className="mj-pay-method-title">Efectivo</span>
                     <span className="mj-pay-method-sub">Cobro inmediato en Bs.</span>
                   </button>
-                  <button
-                    type="button"
-                    className="mj-pay-method-btn is-qr-disabled"
-                    disabled
-                    title="Pago QR no disponible hasta completar la integración bancaria"
-                  >
-                    <span className="mj-pay-method-title">Pago QR (No disponible)</span>
-                    <span className="mj-pay-method-sub">Pendiente integración</span>
-                  </button>
+                  {qrCheckoutEnabled ? (
+                    <button
+                      type="button"
+                      className="mj-pay-method-btn is-qr-ready"
+                      onClick={() => void handleStartQrCheckout()}
+                      disabled={
+                        selling ||
+                        saleUncertain ||
+                        qrGenerating ||
+                        (!hasActiveQrLock &&
+                          (!currentSession ||
+                            quoting ||
+                            !quote ||
+                            cart.length === 0 ||
+                            stockShortageLines.length > 0))
+                      }
+                    >
+                      <span className="mj-pay-method-title">
+                        {hasActiveQrLock ? 'Ver cobro QR activo' : 'Cobro con QR'}
+                      </span>
+                      <span className="mj-pay-method-sub">
+                        {hasActiveQrLock
+                          ? `Intento ${activeQrAttempt?.publicId}`
+                          : 'Generar QR bancario'}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="mj-pay-method-btn is-qr-disabled"
+                      disabled
+                      title="Pago QR no disponible hasta completar la integración bancaria"
+                    >
+                      <span className="mj-pay-method-title">Pago QR (No disponible)</span>
+                      <span className="mj-pay-method-sub">Pendiente integración</span>
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {/* BANNER PERSISTENTE SI UN INTENTO QR PENDIENTE SE MINIMIZÓ (NUNCA SE ABANDONA EN SILENCIO) */}
+              {hasActiveQrLock && activeQrAttempt && !qrModalOpen && (
+                <div className="mj-qr-locked-banner" role="alert">
+                  <div style={{ fontWeight: 800, marginBottom: 4 }}>
+                    Intento de cobro QR pendiente ({activeQrAttempt.publicId})
+                  </div>
+                  <div style={{ marginBottom: 8 }}>
+                    Importe bloqueado:{' '}
+                    <strong>{formatCentsToBolivianos(activeQrAttempt.totalCents)}</strong> · Estado:{' '}
+                    <strong>{activeQrAttempt.status}</strong>. El carrito permanece bloqueado hasta
+                    verificar o resolver este intento.
+                  </div>
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn-primary mj-btn-sm mj-btn-block"
+                    onClick={() => setQrModalOpen(true)}
+                  >
+                    <QrCodeIcon size={16} />
+                    <span>Abrir ventana de cobro QR</span>
+                  </button>
+                </div>
+              )}
 
               {/* CAJA DE RECUPERACIÓN ANTE RESPUESTA INCIERTA DE RED */}
               {saleUncertain && uncertainSale ? (
@@ -1818,7 +2255,7 @@ export function PosScreen({
                       placeholder="0.00"
                       value={receivedBs}
                       onChange={(e) => setReceivedBs(e.target.value)}
-                      disabled={selling || saleUncertain || !quote}
+                      disabled={selling || saleUncertain || hasActiveQrLock || !quote}
                       required
                     />
 
@@ -1847,33 +2284,45 @@ export function PosScreen({
                     )}
                   </div>
 
-                  {/* PREVISUALIZACIÓN DE CAMBIO */}
-                  <div
-                    className={`mj-pos-change-box ${
-                      estimatedChangeCents === null
-                        ? ''
-                        : estimatedChangeCents < 0
-                          ? 'is-short'
-                          : 'is-ready'
-                    }`}
-                  >
-                    <span className="mj-pos-change-label">Cambio a entregar</span>
-                    <span className="mj-pos-change-value">
-                      {estimatedChangeCents === null
-                        ? 'Bs. 0.00'
-                        : estimatedChangeCents < 0
-                          ? `Faltan ${formatCentsToBolivianos(Math.abs(estimatedChangeCents))}`
-                          : formatCentsToBolivianos(estimatedChangeCents)}
-                    </span>
+                  {/* RESUMEN DE EFECTIVO RECIBIDO Y CAMBIO A ENTREGAR */}
+                  <div className="mj-pos-cash-summary">
+                    <div className="mj-pos-cash-summary-row">
+                      <span>Efectivo recibido</span>
+                      <strong>
+                        {parsedReceivedCents !== null
+                          ? formatCentsToBolivianos(parsedReceivedCents)
+                          : 'Bs. 0.00'}
+                      </strong>
+                    </div>
+                    <div
+                      className={`mj-pos-change-box ${
+                        estimatedChangeCents === null
+                          ? ''
+                          : estimatedChangeCents < 0
+                            ? 'is-short'
+                            : 'is-ready'
+                      }`}
+                    >
+                      <span className="mj-pos-change-label">Cambio a entregar</span>
+                      <span className="mj-pos-change-value">
+                        {estimatedChangeCents === null
+                          ? 'Bs. 0.00'
+                          : estimatedChangeCents < 0
+                            ? `Faltan ${formatCentsToBolivianos(Math.abs(estimatedChangeCents))}`
+                            : formatCentsToBolivianos(estimatedChangeCents)}
+                      </span>
+                    </div>
                   </div>
 
                   <button
+                    ref={confirmBtnRef}
                     type="submit"
                     className="mj-btn mj-btn-primary mj-btn-block"
                     style={{ minHeight: 46, fontSize: 15 }}
                     disabled={
                       selling ||
                       saleUncertain ||
+                      hasActiveQrLock ||
                       quoting ||
                       !quote ||
                       cart.length === 0 ||
@@ -1896,6 +2345,54 @@ export function PosScreen({
         sale={inspectedSaleDetail}
         onClose={() => setInspectedSaleDetail(null)}
       />
+
+      {activeQrAttempt && (
+        <QrPaymentModal
+          open={qrModalOpen}
+          publicId={activeQrAttempt.publicId}
+          status={activeQrAttempt.status}
+          totalCents={activeQrAttempt.totalCents}
+          currency={activeQrAttempt.currency}
+          cashierName={user.name}
+          registerLabel={
+            currentSession
+              ? `${currentSession.register_name} · Sesión #${currentSession.id}`
+              : activeBranch?.name ?? 'Caja activa'
+          }
+          linesSummary={activeQrAttempt.linesSummary}
+          lockedLines={activeQrAttempt.lockedLines}
+          imageUrl={
+            activeQrAttempt.imageAvailable
+              ? getQrAttemptImageUrl(activeQrAttempt.publicId)
+              : null
+          }
+          imageAvailable={activeQrAttempt.imageAvailable}
+          checking={qrChecking}
+          generating={qrGenerating}
+          cancelling={qrCancelling}
+          isExpired={qrIsExpired}
+          isRecovered={activeQrAttempt.isRecovered}
+          communicationError={activeQrAttempt.communicationError}
+          issueCode={activeQrAttempt.issueCode}
+          bankPaymentConfirmed={activeQrAttempt.bankPaymentConfirmed}
+          bankReportedPaid={activeQrAttempt.bankReportedPaid}
+          saleId={activeQrAttempt.saleId}
+          onCheckNow={() => void handleCheckQrStatus()}
+          onGenerate={
+            activeQrAttempt.status === 'prepared'
+              ? () => void handleGenerateQrForAttempt(activeQrAttempt.publicId)
+              : undefined
+          }
+          onCancelPrepared={
+            activeQrAttempt.status === 'prepared'
+              ? () => void handleCancelPreparedQr()
+              : undefined
+          }
+          onMinimizeLocked={() => setQrModalOpen(false)}
+          onFinishCompleted={handleFinishCompletedOrCancelledQr}
+          onViewSaleDetail={(saleId) => void handleOpenSaleLines(saleId)}
+        />
+      )}
 
       {previewImage && (
         <div

@@ -179,10 +179,58 @@ Dentro de **Administración → Productos** (`AdminProductsScreen.tsx`, exclusiv
 - Reemplazada la marca visible antigua por **Importadora Cabana** en texto tipográfico limpio provisional (`BrandLogo.tsx`), sin iconos inventados ni formas deformadas.
 - Integrada la tarjeta única centrada en `LoginScreen.tsx` sobre `#F4F6F9` con borde superior `#00A9E8` y micro-acento `#FFE000`, conteniendo únicamente marca, `Correo electrónico`, `Contraseña` y botón `Ingresar` (`#007EBA`), ocultando los chips de cuentas demo sin alterar usuarios de prueba ni autenticación/CSRF.
 
-### Fase 02 — Panel Principal, Menú Lateral y Punto de Venta (Integrado y verificado en `:8085`)
-- **Menú lateral (`AppShell.tsx`, `232 px`):** fondo `#263746`, navegación mediante iconos y etiquetas sencillas según permisos (`admin` vs. `cashier`), estado en vivo de caja (`● Caja abierta · Sesión #...`, `Caja cerrada` o `Sin caja activa`) y alerta de cobro incierto sin estilos fijos en línea.
-- **Panel principal (`DashboardScreen.tsx`):** fondo `#F4F6F9`, tarjetas blancas `#FFFFFF` con datos exclusivamente reales devueltos por la API (responsable en turno, caja activa y su estado, conteo real de cajas libres/abiertas de la sucursal asignada, y conteo de personal/sucursales para administradores), eliminando toda mención a sprints y jerga técnica.
-- **Punto de Venta (`PosScreen.tsx`):**
-  - Priorización del campo **Código SKU exacto** con autoenfoque inicial, retorno automático de foco tras escanear/agregar/quitar/cobrar y atajos rápidos (`F2` lector SKU, `F4` efectivo recibido).
-  - Unificación del carrito y la cotización en **una sola tabla compacta** de ancho completo (`minmax(0, 1fr) 360px`) con columnas `SKU`, `Producto`, `Cantidad`, `Precio aplicado` (`Público (1–2 u.)` vs. `★ Mayorista (3+ u.)`), `Subtotal` y `Quitar`, optimizada para `1366 × 768` sin scroll innecesario.
-  - **Visor oscuro `#263746` de alto contraste** para `Total a cobrar` (`36px`, `#FFFFFF`, `tabular-nums`), selector de **Efectivo** activo, botón **`Pago QR (No disponible)`** explícitamente deshabilitado sin pagos QR ficticios, recuadro de `Cambio a entregar` y conservación íntegra de `Idempotency-Key` y `pendingSale.ts`.
+### Fase 02 / UI-02 y UI-03 — Panel Principal Plegable y Punto de Venta para 6 Cajeras Simultáneas (Rama `feature/ui-cabana`, verificado en `:8086`)
+- **Menú lateral compacto y plegable (`AppShell.tsx`, `232 px` ↔ `64 px`):**
+  - Fondo `#263746` con micro-acento superior `#FFE000`, botón de plegado/expansión (`Plegar menú lateral` / `Expandir menú lateral`) que amplía el área útil del carrito en monitores `1366 × 768` sin escribir en `localStorage`/`sessionStorage`.
+  - Navegación filtrada según rol (`Operación` para todo el personal; `Administración` exclusivo de `admin`) e indicador permanente de sucursal, caja activa y sesión (`● Caja abierta · Sesión #...`, `Caja cerrada` o `Sin caja activa`).
+- **Panel principal (`DashboardScreen.tsx`):**
+  - Fondo `#F4F6F9` y tarjetas blancas `#FFFFFF` alimentadas exclusivamente por la API existente: **Usuario en sesión**, **Sucursal asignada**, **Caja y estado de sesión**, **Cajas simultáneas** (`libres · abiertas`), barra de **Accesos rápidos** directos a Ventas (POS), Catálogo de productos, Control de inventario y Cajas y turnos, y monitor visual en vivo de todas las cajas de la sucursal (`Tu turno`, `Ocupada en turno`, `Disponible`), sin textos de sprints ni jerga técnica.
+- **Punto de Venta para operación simultánea (`PosScreen.tsx`):**
+  - **Identificación inequívoca por terminal:** muestra en la cabecera la cajera activa (`Cajera: ...`) junto a la caja, número de sesión y efectivo esperado en turno.
+  - **Escaneo prioritario + búsqueda manual con miniaturas:** campo principal de escaneo SKU con retorno automático de foco, búsqueda automática de coincidencias parciales por código/nombre cuando un código no coincide como SKU exacto, miniaturas reales de producto con zoom centrado por clic tanto en resultados como en el carrito, y recotización automática al volver a la pestaña o refrescar caja.
+  - **Operación ágil por teclado:** `F2` (escáner SKU), `F3` (buscar por nombre o código), `F4` (efectivo recibido), `F8` (cargar monto exacto) y `Esc` (cerrar modal o buscador y volver al escáner).
+  - **Panel de cobro de alto contraste:** visor `#263746` con `Total a cobrar` grande (`36px`, `Bs.`), botón **Efectivo** activo, botón **`Pago QR (No disponible)`** visible y deshabilitado hasta completar el backend QR, desglose claro de **Efectivo recibido** y **Cambio a entregar**, y recuperación íntegra de ventas pendientes (`Idempotency-Key` + `pendingSale.ts`).
+
+### Fase UI-09 — Diseño de la Interfaz de Cobro QR e Incidencias Administrativas (Rama `feature/ui-cabana`, componentes y pruebas aisladas)
+- **Alineación estricta con `INTEGRACION_FRONTEND_QR.md` y `CONTRATO_API.md`:**
+  - Clientes API y tipos listos para `POST /api/qr-attempts` (`Idempotency-Key`), `POST /api/qr-attempts/{id}/generate`, `GET /api/qr-attempts/{id}/image` (privada, sin caché pública), `POST /api/qr-attempts/{id}/check`, `POST /api/qr-attempts/{id}/cancel` (`prepared`), `GET /api/register-sessions/{session}/qr-attempts`, y rutas administrativas `GET /api/admin/branches/{branch}/qr-incidents`, `GET /api/admin/qr-incidents/{id}` y `POST /api/admin/qr-incidents/{id}/retry` (`{ reason }`).
+- **Bloqueo de seguridad en aplicación normal:**
+  - `PosScreen` mantiene `qrCheckoutEnabled = false` por defecto, conservando **`Pago QR (No disponible)`** deshabilitado en operación normal y sin servicios bancarios reales ni ventas ficticias hasta coordinar la integración con `feature/qr-backend`.
+- **Ventana centrada de cobro QR (`QrPaymentModal.tsx`):**
+  - Visor `#263746` con **Total a cobrar grande e importe bloqueado**, bloqueo completo del carrito mientras exista un intento activo, prohibición absoluta de confirmación manual por la cajera, estado de espera con imagen QR, estado de verificación, confirmación exitosa exclusiva con `sale_id` del servidor, retención segura ante error de comunicación, aviso de QR expirado sin reemisión ciega, banner de recuperación de intento pendiente y alerta crítica de **Pago bancario detectado con incidencia (`review`)** para impedir doble cobro.
+- **Vista administrativa de incidencias QR (`AdminQrIncidentsScreen.tsx`):**
+  - Tabla paginada de intentos `review` / `unknown` por sucursal, panel de evidencia bancaria (`bank_reported_paid`, `bank_payment_confirmed`, `reference_verified`), bitácora inmutable de eventos y formulario de reintento auditado con motivo obligatorio, además de laboratorio visual aislado disponible únicamente en entorno de pruebas / `?qr_preview=1` local.
+
+---
+
+## 6. Propuesta visual — Fase UI-04: Registro múltiple de productos estilo Excel (Pendiente de aprobación)
+
+> **Estado:** Propuesta visual de diseño únicamente (no implementada todavía hasta recibir aprobación).
+
+### Objetivo de experiencia
+Permitir al administrador dar de alta lotes de juguetes nuevos con la velocidad de una hoja de cálculo, sin abrir y cerrar modales uno por uno, reutilizando el endpoint validado `POST /api/admin/products` fila por fila con importes exactos en centavos enteros.
+
+### Estructura propuesta dentro de Administración → Productos
+1. **Conmutador de vista superior (pestañas limpias):**
+   - `Catálogo registrado` (tabla compacta actual con búsqueda, alertas de precios y edición).
+   - `Registro múltiple (tipo Excel)` (nueva cuadrícula editable de alta rápida).
+2. **Barra de herramientas de la hoja de captura:**
+   - Contador en vivo (`Filas listas para guardar`, `Filas vacías`, `Filas con observaciones`).
+   - Botones secundarios: `+ Agregar 5 filas`, `+ Agregar 10 filas`, `Limpiar filas guardadas`.
+   - Botón primario `#007EBA`: `Guardar productos válidos`.
+3. **Cuadrícula editable compacta (mínimo 10 filas iniciales, optimizada para `1366 × 768` y `1920 × 1080`):**
+   - Columnas con navegación por teclado (`Tab`, `Shift+Tab`, `Enter` baja a la siguiente fila, `Flechas` entre celdas y pegado directo `Ctrl+V` de rangos tabulados desde Excel):
+     1. `#` (número de fila + indicador de estado: `Vacía`, `Lista`, `Guardando...`, `✓ Guardado`, `⚠ Error`).
+     2. `SKU *` (texto íntegro en fuente monoespaciada, respetando ceros a la izquierda y alfanuméricos).
+     3. `Cód. fábrica` (opcional).
+     4. `Nombre del producto *`.
+     5. `Categoría` y `Marca`.
+     6. `Costo (Bs.)` (opcional, solo visible para admin).
+     7. `Público (Bs.) *` y `Mayorista (Bs.) *` (con alerta preventiva inmediata si `Mayorista > Público` o `< Costo`).
+     8. `Presentaciones` (casillas rápidas `Und` activa por defecto, `Doc`, `Caja` + `U/Caja` habilitado solo si `Caja` está marcada).
+     9. `URL Imagen` (opcional, con miniatura instantánea de verificación `28 × 28 px`).
+4. **Reglas de guardado seguro sin modificar backend:**
+   - Las filas completamente vacías se ignoran.
+   - Cada fila válida convierte `Bs.` a centavos enteros exactos (`parseBolivianosToCents`) y envía `POST /api/admin/products`.
+   - Si 9 filas son válidas y 1 fila devuelve `422` (por ejemplo SKU duplicado), las 9 filas válidas quedan marcadas `✓ Guardado` (bloqueadas para no duplicarse al reintentar) y únicamente la fila con error permanece editable resaltada en rojo suave con el mensaje exacto del servidor para corregirla y volver a pulsar `Guardar`.
+   - Recordatorio claro tras guardar: conforme a las reglas del backend, los productos nuevos nacen con stock `Sin configurar` hasta definir su modalidad (`Controlado` o `Ilimitado`) en **Inventario**.

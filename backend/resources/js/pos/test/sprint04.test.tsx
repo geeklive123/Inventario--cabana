@@ -237,6 +237,7 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
 
     await waitFor(() => {
       expect(screen.getByText('Punto de Venta (POS)')).toBeInTheDocument();
+      expect(screen.getByText(/Cajera: Cajera POS/i)).toBeInTheDocument();
       expect(screen.getByText(/Caja 1 · Sesión #88/i)).toBeInTheDocument();
     });
 

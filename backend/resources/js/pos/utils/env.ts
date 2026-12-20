@@ -20,3 +20,25 @@ export function isDevelopmentEnvironment(): boolean {
   }
   return Boolean(import.meta.env.DEV) && !import.meta.env.PROD;
 }
+
+/**
+ * Permite abrir el laboratorio visual de estados QR (con datos simulados claramente identificados
+ * y sin crear ventas ni alterar stock) exclusivamente en pruebas/desarrollo o en localhost con
+ * ?qr_preview=1 explícito. En producción siempre devuelve false.
+ */
+export function isLocalQrDesignPreviewEnabled(): boolean {
+  if (testDevModeOverride === false) {
+    return false;
+  }
+  if (isDevelopmentEnvironment()) {
+    return true;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const host = window.location.hostname;
+  if (host !== '127.0.0.1' && host !== 'localhost') {
+    return false;
+  }
+  return new URLSearchParams(window.location.search).get('qr_preview') === '1';
+}
