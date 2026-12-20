@@ -1,0 +1,687 @@
+export type UserRole = 'admin' | 'cashier';
+
+export interface AuthUser {
+  id: number;
+  name: string;
+  email?: string;
+  role: UserRole;
+}
+
+export interface MeResponse {
+  id: number;
+  name: string;
+  email: string;
+  role: UserRole;
+}
+
+export interface LoginResponse {
+  user: {
+    id: number;
+    name: string;
+    role: UserRole;
+  };
+}
+
+export interface AdminUser {
+  id: number;
+  name: string;
+  email: string;
+  role: UserRole;
+  active: boolean;
+  branch_ids: number[];
+}
+
+export interface CreateUserPayload {
+  name: string;
+  email: string;
+  role: UserRole;
+  password: string;
+}
+
+export interface UpdateUserPayload {
+  name: string;
+  email: string;
+  role: UserRole;
+  active: boolean;
+}
+
+export interface Branch {
+  id: number;
+  name: string;
+}
+
+export interface AdminRegister {
+  id: number;
+  branch_id: number;
+  name: string;
+  is_open: boolean;
+}
+
+export interface PosRegister {
+  id: number;
+  name: string;
+  is_open: boolean;
+  my_session_id: number | null;
+}
+
+export interface OpenRegisterSessionResponse {
+  session_id: number;
+}
+
+export interface CloseRegisterSessionResponse {
+  cash_sales_cents: number;
+  qr_sales_cents: number;
+  cash_in_cents: number;
+  cash_out_cents: number;
+  expected_cash_cents: number;
+  counted_cents: number;
+  difference_cents: number;
+}
+
+export interface SelectedWorkstation {
+  branchId: number;
+  branchName: string;
+  registerId: number;
+  registerName: string;
+  sessionId: number | null;
+  isOpen: boolean;
+}
+
+// ============================================================================
+// Sprint 02 — Productos y Catálogo por Sucursal
+// ============================================================================
+
+export type StockMode = 'controlled' | 'unlimited';
+
+export interface ProductBase {
+  id: number;
+  sku: string;
+  factory_code: string | null;
+  name: string;
+  description: string | null;
+  category: string | null;
+  brand: string | null;
+  image_urls: string[];
+  retail_cents: number;
+  wholesale_cents: number;
+  sell_unit: boolean;
+  sell_dozen: boolean;
+  sell_box: boolean;
+  units_per_box: number | null;
+  active?: boolean;
+}
+
+export interface BranchCatalogProduct extends ProductBase {
+  active?: boolean;
+  stock_mode: StockMode;
+  stock_units: number | null;
+  stock_label: string;
+  stock_configured: boolean;
+}
+
+export interface AdminProduct extends ProductBase {
+  active: boolean;
+  cost_cents: number | null;
+}
+
+export interface AdminProductPayload {
+  sku: string;
+  factory_code: string | null;
+  name: string;
+  description: string | null;
+  category: string | null;
+  brand: string | null;
+  cost_cents: number | null;
+  retail_cents: number;
+  wholesale_cents: number;
+  image_urls: string[];
+  sell_unit: boolean;
+  sell_dozen: boolean;
+  sell_box: boolean;
+  units_per_box: number | null;
+  active: boolean;
+}
+
+export interface PaginatedResponse<T> {
+  data: T[];
+  current_page: number;
+  per_page: number;
+  total: number;
+  last_page: number;
+}
+
+// ============================================================================
+// Sprint 03 — Inventario por Producto y Sucursal
+// ============================================================================
+
+export type InventoryModeFilter = 'all' | 'controlled' | 'unlimited' | 'unconfigured';
+
+export interface BranchInventoryItem {
+  branch_id: number;
+  product_id: number;
+  sku: string;
+  name: string;
+  active: boolean;
+  configured: boolean;
+  mode: StockMode | null;
+  units: number | null;
+  label: string;
+}
+
+export interface ProductBranchStock {
+  branch_id: number;
+  product_id: number;
+  configured: boolean;
+  mode: StockMode | null;
+  units: number | null;
+  label: string;
+}
+
+export type ConfigureStockPayload =
+  | {
+      mode: 'controlled';
+      physical_units: number;
+      reason: string;
+    }
+  | {
+      mode: 'unlimited';
+      reason: string;
+    };
+
+export type ChangeStockModePayload =
+  | {
+      mode: 'controlled';
+      physical_units: number;
+      reason: string;
+    }
+  | {
+      mode: 'unlimited';
+      reason: string;
+    };
+
+export type ManualMovementType = 'entry' | 'adjustment' | 'count';
+
+export type InventoryMovementType =
+  | 'initial'
+  | 'entry'
+  | 'adjustment'
+  | 'count'
+  | 'mode_change'
+  | 'sale';
+
+export interface CreateInventoryMovementPayload {
+  type: ManualMovementType;
+  quantity: number;
+  reason: string;
+}
+
+export interface InventoryMovementRecord {
+  id: number;
+  branch_id: number;
+  product_id: number;
+  user_id: number;
+  sale_id: number | null;
+  type: InventoryMovementType;
+  reason: string;
+  mode_before: StockMode | null;
+  mode_after: StockMode | null;
+  units_before: number | null;
+  units_after: number | null;
+  delta_units: number | null;
+  quantity_units: number | null;
+  created_at: string;
+}
+
+export interface ProductHistoricalSaleRecord {
+  sale_line_id: number;
+  sale_id: number;
+  register_session_id: number;
+  user_id: number;
+  register_id: number;
+  sku: string;
+  name: string;
+  units: number;
+  unit_price_cents: number;
+  subtotal_cents: number;
+  payment_method: string;
+  created_at: string;
+}
+
+export interface StockModeChangeRecord {
+  id: number;
+  branch_id: number;
+  product_id: number;
+  user_id: number;
+  previous_mode: StockMode;
+  new_mode: StockMode;
+  physical_units: number | null;
+  created_at: string;
+}
+
+// ============================================================================
+// Sprint 04 — Punto de Venta (POS), Sesiones de Caja, Movimientos y Cierres
+// ============================================================================
+
+export type ProductPresentation = 'unit' | 'dozen' | 'box';
+
+export interface PosCartLineInput {
+  sku: string;
+  presentation: ProductPresentation;
+  quantity: number;
+}
+
+export interface QuoteLine {
+  product_id: number;
+  sku: string;
+  name: string;
+  units: number;
+  unit_price_cents: number;
+  subtotal_cents: number;
+  stock_mode: StockMode;
+  stock_units: number | null;
+  stock_label: string;
+}
+
+export interface QuoteResponse {
+  lines: QuoteLine[];
+  total_cents: number;
+}
+
+export interface CreateSalePayload {
+  session_id: number;
+  payment_method: 'cash';
+  received_cents: number;
+  items: PosCartLineInput[];
+}
+
+export interface CreateSaleResponse {
+  sale_id: number;
+  total_cents: number;
+  received_cents: number;
+  change_cents: number;
+}
+
+export interface IdempotentResult<T> {
+  data: T;
+  replayed: boolean;
+}
+
+export interface RegisterSessionDetail {
+  id: number;
+  branch_id: number;
+  register_id: number;
+  register_name: string;
+  user_id: number;
+  opening_cents: number;
+  opened_at: string;
+  closed_at: string | null;
+  cash_sales_cents: number;
+  qr_sales_cents: number;
+  cash_in_cents: number;
+  cash_out_cents: number;
+  expected_cash_cents: number | null;
+  counted_cents: number | null;
+  difference_cents: number | null;
+}
+
+export type SessionStatusFilter = 'all' | 'open' | 'closed';
+
+export interface RegisterSessionListItem {
+  id: number;
+  register_id: number;
+  register_name: string;
+  user_id: number;
+  opened_at: string;
+  closed_at: string | null;
+}
+
+export type CashMovementType = 'in' | 'out';
+
+export interface CashMovementRecord {
+  id: number;
+  register_session_id: number;
+  user_id: number;
+  type: CashMovementType;
+  amount_cents: number;
+  reason: string;
+  created_at: string;
+}
+
+export interface CreateCashMovementPayload {
+  type: CashMovementType;
+  amount_cents: number;
+  reason: string;
+}
+
+export interface CreateCashMovementResponse {
+  movement_id: number;
+}
+
+export interface SessionSaleRecord {
+  id: number;
+  register_session_id: number;
+  total_cents: number;
+  received_cents: number | null;
+  change_cents: number | null;
+  payment_method: string;
+  created_at: string;
+}
+
+export interface SaleDetailLine {
+  product_id: number;
+  sku: string;
+  name: string;
+  units: number;
+  unit_price_cents: number;
+  subtotal_cents: number;
+}
+
+export interface SaleDetailResponse {
+  id: number;
+  register_session_id: number;
+  total_cents: number;
+  received_cents: number | null;
+  change_cents: number | null;
+  payment_method: string;
+  created_at: string;
+  lines: SaleDetailLine[];
+}
+
+// ============================================================================
+// Sprint 05 — Migración de Productos: Vista Previa y Conciliación (Solo Admin)
+// ============================================================================
+
+export type ImportRowClassification = 'new' | 'exact_match' | 'conflict';
+export type ImportReviewFilter = 'code' | 'price' | 'presentation' | 'image' | 'stock';
+export type ImportMatchRelation = 'exact' | 'collation' | 'possible_spaces';
+
+export interface CatalogImportBatch {
+  id: number;
+  source_name: string;
+  source_sha256: string | null;
+  staging_sha256: string | null;
+  status: string;
+  created_by: number | null;
+  created_at: string;
+}
+
+export interface StageCatalogImportResponse {
+  id: number;
+  reused: boolean;
+  status: string;
+  rows: number;
+}
+
+export interface ImportCollationInfo {
+  name: string;
+  verified: boolean;
+}
+
+export interface CatalogImportSummary {
+  rows: number;
+  new: number;
+  exact_match: number;
+  conflict: number;
+  code_review: number;
+  price_review: number;
+  presentation_review: number;
+  image_review: number;
+  stock_pending: number;
+}
+
+export interface ImportCatalogMatch {
+  id: number;
+  sku: string;
+  name: string;
+  factory_code: string | null;
+  retail_cents: number;
+  wholesale_cents: number;
+  relation: ImportMatchRelation;
+}
+
+export interface ImportStockCandidate {
+  source_branch: string;
+  quantity_text: string;
+}
+
+export interface ImportRowReview {
+  prices: {
+    issues: string[];
+    public: string | number | null;
+    wholesale: string | number | null;
+    cost: string | number | null;
+    vip: string | number | null;
+    offer: string | number | null;
+  };
+  presentations: {
+    issues: string[];
+    unit: boolean;
+    dozen: boolean;
+    box: boolean;
+    units_per_box: number | string | null;
+  };
+  images: {
+    issues: string[];
+    raw: string;
+  };
+  stock: {
+    issues: string[];
+    raw: string;
+    total: number | string | null;
+    candidates: ImportStockCandidate[];
+  };
+}
+
+export interface CatalogImportPreviewRow {
+  id: number;
+  source_row: number;
+  sku: string;
+  classification: ImportRowClassification;
+  matches: ImportCatalogMatch[];
+  conflicts: string[];
+  code_warnings: string[];
+  code_related_source_rows: number[];
+  code_related_products: Array<{ id: number; sku: string }>;
+  source_conflict_rows: number[];
+  source_conflict_count: number;
+  source_issues: string[];
+  review: ImportRowReview;
+  raw: Record<string, unknown>;
+  proposal_events?: number;
+}
+
+export interface CatalogImportPreviewResponse {
+  batch: CatalogImportBatch;
+  collation: ImportCollationInfo;
+  catalog_sha256: string;
+  result_sha256: string;
+  summary: CatalogImportSummary;
+  generated_at: string;
+  data: CatalogImportPreviewRow[];
+  current_page: number;
+  per_page: number;
+  total_filtered: number;
+  last_page: number;
+}
+
+export interface ImportStockProposalEvent {
+  id: number;
+  branch_id: number;
+  user_id: number | null;
+  quantity_units: number | null;
+  note: string;
+  created_at: string;
+}
+
+export interface CatalogImportRowDetail extends CatalogImportPreviewRow {
+  proposals: ImportStockProposalEvent[];
+}
+
+export interface CatalogImportRowDetailResponse {
+  batch: CatalogImportBatch;
+  collation: ImportCollationInfo;
+  row: CatalogImportRowDetail;
+}
+
+export interface SaveStockProposalPayload {
+  quantity_units: number | null;
+  note: string;
+}
+
+export interface SaveStockProposalResponse {
+  id: number;
+  reused: boolean;
+  status: 'pending_review';
+}
+
+export interface CatalogImportReportRecord {
+  id: number;
+  catalog_import_id: number;
+  user_id: number | null;
+  catalog_sha256: string;
+  result_sha256: string;
+  collation_name: string;
+  collation_verified: boolean;
+  summary: CatalogImportSummary;
+  created_at: string;
+}
+
+export interface SaveCatalogImportReportResponse {
+  id: number;
+  reused: boolean;
+  status: 'preview';
+}
+
+// ============================================================================
+// Sprint 06 — Reportes por Sucursal
+// ============================================================================
+
+export interface BranchSalesReportRow {
+  sale_date: string;
+  register_id: number;
+  register_name: string;
+  cashier_id: number;
+  cashier_name: string;
+  sales_count: number;
+  total_cents: number;
+}
+
+export interface BranchSalesReportResponse {
+  branch_id: number;
+  from: string;
+  to: string;
+  timezone: string;
+  summary: {
+    sales_count: number;
+    total_cents: number;
+  };
+  details: PaginatedResponse<BranchSalesReportRow>;
+}
+
+export interface BranchProductsReportRow {
+  sku: string;
+  product_count: number;
+  units: number;
+  total_cents: number;
+}
+
+export interface BranchProductsReportResponse {
+  branch_id: number;
+  from: string;
+  to: string;
+  timezone: string;
+  summary: {
+    units: number;
+    total_cents: number;
+  };
+  details: PaginatedResponse<BranchProductsReportRow>;
+}
+
+export type CashReportEventType = 'opening' | 'cash_sale' | 'in' | 'out' | 'closing';
+
+export interface CashReportBucketSummary {
+  count: number;
+  known_amount_cents: number;
+  unknown_amount_count: number;
+}
+
+export interface CashReportClosingSummary extends CashReportBucketSummary {
+  known_difference_cents: number;
+  unknown_difference_count: number;
+  unknown_expected_count: number;
+}
+
+export interface CashReportEventRow {
+  event_id: number;
+  event_type: CashReportEventType;
+  occurred_at: string;
+  session_id: number;
+  register_id: number;
+  register_name: string;
+  cashier_id: number;
+  cashier_name: string;
+  actor_id: number;
+  actor_name: string;
+  amount_cents: number | null;
+  expected_cents: number | null;
+  difference_cents: number | null;
+  reason: string | null;
+}
+
+export interface BranchCashReportResponse {
+  branch_id: number;
+  from: string;
+  to: string;
+  timezone: string;
+  summary: {
+    opening: CashReportBucketSummary;
+    cash_sale: CashReportBucketSummary;
+    in: CashReportBucketSummary;
+    out: CashReportBucketSummary;
+    closing: CashReportClosingSummary;
+  };
+  events: PaginatedResponse<CashReportEventRow>;
+}
+
+export interface BranchInventoryMovementReportRow {
+  id: number;
+  branch_id: number;
+  product_id: number;
+  sku: string;
+  product_name: string;
+  user_id: number;
+  user_name: string;
+  sale_id: number | null;
+  type: InventoryMovementType;
+  reason: string;
+  mode_before: StockMode | null;
+  mode_after: StockMode | null;
+  delta_units: number | null;
+  quantity_units: number | null;
+  units_before: number | null;
+  units_after: number | null;
+  created_at: string;
+}
+
+export interface BranchInventoryMovementsReportResponse {
+  branch_id: number;
+  from: string;
+  to: string;
+  timezone: string;
+  movements: PaginatedResponse<BranchInventoryMovementReportRow>;
+}
+
+export type AppScreen =
+  | 'dashboard'
+  | 'pos'
+  | 'workstation'
+  | 'cash-sessions'
+  | 'catalog-products'
+  | 'inventory'
+  | 'admin-reports'
+  | 'admin-products'
+  | 'admin-catalog-imports'
+  | 'admin-users'
+  | 'admin-assignments'
+  | 'admin-branches'
+  | 'admin-registers';

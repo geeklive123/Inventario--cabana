@@ -1,0 +1,43 @@
+# Entornos, credenciales y material privado
+.env
+.env.*
+!.env.example
+auth.json
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.cer
+
+# Datos locales y archivos de origen o recuperación
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db
+*.db-*
+*.sql
+*.dump
+*.xlsx
+*.xls
+*.zip
+*.7z
+*.tar
+*.gz
+/puntos_recuperacion/
+/backend/runtime/
+/backend/resumen_importacion.json
+
+# Dependencias y productos generados
+**/node_modules/
+**/vendor/
+**/dist/
+/backend/public/build/
+/backend/public/hot
+*.tsbuildinfo
+__pycache__/
+.phpunit.cache/
+.phpunit.result.cache
+*.log
+.DS_Store
+Thumbs.db

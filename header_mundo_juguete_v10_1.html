@@ -1,0 +1,228 @@
+<!--
+ MUNDO JUGUETE · HEADER V10.1 RESPONSIVE (Elementor + WooCommerce)
+ INSTALACION:
+ 1. En el contenedor PADRE de Elementor pon la clase: mj10-host
+ 2. Dentro del mismo contenedor, como DOS widgets hermanos:
+    - Widget HTML: pega TODO este archivo.
+    - Widget Shortcode: [global_cart_button] y clase CSS mj10-cart-widget
+ 3. Sustituye REEMPLAZAR_URL_LOGO por la URL REAL del logo de la Biblioteca de medios.
+ 4. Revisa los enlaces /marcas/, /contactos/, /sobre-nosotros/, /mi-cuenta/ si tus slugs son otros.
+ 5. SIN menú de categorías, como el boceto aprobado.
+ NO INSTALES OTRO CARRITO. Se reutiliza el botón original del shortcode.
+-->
+<div id="mj10" class="mj10">
+  <div class="mj10-benefits" aria-label="Beneficios de Mundo Juguete">
+    <div class="mj10-benefits-inner">
+      <span class="mj10-benefit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11v11H3zM14 10h4l3 4v3h-7z"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+        <span>Envíos rápidos en Cochabamba</span>
+      </span>
+      <span class="mj10-benefit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5.1 3.1 8.5 8 11 4.9-2.5 8-5.9 8-11V5z"/><path d="m8.5 12 2.3 2.3 4.8-5"/></svg>
+        <span>Compras seguras</span>
+      </span>
+      <span class="mj10-benefit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H4a1 1 0 0 0-1 1v8l9 9 9-9-9-9Z"/><circle cx="7.4" cy="7.4" r="1"/></svg>
+        <span>Precios por unidad y docena</span>
+      </span>
+      <span class="mj10-benefit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.6a8.3 8.3 0 0 1-8.4 8.3 8.2 8.2 0 0 1-3.8-.9L3 20.5l1.5-4.6A8.3 8.3 0 1 1 20 11.6Z"/><path d="M8.6 8.4c.8 3.1 2.5 4.9 5.5 6 .5.2 1.5-1 1.8-1.3"/></svg>
+        <span>Pedidos por WhatsApp</span>
+      </span>
+    </div>
+  </div>
+
+  <div class="mj10-main">
+    <button class="mj10-burger" type="button" aria-label="Abrir menú de navegación" aria-expanded="false" aria-controls="mj10-nav">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+
+    <a class="mj10-brand" href="/" aria-label="Mundo Juguete, ir a inicio">
+      <img class="mj10-brand-img" src="REEMPLAZAR_URL_LOGO" alt="Mundo Juguete" loading="eager" onerror="this.hidden=true;this.nextElementSibling.hidden=false;">
+      <span class="mj10-brand-fallback" hidden><strong>MUNDO</strong><strong>JUGUETE</strong></span>
+    </a>
+
+    <nav class="mj10-nav" id="mj10-nav" aria-label="Menú principal">
+      <a href="/" class="mj10-nav-link mj10-home">Inicio</a>
+      <a href="/tienda/" class="mj10-nav-link">Tienda</a>
+      <a href="/marcas/" class="mj10-nav-link">Marcas</a>
+      <a href="/sobre-nosotros/" class="mj10-nav-link">Nosotros</a>
+      <a href="/contactos/" class="mj10-nav-link">Contacto</a>
+    </nav>
+
+    <form class="mj10-search" action="/" method="get" role="search">
+      <label class="mj10-sr-only" for="mj10-query">Buscar productos</label>
+      <input id="mj10-query" type="search" name="s" placeholder="Buscar juguetes..." autocomplete="off" required>
+      <input type="hidden" name="post_type" value="product">
+      <button type="submit" aria-label="Buscar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      </button>
+    </form>
+
+    <a class="mj10-account" href="/mi-cuenta/" aria-label="Mi cuenta">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4.5 21v-1.5a7.5 7.5 0 0 1 15 0V21"/></svg>
+      <span>Mi cuenta</span>
+    </a>
+
+    <!-- El botón real se traslada aquí desde el widget Shortcode original. -->
+    <div class="mj10-cart-target" aria-label="Carrito">
+      <span class="mj10-cart-pending">Carrito</span>
+    </div>
+  </div>
+</div>
+<style>
+/* ========= MUNDO JUGUETE HEADER V10 · ESTILOS AISLADOS ========= */
+.mj10-host{width:100%!important;max-width:none!important;position:relative!important;padding:0!important;margin:0!important;overflow:visible!important;z-index:900!important}
+.mj10-host>.e-con-inner{max-width:none!important;width:100%!important;padding:0!important;margin:0!important;display:block!important;overflow:visible!important}
+.mj10-host .elementor-widget-html{width:100%!important;max-width:none!important;margin:0!important}
+.mj10-host .elementor-widget-html>.elementor-widget-container{margin:0!important;padding:0!important}
+#mj10{--mj10-ink:#282039;--mj10-purple:#643287;--mj10-lilac:#d9d8ee;--mj10-pink:#f2d9dc;--mj10-border:#e9e2f1;--mj10-soft:#faf7fc;box-sizing:border-box;isolation:isolate;width:100%;position:relative;color:var(--mj10-ink);background:#fff;font-family:Nunito,Inter,Arial,sans-serif;box-shadow:0 5px 20px rgba(46,26,63,.07)}
+#mj10 *,#mj10 *::before,#mj10 *::after{box-sizing:border-box}
+#mj10 [hidden]{display:none!important}
+#mj10 .mj10-sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+#mj10 button,#mj10 input{font-family:inherit}
+#mj10 svg{display:block;width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#mj10 a{text-decoration:none}
+#mj10 a:focus-visible,#mj10 button:focus-visible,#mj10 input:focus-visible{outline:3px solid #ad8bc6!important;outline-offset:3px}
+/* Franja superior tomada de la opción 4 */
+#mj10 .mj10-benefits{background:#f3eafb;border-bottom:1px solid #ede1f5}
+#mj10 .mj10-benefits-inner{max-width:1490px;min-height:39px;padding:7px 30px;margin:auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center}
+#mj10 .mj10-benefit{min-width:0;display:flex;align-items:center;justify-content:center;gap:10px;padding:0 10px;color:#4b3064;font-size:12px;font-weight:800;line-height:1.3;text-align:center}
+#mj10 .mj10-benefit+.mj10-benefit{border-left:1px solid #d9c8e8}
+#mj10 .mj10-benefit svg{width:19px;height:19px;flex:0 0 19px}
+/* Fila principal de la opción 1, SIN botón de categorías */
+#mj10 .mj10-main{max-width:1490px;min-height:89px;padding:16px 30px;margin:auto;display:flex;align-items:center;gap:clamp(14px,1.7vw,28px)}
+#mj10 .mj10-brand{flex:0 0 clamp(171px,16vw,230px);max-width:230px;min-width:0;display:flex;align-items:center;justify-content:flex-start;line-height:1;align-self:center}
+#mj10 .mj10-brand-img{max-width:100%;height:auto;max-height:65px;object-fit:contain;object-position:left center}
+#mj10 .mj10-brand-fallback{line-height:.9;letter-spacing:-.7px;font-size:24px;font-weight:1000}
+#mj10 .mj10-brand-fallback strong{display:block;color:#613181}
+#mj10 .mj10-brand-fallback strong+strong{color:#e84799}
+#mj10 .mj10-nav{display:flex;align-items:center;justify-content:center;gap:clamp(14px,1.7vw,27px);flex:0 0 auto;min-width:0}
+#mj10 .mj10-nav-link{display:inline-flex;align-items:center;min-height:43px;color:var(--mj10-ink)!important;font-size:13px;font-weight:850;white-space:nowrap;transition:color .15s}
+#mj10 .mj10-nav-link:hover,#mj10 .mj10-nav-link:focus-visible{color:var(--mj10-purple)!important}
+#mj10 .mj10-search{min-width:170px;max-width:360px;flex:1 1 200px;height:43px;display:flex;align-items:center;overflow:hidden;margin:0!important;border:1px solid #d6c4e6;border-radius:999px;background:#fbf9fd;transition:border-color .15s,box-shadow .15s}
+#mj10 .mj10-search:focus-within{border-color:#9c79b7;box-shadow:0 0 0 3px #e9dcef}
+#mj10 .mj10-search input[type=search]{height:100%;width:100%;flex:1;min-width:0;border:0!important;box-shadow:none!important;background:transparent!important;outline:none!important;padding:0 14px 0 18px!important;color:#34253e!important;font-size:13px!important;font-weight:650}
+#mj10 .mj10-search input::placeholder{color:#857892;opacity:1}
+#mj10 .mj10-search button{display:grid!important;place-items:center;width:46px;height:100%;min-width:46px;padding:0!important;margin:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:transparent!important;color:#593078!important;cursor:pointer}
+#mj10 .mj10-search button:hover{background:#f0e7f6!important}
+#mj10 .mj10-search button svg{width:21px;height:21px}
+#mj10 .mj10-account{flex:0 0 auto;display:flex;align-items:center;gap:8px;white-space:nowrap;color:#31243e!important;font-size:12px;font-weight:850}
+#mj10 .mj10-account:hover{color:var(--mj10-purple)!important}
+#mj10 .mj10-account svg{width:22px;height:22px}
+#mj10 .mj10-cart-target{display:flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:49px;min-height:43px}
+#mj10 .mj10-cart-pending{font-size:12px;color:#734b82}
+/* Solo se estiliza el botón del plugin existente, no su panel ni su JavaScript. */
+#mj10 .mj10-cart-target>.mj10-cart-widget{display:block!important;position:static!important;inset:auto!important;transform:none!important;opacity:1!important;visibility:visible!important;width:auto!important;max-width:none!important;margin:0!important;padding:0!important}
+#mj10 .mj10-cart-target>.mj10-cart-widget>.elementor-widget-container{margin:0!important;padding:0!important}
+#mj10 .mj10-cart-target .elementor-shortcode{display:flex!important;align-items:center;justify-content:center}
+#mj10 .mj10-cart-target .gwcd-trigger{position:relative!important;display:flex!important;align-items:center!important;justify-content:center!important;gap:8px!important;width:auto!important;min-width:51px!important;height:43px!important;margin:0!important;padding:0 13px!important;background:#f9e8f4!important;color:#613181!important;border:1px solid #f0dced!important;border-radius:12px!important;box-shadow:none!important;line-height:1!important;cursor:pointer!important}
+#mj10 .mj10-cart-target .gwcd-trigger::after{content:'Carrito';font-size:12px;font-weight:900;color:#613181;display:inline-block}
+#mj10 .mj10-cart-target .gwcd-trigger:hover{background:#f4d9ec!important}
+#mj10 .mj10-cart-target .gwcd-trigger svg{width:23px!important;height:23px!important;stroke:#613181!important}
+#mj10 .mj10-cart-target .gwcd-trigger-count{position:absolute!important;top:-7px!important;right:-6px!important;min-width:19px!important;height:19px!important;background:#e9408c!important;color:#fff!important;border:2px solid #fff!important;border-radius:99px!important;font-size:10px!important}
+#mj10 .mj10-burger{display:none}
+/* Tablet: la navegación se traslada a un panel, buscador en segunda fila */
+@media(max-width:1240px){
+ #mj10 .mj10-benefits-inner{grid-template-columns:repeat(2,minmax(0,1fr));max-width:960px}
+ #mj10 .mj10-benefit:nth-child(2),#mj10 .mj10-benefit:nth-child(4){display:none}
+ #mj10 .mj10-benefit:nth-child(3){border-left:1px solid #d9c8e8}
+ #mj10 .mj10-main{display:grid;grid-template-columns:44px minmax(0,1fr) auto auto;grid-template-areas:'burger brand account cart' 'search search search search';gap:11px 16px;padding:13px 22px 15px;min-height:0}
+ #mj10 .mj10-burger{grid-area:burger;display:grid!important;place-items:center!important;width:44px!important;height:44px!important;padding:0!important;border-radius:11px!important;border:1px solid var(--mj10-border)!important;background:#fff!important;color:#613181!important;cursor:pointer}
+ #mj10 .mj10-brand{grid-area:brand;max-width:210px;width:auto;flex:none}
+ #mj10 .mj10-brand-img{max-height:58px}
+ #mj10 .mj10-search{grid-area:search;max-width:none;min-width:0;width:100%;height:43px;flex:none}
+ #mj10 .mj10-account{grid-area:account;justify-self:end}
+ #mj10 .mj10-cart-target{grid-area:cart;justify-self:end}
+ #mj10 .mj10-nav{position:absolute;top:100%;left:22px;right:22px;z-index:90;display:none;flex-direction:column;gap:0;align-items:stretch;justify-content:flex-start;background:#fff;border:1px solid #e9e0f0;border-radius:13px;box-shadow:0 16px 35px #31223a26;padding:7px 14px;max-height:calc(100dvh - 120px);overflow:auto}
+ #mj10.mj10-menu-open .mj10-nav{display:flex}
+ #mj10 .mj10-nav-link{min-height:47px;font-size:14px;width:100%;border-bottom:1px solid #f2edf6}
+}
+/* Móvil: logo + iconos arriba, buscador ancho y beneficios compactos */
+@media(max-width:640px){
+ #mj10 .mj10-benefits-inner{min-height:30px;padding:7px 12px;display:flex;justify-content:center}
+ #mj10 .mj10-benefit{font-size:11px;gap:7px;padding:0}
+ #mj10 .mj10-benefit svg{width:17px;height:17px;flex-basis:17px}
+ #mj10 .mj10-benefit:nth-child(n+2){display:none}
+ #mj10 .mj10-main{padding:10px 13px 12px;grid-template-columns:40px minmax(0,1fr) 40px 43px;gap:10px 7px}
+ #mj10 .mj10-burger{width:40px!important;height:40px!important;border-radius:10px!important}
+ #mj10 .mj10-burger svg{width:20px;height:20px}
+ #mj10 .mj10-brand{justify-self:start;max-width:160px}
+ #mj10 .mj10-brand-img{max-height:49px;max-width:100%}
+ #mj10 .mj10-brand-fallback{font-size:19px}
+ #mj10 .mj10-account{width:40px;justify-self:end;justify-content:center;height:41px}
+ #mj10 .mj10-account span{display:none}
+ #mj10 .mj10-account svg{width:22px;height:22px}
+ #mj10 .mj10-search{height:42px}
+ #mj10 .mj10-search input[type=search]{font-size:13px!important}
+ #mj10 .mj10-cart-target .gwcd-trigger{width:42px!important;min-width:42px!important;height:42px!important;padding:0!important;gap:0!important;border-radius:11px!important}
+ #mj10 .mj10-cart-target .gwcd-trigger::after{display:none}
+ #mj10 .mj10-cart-target .gwcd-trigger svg{width:21px!important;height:21px!important}
+ #mj10 .mj10-nav{left:12px;right:12px}
+}
+@media(max-width:359px){
+ #mj10 .mj10-main{padding-left:8px;padding-right:8px;grid-template-columns:38px minmax(0,1fr) 36px 40px;gap:7px 5px}
+ #mj10 .mj10-brand-img{max-height:42px}
+ #mj10 .mj10-brand-fallback{font-size:16px}
+}
+@media(prefers-reduced-motion:reduce){#mj10 *{scroll-behavior:auto!important;transition:none!important}}
+</style>
+<script>
+(function(){
+  function init(){
+    const h=document.getElementById('mj10');
+    if(!h || h.dataset.mj10Ready) return;
+    h.dataset.mj10Ready='1';
+    const burger=h.querySelector('.mj10-burger');
+    const slot=h.querySelector('.mj10-cart-target');
+
+    function closeNav(){
+      h.classList.remove('mj10-menu-open');
+      burger.setAttribute('aria-expanded','false');
+    }
+    burger.addEventListener('click',function(){
+      const shouldOpen=!h.classList.contains('mj10-menu-open');
+      h.classList.toggle('mj10-menu-open',shouldOpen);
+      burger.setAttribute('aria-expanded',String(shouldOpen));
+    });
+    document.addEventListener('click',function(e){
+      if(!h.contains(e.target))closeNav();
+    });
+    document.addEventListener('keydown',function(e){
+      if(e.key==='Escape' && h.classList.contains('mj10-menu-open')){
+        closeNav();burger.focus();
+      }
+    });
+    window.addEventListener('resize',function(){
+      if(window.innerWidth>1240)closeNav();
+    },{passive:true});
+
+    // Mueve EL MISMO widget generado por [global_cart_button] (nunca lo clona).
+    // El drawer sigue perteneciendo al plugin GWCD, situado en wp_footer.
+    function mountCart(){
+      if(document.body.classList.contains('elementor-editor-active'))return true;
+      const host=h.closest('.mj10-host');
+      if(!host)return false;
+      const widget=host.querySelector('.mj10-cart-widget');
+      if(!widget)return false;
+      if(!slot.contains(widget)){
+        const pending=slot.querySelector('.mj10-cart-pending');
+        if(pending)pending.remove();
+        slot.appendChild(widget);
+      }
+      return true;
+    }
+    if(!mountCart()){
+      const host=h.closest('.mj10-host')||h.parentElement;
+      const observer=new MutationObserver(function(){if(mountCart())observer.disconnect();});
+      observer.observe(host,{subtree:true,childList:true});
+      setTimeout(function(){observer.disconnect();if(!slot.querySelector('.gwcd-trigger')){
+        const hint=slot.querySelector('.mj10-cart-pending');
+        if(hint)hint.textContent='Carrito';
+        console.warn('MJ10: revisa que el widget Shortcode hermano tenga la clase mj10-cart-widget');
+      }},6000);
+    }
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();
+</script>

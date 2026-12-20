@@ -1,0 +1,82 @@
+<?php
+
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\PosController;
+use App\Http\Controllers\AdminController;
+use App\Http\Controllers\ProductController;
+use App\Http\Controllers\InventoryController;
+use App\Http\Controllers\RegisterSessionController;
+use App\Http\Controllers\CatalogImportController;
+use App\Http\Controllers\ReportController;
+use App\Http\Middleware\EnsureActiveUser;
+use App\Http\Middleware\RequireAdmin;
+
+Route::get('/', function () {
+    return view('pos');
+});
+
+Route::get('/api/csrf', fn () => response()->json(['csrf_token'=>csrf_token()]));
+Route::get('/api/sqlite-temporal-health', function () {
+    $expected = base_path('runtime/sqlite-temporal/catalogo.sqlite');
+    abort_unless(app()->environment('local') && getenv('MUNDO_JUGUETE_SQLITE_TEMPORAL') === '1'
+        && config('database.default') === 'sqlite' && !config('database.connections.sqlite.url')
+        && is_file($expected) && realpath((string) config('database.connections.sqlite.database')) === realpath($expected), 404);
+    \Illuminate\Support\Facades\DB::select('SELECT 1');
+    return response()->json(['service'=>'mundo-juguete','environment'=>'sqlite-temporal','database'=>'sqlite','ok'=>true]);
+});
+Route::post('/api/login', [PosController::class, 'login'])->middleware('throttle:10,1');
+Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(function () {
+    Route::post('/logout', [PosController::class, 'logout']);
+    Route::get('/me', [PosController::class, 'me']);
+    Route::get('/branches', [PosController::class, 'branches']);
+    Route::get('/registers', [PosController::class, 'registers']);
+    Route::get('/products', [PosController::class, 'product']);
+    Route::get('/catalog/products', [ProductController::class, 'catalog']);
+    Route::post('/quotes', [PosController::class, 'quote']);
+    Route::post('/register-sessions', [PosController::class, 'open']);
+    Route::get('/register-sessions/current', [RegisterSessionController::class, 'current']);
+    Route::get('/register-sessions/{session}', [RegisterSessionController::class, 'show']);
+    Route::get('/register-sessions/{session}/movements', [RegisterSessionController::class, 'movements']);
+    Route::post('/register-sessions/{session}/movements', [RegisterSessionController::class, 'addMovement']);
+    Route::get('/register-sessions/{session}/sales', [RegisterSessionController::class, 'sales']);
+    Route::get('/sales/{sale}', [RegisterSessionController::class, 'sale']);
+    Route::get('/branches/{branch}/register-sessions', [RegisterSessionController::class, 'index']);
+    Route::post('/sales', [PosController::class, 'sell']);
+    Route::post('/register-sessions/{session}/close', [PosController::class, 'close']);
+    Route::get('/branches/{branch}/inventory', [InventoryController::class, 'index']);
+    Route::get('/branches/{branch}/reports/sales', [ReportController::class, 'sales']);
+    Route::get('/branches/{branch}/reports/products', [ReportController::class, 'products']);
+    Route::get('/branches/{branch}/reports/cash', [ReportController::class, 'cash']);
+    Route::get('/branches/{branch}/reports/inventory-movements', [ReportController::class, 'inventoryMovements']);
+    Route::get('/branches/{branch}/stocks/{product}', [InventoryController::class, 'show']);
+    Route::put('/branches/{branch}/stocks/{product}/configure', [InventoryController::class, 'configure']);
+    Route::put('/branches/{branch}/stocks/{product}/mode', [InventoryController::class, 'mode']);
+    Route::get('/branches/{branch}/stocks/{product}/movements', [InventoryController::class, 'history']);
+    Route::post('/branches/{branch}/stocks/{product}/movements', [InventoryController::class, 'move']);
+    Route::get('/branches/{branch}/stocks/{product}/sales', [InventoryController::class, 'sales']);
+    Route::get('/branches/{branch}/stocks/{product}/mode-changes', [InventoryController::class, 'modeHistory']);
+    Route::middleware(RequireAdmin::class)->prefix('admin')->group(function () {
+        Route::get('/catalog-imports', [CatalogImportController::class, 'index']);
+        Route::post('/catalog-imports', [CatalogImportController::class, 'stage']);
+        Route::get('/catalog-imports/{import}/preview', [CatalogImportController::class, 'preview']);
+        Route::get('/catalog-imports/{import}/reports', [CatalogImportController::class, 'reports']);
+        Route::post('/catalog-imports/{import}/reports', [CatalogImportController::class, 'saveReport']);
+        Route::get('/catalog-imports/{import}/rows/{row}', [CatalogImportController::class, 'showRow']);
+        Route::put('/catalog-imports/{import}/rows/{row}/stock-proposals/{branch}', [CatalogImportController::class, 'propose']);
+        Route::post('/catalog-imports/{import}/confirm', [CatalogImportController::class, 'confirm']);
+        Route::get('/products', [ProductController::class, 'index']);
+        Route::get('/products/{product}', [ProductController::class, 'show']);
+        Route::post('/products', [ProductController::class, 'create']);
+        Route::put('/products/{product}', [ProductController::class, 'update']);
+        Route::get('/users', [AdminController::class, 'users']);
+        Route::post('/users', [AdminController::class, 'createUser']);
+        Route::put('/users/{user}', [AdminController::class, 'updateUser']);
+        Route::put('/users/{user}/branches', [AdminController::class, 'assignBranches']);
+        Route::get('/branches', [AdminController::class, 'branches']);
+        Route::post('/branches', [AdminController::class, 'createBranch']);
+        Route::put('/branches/{branch}', [AdminController::class, 'updateBranch']);
+        Route::get('/branches/{branch}/registers', [AdminController::class, 'registers']);
+        Route::post('/branches/{branch}/registers', [AdminController::class, 'createRegister']);
+        Route::put('/branches/{branch}/registers/{register}', [AdminController::class, 'updateRegister']);
+    });
+});

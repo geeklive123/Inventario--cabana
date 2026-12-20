@@ -1,0 +1,33 @@
+# Pruebas propuestas para QR simplificado
+
+**No ejecutadas; diseño sin implementación.** Usar proveedor falso y bases aisladas con productos ficticios; no consultar el banco real ni iniciar la MariaDB compartida. SQLite prueba comportamiento funcional, pero no demuestra bloqueos del motor final. Para carreras se necesita una instancia transaccional dedicada y exclusivamente de prueba.
+
+## Flujo y consistencia
+
+| Escenario | Resultado esperado |
+| --- | --- |
+| Preparar QR con stock controlado | Intento y carrito persistidos; stock sin cambios; cero ventas o ingresos. |
+| Pago pendiente, rechazado o desconocido | Ninguna venta ni descuento; mantener estado y permitir recuperación sin nueva emisión insegura. |
+| Pago confirmado y stock suficiente | Una venta QR con precios congelados, líneas y descuento transaccional; efectivo esperado sin cambio. |
+| Pago confirmado con stock insuficiente | Pago y evidencia conservados en revisión; ninguna venta parcial ni descuento, aviso para administración. |
+| Stock ilimitado | No inventar cantidad; tras pago válido registrar unidades vendidas sin reducir existencias. |
+| Precio cambia mientras se espera | Importe y líneas finales coinciden con el QR generado; no cobrar otro total. |
+| Monto, moneda, estado, referencia o ID incompatibles | No finalizar; registrar motivo y evidencia mínima, sin revelar secretos. Probar explícitamente ausencia de campo de referencia verificable. |
+| Mismo abono, doble consulta o webhook repetido | Una sola venta por intento/identidad; si identidad corresponde a otro intento, conflicto y revisión. |
+| Modificación del modo, desactivación o cierre mientras espera | Revalidar contexto; si impide venta conservar pago para revisión, sin forzar stock ni alterar cierres históricos. |
+| Caja abierta y pago no resuelto | Cierre bloqueado según propuesta; excepción administrativa requiere actor, motivo y registro auditable. |
+| Venta QR vs efectivo | QR figura separado; no genera movimiento de efectivo ni se suma al efectivo esperado; abonos sin venta no aparecen como ventas finalizadas. |
+
+## Seis cajeras sin reserva
+
+En seis cajas con una sucursal y **una unidad controlada**, permitir que dos cajeras generen QR para ella: ambas creaciones pueden ser válidas porque no reservan stock. Simular confirmaciones simultáneas y usar barreras que demuestren solapamiento real. Una transacción finaliza y descuenta la unidad; la otra registra pago confirmado en revisión, sin venta y sin stock negativo. Probar el orden inverso, seis solicitudes para cantidades distintas y una venta en efectivo o ajuste durante la espera.
+
+Probar en el motor final la carrera entre dos confirmaciones del mismo intento, confirmación y cierre, confirmación y cambio de modalidad, pagos con la misma identidad bancaria en intentos distintos y dos carritos con SKU en distinto orden. Verificar una sola venta, ausencia de descuentos parciales y persistencia de evidencia de pagos confirmados. Cada prueba usa base/servidor dedicados; no toca bases de otros proyectos.
+
+## Sondeo y fallos
+
+Con un banco falso, comprobar que el POS abierto inicia consultas al backend sin cron, que se respetan intervalos y límites configurables del proveedor, y que dos pestañas o seis cajas no generan consultas simultáneas ilimitadas al mismo intento. Reproducir respuestas pendientes, pagadas, error de conexión, 429/5xx, formato inválido y timeout; retroceder sin emitir un segundo QR. Un webhook no constituye pago; debe provocar consulta independiente.
+
+Simular caídas antes y después de guardar el intento, después de reclamar emisión y antes/después de la respuesta, después de persistir confirmación bancaria y antes/durante/después del commit de venta, y antes de responder al navegador. Al volver a entrar desde otro dispositivo autorizado, recuperar por sesión y mostrar el estado real. Probar usuario inactivo, otra cajera, administrador autorizado y una sucursal no asignada. El worker o cron detenido no impide el sondeo interactivo; al reanudarse puede conciliar intentos antiguos sin duplicar venta. Si la respuesta inicial no da ID ni existe consulta por referencia, mantener revisión y no suponer que no se generó QR.
+
+Antes de implementación/operación: confirmar con el banco límites de sondeo, relación de referencia con ID QR y abono, estados, cancelación, expiración y homologación; acordar procedimientos de devolución/entrega por stock agotado y caja cerrada. Después probar migraciones aditivas, regresión de efectivo, permisos, reportes, auditoría y restauración. No se requiere impresora en esta fase.

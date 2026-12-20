@@ -1,0 +1,172 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\InventoryService;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class ReportController extends Controller
+{
+    private const REPORT_TIMEZONE = 'America/La_Paz';
+    private function access(Request $request, int $branch, bool $financial = false): void
+    {
+        app(InventoryService::class)->authorize((int) $request->user()->id, $branch);
+        if ($financial && $request->user()->role !== 'admin') abort(403);
+    }
+
+    private function params(Request $request, array $extra = []): array
+    {
+        $data = $request->validate(array_merge([
+            'from'=>'required|date_format:Y-m-d', 'to'=>'required|date_format:Y-m-d|after_or_equal:from',
+            'page'=>'sometimes|integer|min:1', 'per_page'=>'sometimes|integer|min:1|max:100',
+        ], $extra));
+        $calendarStart = CarbonImmutable::createFromFormat('!Y-m-d', $data['from'], 'UTC');
+        $calendarEnd = CarbonImmutable::createFromFormat('!Y-m-d', $data['to'], 'UTC')->addDay();
+        if ($calendarStart->diffInDays($calendarEnd) > 366) throw ValidationException::withMessages(['to'=>'El período máximo es de 366 días.']);
+        $start = CarbonImmutable::createFromFormat('!Y-m-d', $data['from'], self::REPORT_TIMEZONE)->utc();
+        $end = CarbonImmutable::createFromFormat('!Y-m-d', $data['to'], self::REPORT_TIMEZONE)->addDay()->utc();
+        $changes = (new \DateTimeZone(self::REPORT_TIMEZONE))->getTransitions($start->timestamp, $end->timestamp - 1);
+        if ($changes === false || count($changes) !== 1) throw ValidationException::withMessages(['from'=>'El período incluye un cambio histórico de horario; debe revisarse antes de consultar.']);
+        $data['offset_seconds'] = $changes[0]['offset'];
+        $data['start'] = $start->format('Y-m-d H:i:s');
+        $data['end'] = $end->format('Y-m-d H:i:s');
+        return $data;
+    }
+
+    private function integer($value): int
+    {
+        $text = (string) $value;
+        $magnitude = ltrim(ltrim($text, '-'), '0');
+        if (!preg_match('/\A-?\d+\z/D', $text) || strlen($magnitude) > 16
+            || (strlen($magnitude) === 16 && strcmp($magnitude, '9007199254740991') > 0)) {
+            throw ValidationException::withMessages(['report'=>'El total supera el rango entero seguro del reporte.']);
+        }
+        return (int) $text;
+    }
+
+    private function page($query, Request $request, array $params, array $numbers)
+    {
+        $page = $query->paginate((int) ($params['per_page'] ?? 25), ['*'], 'page', (int) ($params['page'] ?? 1));
+        $page->appends($request->query());
+        $page->setCollection($page->getCollection()->map(function ($row) use ($numbers) {
+            foreach ($numbers as $field) if ($row->$field !== null) $row->$field = $this->integer($row->$field);
+            return $row;
+        }));
+        return $page;
+    }
+
+    private function snapshot(callable $callback)
+    {
+        try {
+            return DB::transaction($callback);
+        } catch (QueryException $e) {
+            if (DB::getDriverName() === 'sqlite' && str_contains(strtolower($e->getMessage()), 'integer overflow')) {
+                throw ValidationException::withMessages(['report'=>'El total supera el rango entero seguro del reporte.']);
+            }
+            throw $e;
+        }
+    }
+
+    private function salesQuery(int $branch, array $p)
+    {
+        $query = DB::table('sales')->join('register_sessions as rs','sales.register_session_id','=','rs.id')
+            ->join('registers as r','rs.register_id','=','r.id')->join('users as u','rs.user_id','=','u.id')
+            ->where('r.branch_id',$branch)->where('sales.created_at','>=',$p['start'])->where('sales.created_at','<',$p['end']);
+        if (isset($p['register_id'])) $query->where('r.id',$p['register_id']);
+        if (isset($p['cashier_id'])) $query->where('rs.user_id',$p['cashier_id']);
+        return $query;
+    }
+
+    public function sales(Request $request, int $branch)
+    {
+        $this->access($request,$branch,true);
+        $p=$this->params($request,['register_id'=>'sometimes|integer|min:1','cashier_id'=>'sometimes|integer|min:1']);
+        return $this->snapshot(function () use ($request,$branch,$p) {
+            $base=$this->salesQuery($branch,$p);
+            $total=(clone $base)->selectRaw('COUNT(*) AS sales_count, COALESCE(SUM(sales.total_cents),0) AS total_cents')->first();
+            $driver=DB::getDriverName();
+            if ($driver === 'sqlite') { $dateExpr="date(sales.created_at, ?)"; $offset=$p['offset_seconds'].' seconds'; }
+            elseif (in_array($driver,['mysql','mariadb'],true)) { $dateExpr='DATE(DATE_ADD(sales.created_at, INTERVAL ? SECOND))'; $offset=$p['offset_seconds']; }
+            else throw ValidationException::withMessages(['report'=>'Motor de reportes no compatible.']);
+            $query=(clone $base)->selectRaw("$dateExpr AS sale_date, r.id AS register_id, r.name AS register_name, u.id AS cashier_id, u.name AS cashier_name, COUNT(*) AS sales_count, SUM(sales.total_cents) AS total_cents",[$offset])
+                ->groupByRaw("$dateExpr, r.id, r.name, u.id, u.name",[$offset])->orderBy('sale_date')->orderBy('register_id')->orderBy('cashier_id');
+            return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
+                'summary'=>['sales_count'=>$this->integer($total->sales_count),'total_cents'=>$this->integer($total->total_cents)],
+                'details'=>$this->page($query,$request,$p,['register_id','cashier_id','sales_count','total_cents'])]);
+        });
+    }
+
+    public function products(Request $request, int $branch)
+    {
+        $this->access($request,$branch,true);
+        $p=$this->params($request,['register_id'=>'sometimes|integer|min:1','cashier_id'=>'sometimes|integer|min:1']);
+        return $this->snapshot(function () use ($request,$branch,$p) {
+            $base=$this->salesQuery($branch,$p)->join('sale_lines as l','l.sale_id','=','sales.id');
+            $total=(clone $base)->selectRaw('COALESCE(SUM(l.units),0) AS units, COALESCE(SUM(l.subtotal_cents),0) AS total_cents')->first();
+            $query=(clone $base)->selectRaw('l.sku, COUNT(DISTINCT l.product_id) AS product_count, SUM(l.units) AS units, SUM(l.subtotal_cents) AS total_cents')
+                ->groupBy('l.sku')->orderBy('l.sku');
+            return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
+                'summary'=>['units'=>$this->integer($total->units),'total_cents'=>$this->integer($total->total_cents)],
+                'details'=>$this->page($query,$request,$p,['product_count','units','total_cents'])]);
+        });
+    }
+
+    private function cashEvents(int $branch)
+    {
+        $sessions=fn()=>DB::table('register_sessions as rs')->join('registers as r','rs.register_id','=','r.id')
+            ->join('users as cashier','rs.user_id','=','cashier.id')->where('r.branch_id',$branch);
+        $common='rs.id AS session_id, r.id AS register_id, r.name AS register_name, cashier.id AS cashier_id, cashier.name AS cashier_name';
+        $opening=$sessions()->selectRaw("rs.id AS event_id, 'opening' AS event_type, rs.opened_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, rs.opening_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
+        $sale=$sessions()->join('sales as s','s.register_session_id','=','rs.id')->where('s.payment_method','cash')
+            ->selectRaw("s.id AS event_id, 'cash_sale' AS event_type, s.created_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, s.total_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
+        $movement=$sessions()->join('cash_movements as m','m.register_session_id','=','rs.id')->join('users as actor','m.user_id','=','actor.id')
+            ->selectRaw("m.id AS event_id, m.type AS event_type, m.created_at AS occurred_at, $common, actor.id AS actor_id, actor.name AS actor_name, m.amount_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, m.reason AS reason");
+        $close=$sessions()->whereNotNull('rs.closed_at')
+            ->selectRaw("rs.id AS event_id, 'closing' AS event_type, rs.closed_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, rs.counted_cents AS amount_cents, rs.expected_cents AS expected_cents, rs.difference_cents AS difference_cents, NULL AS reason");
+        return $opening->unionAll($sale)->unionAll($movement)->unionAll($close);
+    }
+
+    public function cash(Request $request, int $branch)
+    {
+        $this->access($request,$branch,true);
+        $p=$this->params($request,['register_id'=>'sometimes|integer|min:1','cashier_id'=>'sometimes|integer|min:1',
+            'type'=>'sometimes|in:opening,cash_sale,in,out,closing']);
+        return $this->snapshot(function () use ($request,$branch,$p) {
+            $base=DB::query()->fromSub($this->cashEvents($branch),'events')->where('occurred_at','>=',$p['start'])->where('occurred_at','<',$p['end']);
+            if (isset($p['register_id'])) $base->where('register_id',$p['register_id']);
+            if (isset($p['cashier_id'])) $base->where('cashier_id',$p['cashier_id']);
+            $summary=[];
+            foreach (['opening','cash_sale','in','out','closing'] as $type) $summary[$type]=['count'=>0,'known_amount_cents'=>0,'unknown_amount_count'=>0];
+            $rows=(clone $base)->selectRaw('event_type, COUNT(*) AS event_count, COALESCE(SUM(amount_cents),0) AS amount, SUM(CASE WHEN amount_cents IS NULL THEN 1 ELSE 0 END) AS unknown_count')->groupBy('event_type')->get();
+            foreach ($rows as $row) if (isset($summary[$row->event_type])) $summary[$row->event_type]=['count'=>$this->integer($row->event_count),'known_amount_cents'=>$this->integer($row->amount),'unknown_amount_count'=>$this->integer($row->unknown_count)];
+            $closing=(clone $base)->where('event_type','closing')->selectRaw('COALESCE(SUM(difference_cents),0) AS known_difference, SUM(CASE WHEN difference_cents IS NULL THEN 1 ELSE 0 END) AS unknown_difference, SUM(CASE WHEN expected_cents IS NULL THEN 1 ELSE 0 END) AS unknown_expected')->first();
+            $summary['closing']['known_difference_cents']=$this->integer($closing->known_difference);
+            $summary['closing']['unknown_difference_count']=$this->integer($closing->unknown_difference ?? 0);
+            $summary['closing']['unknown_expected_count']=$this->integer($closing->unknown_expected ?? 0);
+            if (isset($p['type'])) $base->where('event_type',$p['type']);
+            $base->orderByDesc('occurred_at')->orderBy('event_type')->orderByDesc('event_id');
+            return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,'summary'=>$summary,
+                'events'=>$this->page($base,$request,$p,['event_id','session_id','register_id','cashier_id','actor_id','amount_cents','expected_cents','difference_cents'])]);
+        });
+    }
+
+    public function inventoryMovements(Request $request, int $branch)
+    {
+        $this->access($request,$branch);
+        $p=$this->params($request,['product_id'=>'sometimes|integer|min:1','user_id'=>'sometimes|integer|min:1',
+            'type'=>'sometimes|in:initial,mode_change,entry,adjustment,count,sale']);
+        $query=DB::table('inventory_movements as m')->join('products as p','m.product_id','=','p.id')->join('users as u','m.user_id','=','u.id')
+            ->where('m.branch_id',$branch)->where('m.created_at','>=',$p['start'])->where('m.created_at','<',$p['end']);
+        if ($request->user()->role !== 'admin') $query->where('p.active',true);
+        foreach (['product_id','user_id','type'] as $field) if (isset($p[$field])) $query->where('m.'.$field,$p[$field]);
+        $query->select('m.id','m.branch_id','m.product_id','p.sku','p.name as product_name','m.user_id','u.name as user_name',
+            'm.sale_id','m.type','m.reason','m.mode_before','m.mode_after','m.delta_units','m.quantity_units','m.units_before','m.units_after','m.created_at')
+            ->orderByDesc('m.created_at')->orderByDesc('m.id');
+        return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
+            'movements'=>$this->page($query,$request,$p,['id','branch_id','product_id','user_id','sale_id','delta_units','quantity_units','units_before','units_after'])]);
+    }
+}
