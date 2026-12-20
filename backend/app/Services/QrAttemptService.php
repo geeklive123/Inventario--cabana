@@ -1,0 +1,91 @@
+<?php
+namespace App\Services;
+
+use App\Models\QrAttemptEvent;
+use App\Models\QrPaymentAttempt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class QrAttemptService {
+    private const TRANSITIONS = [
+        'prepared'=>['generating','cancelled'],
+        'generating'=>['pending','unknown','cancelled'],
+        'pending'=>['unknown','review','cancelled','completed'],
+        'unknown'=>['pending','review','cancelled'],
+        'review'=>['cancelled','completed'],
+        'cancelled'=>['review'],
+        'completed'=>['review'],
+    ];
+
+    public function __construct(private readonly PosService $pos) {}
+
+    public function create(int $user, int $session, array $items, string $key): QrPaymentAttempt {
+        return DB::transaction(function () use ($user,$session,$items,$key) {
+            abort_unless(DB::table('users')->where('id',$user)->where('active',true)->exists(),403);
+            $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
+            if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) abort(403);
+            $register=DB::table('registers')->where('id',$s->register_id)->first();
+            abort_unless($register && DB::table('branch_user')->where('user_id',$user)->where('branch_id',$register->branch_id)->exists(),403);
+            if (QrPaymentAttempt::where('active_session_id',$session)->exists()) abort(409,'Ya existe un intento QR sin resolver en esta caja.');
+            $quote=$this->pos->quote((int)$register->branch_id,$items,true);
+            if ($quote['total_cents'] < 1) throw ValidationException::withMessages(['items'=>'El total QR debe ser positivo.']);
+            foreach ($quote['lines'] as $line) {
+                $stock=DB::table('stocks')->where('branch_id',$register->branch_id)->where('product_id',$line['product_id'])->lockForUpdate()->first();
+                if (!$stock || !in_array($stock->mode,['controlled','unlimited'],true) || ($stock->mode === 'controlled' && (int)$stock->units < $line['units']))
+                    throw ValidationException::withMessages(['items'=>'Stock insuficiente o sin configurar.']);
+            }
+            $reference=(string)Str::uuid();
+            $attempt=QrPaymentAttempt::create([
+                'public_id'=>(string)Str::uuid(),'register_session_id'=>$session,'active_session_id'=>$session,
+                'register_id'=>$register->id,'branch_id'=>$register->branch_id,'user_id'=>$user,
+                'request_key'=>hash('sha256',$key),'payload_hash'=>hash('sha256',json_encode(['session_id'=>$session,'items'=>$items],JSON_THROW_ON_ERROR)),
+                'cart_snapshot'=>['items'=>$items,'lines'=>$quote['lines']],'total_cents'=>$quote['total_cents'],'currency'=>'BOB',
+                'commercial_reference'=>$reference,'status'=>'prepared','send_phase'=>'prepared',
+            ]);
+            QrAttemptEvent::create(['qr_payment_attempt_id'=>$attempt->id,'user_id'=>$user,'event'=>'created','from_status'=>null,'to_status'=>'prepared','created_at'=>now()]);
+            return $attempt;
+        },3);
+    }
+
+    public function getForUser(int $user,string $publicId): QrPaymentAttempt {
+        abort_unless(DB::table('users')->where('id',$user)->where('active',true)->exists(),403);
+        $attempt=QrPaymentAttempt::where('public_id',$publicId)->firstOrFail();
+        $this->pos->sessionForRead($user,(int)$attempt->register_session_id);
+        return $attempt;
+    }
+
+    public function listForUser(int $user,int $session) {
+        abort_unless(DB::table('users')->where('id',$user)->where('active',true)->exists(),403);
+        $this->pos->sessionForRead($user,$session);
+        return QrPaymentAttempt::where('register_session_id',$session)->orderByDesc('id')->paginate(25);
+    }
+
+    /** Internal state machine; no HTTP endpoint may assert bank confirmation in this phase. */
+    public function transition(int $user,string $publicId,string $to,?string $reason=null): QrPaymentAttempt {
+        return DB::transaction(function () use ($user,$publicId,$to,$reason) {
+            $candidate=$this->getForUser($user,$publicId);
+            $session=DB::table('register_sessions')->where('id',$candidate->register_session_id)->lockForUpdate()->first();
+            $attempt=QrPaymentAttempt::whereKey($candidate->id)->lockForUpdate()->firstOrFail();
+            $this->pos->sessionForRead($user,(int)$attempt->register_session_id);
+            $from=$attempt->status;
+            if ((int)$attempt->user_id !== $user && $to !== 'review') abort(403);
+            if (!in_array($to,self::TRANSITIONS[$from] ?? [],true)) throw ValidationException::withMessages(['status'=>'Transición QR no permitida.']);
+            if ($to === 'pending' && !$attempt->bank_qr_id) throw ValidationException::withMessages(['status'=>'Falta el identificador bancario del QR.']);
+            if ($to === 'cancelled' && $from !== 'prepared') throw ValidationException::withMessages(['status'=>'La cancelación bancaria requiere evidencia; aún no está implementada.']);
+            if ($to === 'completed' && (!$session || $session->closed_at !== null || !$attempt->sale()->exists() || empty($attempt->bank_evidence['confirmed'])))
+                throw ValidationException::withMessages(['status'=>'La finalización requiere venta y confirmación bancaria verificadas.']);
+            if (in_array($to,['review','cancelled'],true) && (!is_string($reason) || trim($reason)==='' || mb_strlen($reason)>255))
+                throw ValidationException::withMessages(['reason'=>'Se requiere motivo de hasta 255 caracteres.']);
+            $attempt->status=$to;
+            if ($to==='generating') $attempt->send_phase='send_armed';
+            if ($to==='unknown') $attempt->send_phase='unknown';
+            if ($to==='pending') $attempt->send_phase='generated';
+            if (in_array($to,['cancelled','completed'],true)) $attempt->active_session_id=null;
+            if ($to==='review') $attempt->issue_code='manual_review';
+            $attempt->save();
+            QrAttemptEvent::create(['qr_payment_attempt_id'=>$attempt->id,'user_id'=>$user,'event'=>'transition','from_status'=>$from,'to_status'=>$to,'reason'=>$reason,'created_at'=>now()]);
+            return $attempt;
+        },3);
+    }
+}

@@ -138,6 +138,7 @@ class PosService {
             $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) $this->fail('Sesión de caja no disponible.');
             $r=DB::table('registers')->where('id',$s->register_id)->first(); $this->authorized($user,$r->branch_id);
+            if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->exists()) abort(409,'Hay un intento QR pendiente de resolución.');
             $totals=$this->totals($s); $difference=$counted-$totals['expected_cash_cents'];
             DB::table('register_sessions')->where('id',$session)->update(['closed_at'=>now(),'counted_cents'=>$counted,'expected_cents'=>$totals['expected_cash_cents'],'difference_cents'=>$difference]);
             return $totals+['counted_cents'=>$counted,'difference_cents'=>$difference];

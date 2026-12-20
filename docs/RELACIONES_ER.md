@@ -1,6 +1,6 @@
 # Relaciones actuales — diagrama ER
 
-El diagrama representa las FK y tablas de negocio declaradas en las migraciones, confirmadas en SQLite temporal. Los campos con `?` admiten null. Las columnas de sesión web, caché y colas se detallan en [MODELO_BASE_DATOS.md](MODELO_BASE_DATOS.md). No hay tablas QR ni de impresión implementadas.
+El diagrama representa las FK y tablas declaradas en las migraciones. Las relaciones QR nuevas se probaron en SQLite en memoria y la migración se aplicó a la SQLite temporal persistente, no a MariaDB. Las columnas de sesión web, caché y colas se detallan en [MODELO_BASE_DATOS.md](MODELO_BASE_DATOS.md). No hay integración bancaria real ni tablas de impresión.
 
 ```mermaid
 erDiagram
@@ -24,6 +24,13 @@ erDiagram
     REGISTER_SESSIONS ||--o{ CASH_MOVEMENTS : tiene
     USERS ||--o{ CASH_MOVEMENTS : realiza
     USERS ||--o{ POS_REQUESTS : solicita
+    REGISTER_SESSIONS ||--o{ QR_PAYMENT_ATTEMPTS : contiene
+    REGISTERS ||--o{ QR_PAYMENT_ATTEMPTS : caja
+    BRANCHES ||--o{ QR_PAYMENT_ATTEMPTS : sucursal
+    USERS ||--o{ QR_PAYMENT_ATTEMPTS : cajera
+    QR_PAYMENT_ATTEMPTS ||--o{ QR_ATTEMPT_EVENTS : registra
+    USERS o|--o{ QR_ATTEMPT_EVENTS : actor
+    QR_PAYMENT_ATTEMPTS o|--o| SALES : vincula
     USERS o|--o{ CATALOG_IMPORTS : crea
     CATALOG_IMPORTS ||--o{ CATALOG_IMPORT_ROWS : contiene
     CATALOG_IMPORT_ROWS ||--o{ CATALOG_IMPORT_STOCK_PROPOSALS : recibe
@@ -75,6 +82,24 @@ erDiagram
         bigint register_session_id FK
         bigint total_cents
         string payment_method
+        bigint qr_payment_attempt_id FK
+    }
+    QR_PAYMENT_ATTEMPTS {
+        bigint id PK
+        string public_id UK
+        bigint register_session_id FK
+        bigint active_session_id FK
+        bigint register_id FK
+        bigint branch_id FK
+        bigint user_id FK
+        string status
+        bigint total_cents
+    }
+    QR_ATTEMPT_EVENTS {
+        bigint id PK
+        bigint qr_payment_attempt_id FK
+        bigint user_id FK
+        string event
     }
     SALE_LINES {
         bigint id PK

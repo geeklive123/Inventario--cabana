@@ -8,6 +8,7 @@ use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\RegisterSessionController;
 use App\Http\Controllers\CatalogImportController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\QrAttemptController;
 use App\Http\Middleware\EnsureActiveUser;
 use App\Http\Middleware\RequireAdmin;
 
@@ -33,6 +34,11 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
     Route::get('/products', [PosController::class, 'product']);
     Route::get('/catalog/products', [ProductController::class, 'catalog']);
     Route::post('/quotes', [PosController::class, 'quote']);
+    Route::post('/qr-attempts', [QrAttemptController::class, 'store']);
+    Route::get('/qr-attempts/{id}', [QrAttemptController::class, 'show']);
+    Route::get('/qr-attempts/{id}/events', [QrAttemptController::class, 'events']);
+    Route::post('/qr-attempts/{id}/cancel', [QrAttemptController::class, 'cancelPrepared']);
+    Route::get('/register-sessions/{session}/qr-attempts', [QrAttemptController::class, 'index']);
     Route::post('/register-sessions', [PosController::class, 'open']);
     Route::get('/register-sessions/current', [RegisterSessionController::class, 'current']);
     Route::get('/register-sessions/{session}', [RegisterSessionController::class, 'show']);

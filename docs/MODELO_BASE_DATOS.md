@@ -1,8 +1,8 @@
 # Modelo de base de datos existente
 
-Inventario obtenido de las migraciones de `backend/database/migrations/`, del único modelo Eloquent de la aplicación (`app/Models/User.php`) y de una consulta de esquema **de solo lectura** a la SQLite temporal. La SQLite temporal contiene 25 tablas, incluida `migrations`. Esto describe el esquema local ficticio, no certifica la base MariaDB afectada ni datos de producción. Las relaciones están en [RELACIONES_ER.md](RELACIONES_ER.md).
+Inventario obtenido de las migraciones de `backend/database/migrations/`, los modelos Eloquent y una consulta anterior de esquema **de solo lectura** a la SQLite temporal. Esta última tenía 25 tablas, incluida `migrations`, antes de la migración QR; la migración nueva se probó en SQLite en memoria y se aplicó únicamente a la SQLite temporal persistente. Esto no certifica la base MariaDB afectada ni datos de producción. Las relaciones están en [RELACIONES_ER.md](RELACIONES_ER.md).
 
-La mayoría de consultas de negocio usan el constructor de consultas de Laravel, no modelos Eloquent propios. `User` es el único modelo propio encontrado; tiene `name`, `email`, `password` como asignables, oculta contraseña y remember token, configura `role=cashier` y `active=true` por defecto y convierte `password` a hash.
+La mayoría de consultas de negocio usan el constructor de consultas de Laravel. `User` oculta contraseña y remember token, configura `role=cashier` y `active=true` por defecto y convierte `password` a hash. La Fase 3.3 añade modelos para intentos y eventos QR, sucursal, caja, sesión y venta, con relaciones Eloquent.
 
 ## Tablas de negocio existentes
 
@@ -18,9 +18,15 @@ La mayoría de consultas de negocio usan el constructor de consultas de Laravel,
 | `registers` | `id`, `branch_id` FK, `name`; unicidad por sucursal y nombre. La cantidad de cajas es configurable. |
 | `register_sessions` | `id`, FK `register_id` y `user_id`, apertura y fecha, cierre opcional, `counted_cents`, `expected_cents` y `difference_cents` opcionales. Los nulos históricos siguen siendo desconocidos. |
 | `cash_movements` | `id`, FK `register_session_id`, `user_id`, tipo, monto en centavos, motivo y fecha. |
-| `sales` | `id`, FK `register_session_id`, `total_cents`, `payment_method`, `received_cents` y `change_cents` opcionales, fechas. Sucursal, caja y cajera se obtienen de la sesión y caja, no están duplicadas directamente en `sales`. |
+| `sales` | `id`, FK `register_session_id`, `total_cents`, `payment_method`, `received_cents` y `change_cents` opcionales, fechas. La migración QR añade `qr_payment_attempt_id` opcional y único. Sucursal, caja y cajera se obtienen de la sesión y caja. |
 | `sale_lines` | `id`, FK `sale_id` y `product_id`, SKU y nombre históricos, unidades, precio unitario y subtotal en centavos; no conserva la presentación original. |
 | `pos_requests` | `id`, FK `user_id`, `request_key`, `operation`, `payload_hash`, respuesta JSON, estado y fecha; unicidad de usuario y clave para idempotencia. |
+
+## Preparación QR — migración implementada
+
+La migración `2026_12_20_000008_create_qr_payment_attempts` agrega `qr_payment_attempts`, `qr_attempt_events` y la FK opcional única `sales.qr_payment_attempt_id`. El intento vincula sesión, caja, sucursal y usuario, una identidad y clave por usuario, carrito JSON calculado por servidor, total, moneda, referencia, estado, fase de envío y campos bancarios opcionales. `active_session_id` único permite un intento activo por sesión. Los eventos enlazan intento y actor opcional con transición, motivo y fecha. El modelo impide actualizar o borrar eventos mediante Eloquent; todavía no existe protección contra modificaciones directas por SQL. La migración se probó en SQLite en memoria y se aplicó a SQLite temporal persistente; falta probarla en un motor MySQL/MariaDB de prueba dedicado.
+
+Estos intentos **no** son ventas ni pagos confirmados. No existe adaptación bancaria real, pantalla QR, confirmación ni finalización de una venta QR en esta fase; tampoco hay reservas de inventario.
 
 ## Preparación de importación existente
 
@@ -39,4 +45,4 @@ La SQLite de carga temporal `importacion_prueba.sqlite` es una fuente separada, 
 
 ## Diseño futuro, no implementado
 
-No existen en las migraciones tablas específicas de QR, transacciones bancarias, impresión, dispositivos ni trabajos de impresión. Sus nombres, campos, relaciones, trazabilidad, estados, idempotencia y reglas deberán diseñarse después de revisar los requisitos y el proyecto de referencia. La columna `sales.payment_method` y la respuesta `qr_sales_cents: 0` no constituyen una integración QR. No se crean migraciones en esta fase.
+No hay integración bancaria real ni tablas de impresión, dispositivos o trabajos de impresión. La respuesta `qr_sales_cents: 0` no constituye una integración QR. Faltan confirmación bancaria verificable, conciliación, finalización, reportes QR y las pruebas de concurrencia en el motor definitivo.
