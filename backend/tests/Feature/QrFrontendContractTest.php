@@ -13,6 +13,18 @@ use Tests\TestCase;
 class QrFrontendContractTest extends TestCase {
     use RefreshDatabase;
 
+    public function test_server_capability_defaults_closed_and_never_enables_real_mode(): void {
+        $user=User::factory()->create(['role'=>'cashier']);
+        config(['baneco.enabled'=>true,'baneco.pos_enabled'=>false]);
+        $this->actingAs($user)->getJson('/api/pos-capabilities')->assertOk()->assertJsonPath('qr_checkout_enabled',false);
+        config(['baneco.pos_enabled'=>true]);
+        $this->getJson('/api/pos-capabilities')->assertOk()->assertJsonPath('qr_checkout_enabled',true);
+        app()->instance('env','local');
+        try {
+            $this->getJson('/api/pos-capabilities')->assertOk()->assertJsonPath('qr_checkout_enabled',false);
+            $this->withSession(['_token'=>'test-csrf'])->withHeader('X-CSRF-TOKEN','test-csrf')->postJson('/api/qr-attempts',[])->assertStatus(503);
+        } finally { app()->instance('env','testing'); }
+    }
     public function test_frontend_contract_recovery_incidents_and_permissions(): void {
         $cashier=User::factory()->create(['role'=>'cashier']);
         $other=User::factory()->create(['role'=>'cashier']);

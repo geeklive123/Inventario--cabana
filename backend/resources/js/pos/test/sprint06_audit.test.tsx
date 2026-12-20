@@ -546,6 +546,11 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     fireEvent.change(screen.getByLabelText(/Efectivo recibido del cliente/i), {
       target: { value: '30.00' },
     });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Confirmar venta en efectivo/i }),
+      ).not.toBeDisabled();
+    });
     fireEvent.click(screen.getByRole('button', { name: /Confirmar venta en efectivo/i }));
 
     await waitFor(() => {

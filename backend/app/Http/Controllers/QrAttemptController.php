@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 
 class QrAttemptController extends Controller {
     public function store(Request $request, QrAttemptService $attempts, PosIdempotency $idempotency) {
+        abort_unless(app()->environment('testing'),503,'El cobro QR real permanece bloqueado.');
         $data=$request->validate(['session_id'=>'required|integer','items'=>'required|array|min:1|max:100',
             'items.*'=>'required|array:sku,presentation,quantity','items.*.sku'=>'required|string',
             'items.*.presentation'=>'required|in:unit,dozen,box','items.*.quantity'=>['required',function ($attribute,$value,$fail) {

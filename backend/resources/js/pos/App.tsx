@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   checkCurrentSession,
+  getPosCapabilities,
   loginWithCredentials,
   logoutSession,
   setUnauthorizedListener,
@@ -54,6 +55,15 @@ export function App() {
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [user, setUser] = useState<MeResponse | null>(null);
+  const [qrCheckoutEnabled, setQrCheckoutEnabled] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setQrCheckoutEnabled(false);
+    if (user) void getPosCapabilities().then((capabilities) => {
+      if (live) setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
+    }).catch(() => { if (live) setQrCheckoutEnabled(false); });
+    return () => { live = false; };
+  }, [user?.id]);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [offlineImportPreview, setOfflineImportPreview] = useState(false);
 
@@ -304,6 +314,7 @@ export function App() {
               uncertainSale={uncertainPosSale}
               onChangeUncertainSale={setUncertainPosSale}
               recoveryError={recoveryError}
+              qrCheckoutEnabled={qrCheckoutEnabled}
             />
           )}
 

@@ -244,6 +244,8 @@ export function PosScreen({
 
   // ==================== ESTADO DE COBRO QR (UI-09 — CONTRATO INTEGRACION_FRONTEND_QR.md) ====================
   const [activeQrAttempt, setActiveQrAttempt] = useState<ActiveQrAttemptState | null>(null);
+  const [qrRecoveryError, setQrRecoveryError] = useState<string | null>(null);
+  const [qrRecoveryRetrySeq, setQrRecoveryRetrySeq] = useState(0);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [qrGenerating, setQrGenerating] = useState(false);
   const [qrChecking, setQrChecking] = useState(false);
@@ -477,13 +479,17 @@ export function PosScreen({
 
   // Recuperar automáticamente cualquier intento QR pendiente de la sesión activa (cuando el cobro QR está habilitado)
   useEffect(() => {
-    if (!qrCheckoutEnabled || !currentSession) return;
+    if (!qrCheckoutEnabled || !currentSession) {
+      setQrRecoveryError(null);
+      return;
+    }
     let cancelled = false;
     async function checkSessionPendingQr() {
       if (!currentSession) return;
       try {
         const res = await listSessionQrAttempts(currentSession.id, 1, 10);
         if (cancelled) return;
+        setQrRecoveryError(null);
         const unresolved = res.data.find((a) =>
           ['prepared', 'generating', 'pending', 'unknown', 'review'].includes(a.status),
         );
@@ -514,15 +520,22 @@ export function PosScreen({
           });
           setQrModalOpen(true);
         }
-      } catch {
-        // Silencioso al cargar contexto si la ruta QR aún no está activa
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiError) {
+          setQrRecoveryError(err.message);
+        } else {
+          setQrRecoveryError(
+            'No se pudo comprobar si existe un cobro QR pendiente en esta sesión. Reintenta antes de emitir un nuevo QR.',
+          );
+        }
       }
     }
     void checkSessionPendingQr();
     return () => {
       cancelled = true;
     };
-  }, [currentSession, qrCheckoutEnabled]);
+  }, [currentSession, qrCheckoutEnabled, qrRecoveryRetrySeq]);
 
   // Si se edita el precio o nombre de un producto en otra pestaña y se regresa al POS, recotizar automáticamente
   useEffect(() => {
@@ -2011,7 +2024,8 @@ export function PosScreen({
                         saleUncertain ||
                         qrGenerating ||
                         (!hasActiveQrLock &&
-                          (!currentSession ||
+                          (qrRecoveryError !== null ||
+                            !currentSession ||
                             quoting ||
                             !quote ||
                             cart.length === 0 ||
@@ -2040,6 +2054,22 @@ export function PosScreen({
                   )}
                 </div>
               </div>
+
+              {qrCheckoutEnabled && qrRecoveryError && !hasActiveQrLock && (
+                <div className="mj-qr-locked-banner" role="alert">
+                  <div style={{ fontWeight: 800, marginBottom: 4 }}>
+                    Verificación de cobros QR pendientes requerida
+                  </div>
+                  <div style={{ marginBottom: 8 }}>{qrRecoveryError}</div>
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn-secondary mj-btn-sm mj-btn-block"
+                    onClick={() => setQrRecoveryRetrySeq((n) => n + 1)}
+                  >
+                    Reintentar consulta QR de la sesión
+                  </button>
+                </div>
+              )}
 
               {/* BANNER PERSISTENTE SI UN INTENTO QR PENDIENTE SE MINIMIZÓ (NUNCA SE ABANDONA EN SILENCIO) */}
               {hasActiveQrLock && activeQrAttempt && !qrModalOpen && (
