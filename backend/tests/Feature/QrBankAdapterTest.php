@@ -5,6 +5,8 @@ use App\Models\QrPaymentAttempt;
 use App\Models\User;
 use App\Services\BancoEconomicoAdapter;
 use App\Services\QrBankException;
+use App\Services\QrReferenceVerifier;
+use App\Services\QrSaleFinalizer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -28,10 +30,11 @@ class QrBankAdapterTest extends TestCase {
     private bool $generate401=false;
     private bool $numericAmount=false;
     private bool $shortToken=false;
+    private bool $wrongReference=false;
     private int $authCount=0;
     private int $generateCount=0;
 
-    private function setupBank(): array {
+    private function setupBank(int $quantity=3,string $mode='controlled'): array {
         config(['baneco.enabled'=>true,'baneco.base_url'=>'https://bank.example.test/',
             'baneco.username'=>'fake-user','baneco.password'=>'fake-password','baneco.aes_key'=>'fake-key','baneco.account_credit'=>'fake-account',
             'app.key'=>'base64:'.base64_encode(str_repeat('A',32))]);
@@ -55,21 +58,30 @@ class QrBankAdapterTest extends TestCase {
                 if ($this->networkDown) throw new ConnectionException('fake network failure');
                 if ($this->status401) { $this->status401=false; return Http::response([],401); }
                 if ($this->numericAmount) return Http::response('{"responseCode":0,"statusQrCode":1,"payment":{"amount":24.00,"currency":"BOB","qrId":"bank-1","transactionId":"fake-payment-1"}}',200);
-                return Http::response(['responseCode'=>0,'statusQrCode'=>$this->bankStatus,'payment'=>['amount'=>$this->amount,'currency'=>$this->currency,'qrId'=>$this->bankId,'transactionId'=>'fake-payment-1']],200);
+                $ref=$this->wrongReference ? 'incorrecta' : QrPaymentAttempt::where('bank_qr_id',$this->bankId)->value('commercial_reference');
+                return Http::response(['responseCode'=>0,'statusQrCode'=>$this->bankStatus,'payment'=>['amount'=>$this->amount,'currency'=>$this->currency,'qrId'=>$this->bankId,'transactionId'=>'fake-payment-1','commercialReference'=>$ref]],200);
             }
             return Http::response([],404);
         });
-        $user=User::factory()->create(['role'=>'cashier']); $other=User::factory()->create(['role'=>'cashier']);
+        $user=User::factory()->create(['role'=>'cashier']); $other=User::factory()->create(['role'=>'cashier']); $admin=User::factory()->create(['role'=>'admin']);
         $branch=DB::table('branches')->insertGetId(['name'=>'Prueba']);
-        foreach ([$user,$other] as $u) DB::table('branch_user')->insert(['branch_id'=>$branch,'user_id'=>$u->id]);
+        foreach ([$user,$other,$admin] as $u) DB::table('branch_user')->insert(['branch_id'=>$branch,'user_id'=>$u->id]);
         $register=DB::table('registers')->insertGetId(['branch_id'=>$branch,'name'=>'Caja']);
         $session=DB::table('register_sessions')->insertGetId(['register_id'=>$register,'user_id'=>$user->id,'opening_cents'=>0,'opened_at'=>now()]);
         $product=DB::table('products')->insertGetId(['sku'=>'SKU-1','name'=>'Ficticio','retail_cents'=>1000,'wholesale_cents'=>800]);
-        DB::table('stocks')->insert(['branch_id'=>$branch,'product_id'=>$product,'mode'=>'controlled','units'=>5]);
+        DB::table('stocks')->insert(['branch_id'=>$branch,'product_id'=>$product,'mode'=>$mode,'units'=>$mode==='unlimited' ? 0 : 5]);
         $id=$this->actingAs($user)->withHeader('Idempotency-Key',(string)Str::uuid())->postJson('/api/qr-attempts',[
-            'session_id'=>$session,'items'=>[['sku'=>'SKU-1','presentation'=>'unit','quantity'=>3]],
+            'session_id'=>$session,'items'=>[['sku'=>'SKU-1','presentation'=>'unit','quantity'=>$quantity]],
         ])->assertCreated()->json('id');
-        return compact('user','other','branch','session','product','id');
+        return compact('user','other','admin','branch','session','product','id');
+    }
+
+    private function trustOnlyFictitiousCorrelation(): void {
+        app()->instance(QrReferenceVerifier::class,new class extends QrReferenceVerifier {
+            public function verify(QrPaymentAttempt $attempt,array $bankResult): bool {
+                return isset($bankResult['commercial_reference']) && $bankResult['commercial_reference']===$attempt->commercial_reference;
+            }
+        });
     }
 
     public function test_generation_pending_and_confirmed_preserve_payment_without_creating_sale(): void {
@@ -213,5 +225,116 @@ class QrBankAdapterTest extends TestCase {
         $this->bankStatus='1';
         $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('status','review')->assertJsonPath('bank_payment_confirmed',true);
         $this->assertDatabaseCount('sales',0);
+    }
+
+    public function test_verified_simulated_payment_finalizes_once_with_historical_wholesale_price_and_separate_cash(): void {
+        $f=$this->setupBank(); $this->trustOnlyFictitiousCorrelation();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertJsonPath('status','pending');
+        DB::table('products')->where('id',$f['product'])->update(['wholesale_cents'=>900]);
+        $this->bankStatus='1';
+        $sale=$this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('status','completed')->json('sale_id');
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('sale_id',$sale);
+        $this->assertDatabaseCount('sales',1); $this->assertDatabaseCount('inventory_movements',1); $this->assertDatabaseCount('cash_movements',0);
+        $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>2]);
+        $this->assertDatabaseHas('sale_lines',['sale_id'=>$sale,'units'=>3,'unit_price_cents'=>800,'subtotal_cents'=>2400]);
+        $this->getJson('/api/register-sessions/'.$f['session'])->assertJsonPath('qr_sales_cents',2400)->assertJsonPath('cash_sales_cents',0)->assertJsonPath('expected_cash_cents',0);
+        $date=now()->timezone('America/La_Paz')->format('Y-m-d');
+        $this->actingAs($f['admin'])->getJson('/api/branches/'.$f['branch'].'/reports/cash?from='.$date.'&to='.$date)->assertOk()->assertJsonPath('summary.qr_sale.known_amount_cents',2400)->assertJsonPath('summary.cash_sale.known_amount_cents',0);
+    }
+
+    public function test_public_price_and_unlimited_inventory_are_recorded_without_fictitious_stock(): void {
+        $f=$this->setupBank(1,'unlimited'); $this->amount='10.00'; $this->trustOnlyFictitiousCorrelation();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk(); $this->bankStatus='1';
+        $sale=$this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','completed')->json('sale_id');
+        $this->assertDatabaseHas('sale_lines',['sale_id'=>$sale,'units'=>1,'unit_price_cents'=>1000]);
+        $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'mode'=>'unlimited','units'=>0]);
+        $this->assertDatabaseHas('inventory_movements',['sale_id'=>$sale,'quantity_units'=>1,'units_before'=>null,'units_after'=>null]);
+    }
+
+    public function test_two_units_use_public_price_and_cash_is_separate_from_qr(): void {
+        $f=$this->setupBank(2); $this->amount='20.00'; $this->trustOnlyFictitiousCorrelation();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $this->withHeader('Idempotency-Key',(string)Str::uuid())->postJson('/api/sales',['session_id'=>$f['session'],'payment_method'=>'cash','received_cents'=>1000,
+            'items'=>[['sku'=>'SKU-1','presentation'=>'unit','quantity'=>1]]])->assertCreated();
+        $this->bankStatus='1';
+        $sale=$this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','completed')->json('sale_id');
+        $this->assertDatabaseHas('sale_lines',['sale_id'=>$sale,'units'=>2,'unit_price_cents'=>1000,'subtotal_cents'=>2000]);
+        $this->getJson('/api/register-sessions/'.$f['session'])->assertJsonPath('qr_sales_cents',2000)->assertJsonPath('cash_sales_cents',1000)->assertJsonPath('expected_cash_cents',1000);
+        $date=now()->timezone('America/La_Paz')->format('Y-m-d');
+        $this->actingAs($f['admin'])->getJson('/api/branches/'.$f['branch'].'/reports/sales?from='.$date.'&to='.$date)->assertJsonPath('summary.qr_cents',2000)->assertJsonPath('summary.cash_cents',1000);
+    }
+
+    public function test_reference_mismatch_cannot_finalize(): void {
+        $f=$this->setupBank(); $this->trustOnlyFictitiousCorrelation(); $this->wrongReference=true;
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk(); $this->bankStatus='1';
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','review')->assertJsonPath('sale_id',null);
+        $this->assertDatabaseCount('sales',0); $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>5]);
+    }
+
+    public function test_client_cannot_claim_a_pending_bank_payment_was_confirmed(): void {
+        $f=$this->setupBank(); $this->trustOnlyFictitiousCorrelation();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check',['paid'=>true,'reference_verified'=>true,'amount_cents'=>2400])->assertJsonPath('status','pending');
+        $this->assertDatabaseCount('sales',0); $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>5]);
+    }
+
+    public function test_paid_without_stock_is_preserved_and_admin_retry_is_audited(): void {
+        $f=$this->setupBank(); $this->trustOnlyFictitiousCorrelation();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        DB::table('stocks')->where('product_id',$f['product'])->update(['units'=>1]); $this->bankStatus='1';
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','review')->assertJsonPath('issue_code','sale_finalize_failed')->assertJsonPath('bank_payment_confirmed',true);
+        $this->assertDatabaseCount('sales',0); $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>1]);
+        $this->actingAs($f['other'])->getJson('/api/admin/branches/'.$f['branch'].'/qr-incidents')->assertForbidden();
+        $this->actingAs($f['admin'])->getJson('/api/admin/branches/'.$f['branch'].'/qr-incidents')->assertOk()->assertJsonPath('data.0.public_id',$f['id']);
+        DB::table('stocks')->where('product_id',$f['product'])->update(['units'=>5]);
+        $sale=$this->postJson('/api/admin/qr-incidents/'.$f['id'].'/retry',['reason'=>'Inventario corregido'])->assertOk()->assertJsonPath('status','completed')->json('sale_id');
+        $this->postJson('/api/admin/qr-incidents/'.$f['id'].'/retry',['reason'=>'Repetición'])->assertOk()->assertJsonPath('sale_id',$sale);
+        $this->assertDatabaseCount('sales',1); $this->assertDatabaseHas('qr_attempt_events',['event'=>'admin_retry','user_id'=>$f['admin']->id]);
+    }
+
+    public function test_database_failure_after_confirmation_rolls_back_sale_and_allows_retry(): void {
+        $f=$this->setupBank(); $this->trustOnlyFictitiousCorrelation();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        DB::unprepared("CREATE TRIGGER qr_fail_line BEFORE INSERT ON sale_lines BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
+        $this->bankStatus='1'; $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertStatus(500);
+        $this->assertDatabaseCount('sales',0); $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>5]);
+        $this->assertTrue(QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail()->bank_evidence['confirmed']);
+        DB::unprepared('DROP TRIGGER qr_fail_line');
+        $this->actingAs($f['admin'])->postJson('/api/admin/qr-incidents/'.$f['id'].'/retry',['reason'=>'Reintento seguro'])->assertOk()->assertJsonPath('status','completed');
+        $this->assertDatabaseCount('sales',1);
+    }
+
+    public function test_interrupted_finalization_can_be_recovered_by_same_cashier(): void {
+        $f=$this->setupBank(); $this->trustOnlyFictitiousCorrelation();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        DB::unprepared("CREATE TRIGGER qr_fail_recovery BEFORE INSERT ON sale_lines BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
+        $this->bankStatus='1'; $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertStatus(500);
+        DB::unprepared('DROP TRIGGER qr_fail_recovery');
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('status','completed');
+        $this->assertDatabaseCount('sales',1); $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>2]);
+    }
+
+    public function test_paid_with_closed_session_remains_in_review(): void {
+        $f=$this->setupBank(); $this->trustOnlyFictitiousCorrelation();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        DB::table('register_sessions')->where('id',$f['session'])->update(['closed_at'=>now()]);
+        $this->bankStatus='1';
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','review')->assertJsonPath('bank_payment_confirmed',true)->assertJsonPath('issue_code','sale_finalize_failed');
+        $this->assertDatabaseCount('sales',0); $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>5]);
+    }
+
+    public function test_late_paid_confirmation_never_finalizes_automatically(): void {
+        $f=$this->setupBank(); $this->trustOnlyFictitiousCorrelation();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        QrPaymentAttempt::where('public_id',$f['id'])->update(['expires_at'=>now()->subMinute()]);
+        $this->bankStatus='1';
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','review')->assertJsonPath('bank_payment_confirmed',true)->assertJsonPath('issue_code','late_payment');
+        $this->assertDatabaseCount('sales',0); $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>5]);
+    }
+
+    public function test_real_finalization_is_blocked_even_with_simulated_evidence(): void {
+        $f=$this->setupBank(); app()->detectEnvironment(fn ()=>'production');
+        try { app(QrSaleFinalizer::class)->finalize(QrPaymentAttempt::where('public_id',$f['id'])->value('id')); $this->fail('Debe bloquearse fuera de pruebas.'); }
+        catch (\LogicException) { $this->assertDatabaseCount('sales',0); }
     }
 }

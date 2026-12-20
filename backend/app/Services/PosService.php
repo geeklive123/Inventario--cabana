@@ -69,26 +69,40 @@ class PosService {
             if ($received < $quote['total_cents']) $this->fail('El efectivo recibido es insuficiente.');
             $totals=$this->totals($s);
             if ($quote['total_cents'] > self::MAX_CENTS-$totals['expected_cash_cents'] || $quote['total_cents'] > self::MAX_JSON_INTEGER-$totals['cash_sales_cents']) $this->fail('Total de caja excedido.');
+            return $this->recordSale($user,$session,(int)$r->branch_id,$quote['lines'],$quote['total_cents'],'cash',$received);
+        }, 3);
+    }
+    /** El llamador mantiene la transacción y bloquea sesión y productos. */
+    public function recordSale(int $user,int $session,int $branch,array $lines,int $total,string $method,?int $received=null,?int $attemptId=null): int {
+            if (DB::transactionLevel()===0 || !in_array($method,['cash','qr'],true) || ($method==='cash' && $received===null) || ($method==='qr' && (!$attemptId || !app()->environment('testing')))) $this->fail('Operación de venta inválida.');
+            if ($method==='qr') {
+                $attempt=\App\Models\QrPaymentAttempt::whereKey($attemptId)->lockForUpdate()->first();
+                $e=$attempt?->bank_evidence ?? [];
+                if (!$attempt || $attempt->status!=='review' || !in_array($attempt->issue_code,['payment_verified_simulated','sale_finalize_failed'],true)
+                    || (int)$attempt->register_session_id!==$session || (int)$attempt->user_id!==$user || (int)$attempt->branch_id!==$branch
+                    || (int)$attempt->total_cents!==$total || ($e['confirmed'] ?? false)!==true || ($e['reference_verified'] ?? false)!==true)
+                    $this->fail('Pago QR no verificado.');
+            }
             $movements=[];
-            foreach ($quote['lines'] as $line) {
+            foreach ($lines as $line) {
                 // La actualización condicional impide vender existencias ya consumidas.
-                $stock=DB::table('stocks')->where('branch_id',$r->branch_id)->where('product_id',$line['product_id'])->lockForUpdate()->first();
+                $stock=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$line['product_id'])->lockForUpdate()->first();
                 if (!$stock) $this->fail('Stock insuficiente.');
+                if ($method==='qr' && $stock->mode !== $line['stock_mode']) $this->fail('La modalidad de inventario cambió.');
                 if ($stock->mode === 'controlled') {
-                    $changed=DB::table('stocks')->where('branch_id',$r->branch_id)->where('product_id',$line['product_id'])->where('mode','controlled')->where('units','>=',$line['units'])->decrement('units',$line['units']);
+                    $changed=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$line['product_id'])->where('mode','controlled')->where('units','>=',$line['units'])->decrement('units',$line['units']);
                     if (!$changed) $this->fail('Stock insuficiente.');
                 } elseif ($stock->mode !== 'unlimited') $this->fail('Modalidad de inventario inválida.');
                 $before=$stock->mode === 'controlled' ? (int)$stock->units : null;
-                $movements[]=['branch_id'=>$r->branch_id,'product_id'=>$line['product_id'],'user_id'=>$user,'type'=>'sale',
-                    'reason'=>'Venta en efectivo','mode_before'=>$stock->mode,'mode_after'=>$stock->mode,
+                $movements[]=['branch_id'=>$branch,'product_id'=>$line['product_id'],'user_id'=>$user,'type'=>'sale',
+                    'reason'=>$method==='cash' ? 'Venta en efectivo' : 'Venta QR','mode_before'=>$stock->mode,'mode_after'=>$stock->mode,
                     'units_before'=>$before,'units_after'=>$before === null ? null : $before-$line['units'],
                     'delta_units'=>$before === null ? null : -$line['units'],'quantity_units'=>$line['units'],'created_at'=>now()];
             }
-            $sale=DB::table('sales')->insertGetId(['register_session_id'=>$session,'total_cents'=>$quote['total_cents'],'received_cents'=>$received,'change_cents'=>$received-$quote['total_cents'],'payment_method'=>'cash','created_at'=>now(),'updated_at'=>now()]);
-            foreach ($quote['lines'] as $line) { unset($line['stock_units'], $line['stock_mode'], $line['stock_label']); $line['sale_id']=$sale; DB::table('sale_lines')->insert($line); }
+            $sale=DB::table('sales')->insertGetId(['register_session_id'=>$session,'total_cents'=>$total,'received_cents'=>$received,'change_cents'=>$received===null ? null : $received-$total,'payment_method'=>$method,'qr_payment_attempt_id'=>$attemptId,'created_at'=>now(),'updated_at'=>now()]);
+            foreach ($lines as $line) { unset($line['stock_units'], $line['stock_mode'], $line['stock_label']); $line['sale_id']=$sale; DB::table('sale_lines')->insert($line); }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }
             return $sale;
-        }, 3);
     }
     public function changeStockMode(int $user, int $branch, int $product, string $mode, ?int $physicalUnits): void {
         app(InventoryService::class)->changeMode($user,$branch,$product,$mode,$physicalUnits);
@@ -109,14 +123,15 @@ class PosService {
     }
     public function totals(object $s): array {
         $cash=$this->amount(DB::table('sales')->where('register_session_id',$s->id)->where('payment_method','cash')->sum('total_cents'));
+        $qr=$this->amount(DB::table('sales')->where('register_session_id',$s->id)->where('payment_method','qr')->sum('total_cents'));
         $in=$this->amount(DB::table('cash_movements')->where('register_session_id',$s->id)->where('type','in')->sum('amount_cents'));
         $out=$this->amount(DB::table('cash_movements')->where('register_session_id',$s->id)->where('type','out')->sum('amount_cents'));
         $opening=$this->amount($s->opening_cents);
-        if ($cash>self::MAX_JSON_INTEGER || $in>self::MAX_JSON_INTEGER || $out>self::MAX_JSON_INTEGER) $this->fail('Total de caja excedido.');
+        if ($cash>self::MAX_JSON_INTEGER || $qr>self::MAX_JSON_INTEGER || $in>self::MAX_JSON_INTEGER || $out>self::MAX_JSON_INTEGER) $this->fail('Total de caja excedido.');
         if ($opening>PHP_INT_MAX-$cash || $opening+$cash>PHP_INT_MAX-$in) $this->fail('Total de caja excedido.');
         $expected=$opening+$cash+$in-$out;
         if ($expected<0 || $expected>self::MAX_CENTS) $this->fail('Total de caja inconsistente o excedido.');
-        return ['cash_sales_cents'=>$cash,'qr_sales_cents'=>0,'cash_in_cents'=>$in,'cash_out_cents'=>$out,'expected_cash_cents'=>$expected];
+        return ['cash_sales_cents'=>$cash,'qr_sales_cents'=>$qr,'cash_in_cents'=>$in,'cash_out_cents'=>$out,'expected_cash_cents'=>$expected];
     }
     public function cashMovement(int $user, int $session, string $type, int $amount, string $reason): int {
         if (!in_array($type,['in','out'],true) || $amount<1 || $amount>self::MAX_CENTS || trim($reason)==='' || mb_strlen($reason)>255) $this->fail('Movimiento de efectivo inválido.');

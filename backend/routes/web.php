@@ -9,6 +9,7 @@ use App\Http\Controllers\RegisterSessionController;
 use App\Http\Controllers\CatalogImportController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\QrAttemptController;
+use App\Http\Controllers\QrIncidentController;
 use App\Http\Middleware\EnsureActiveUser;
 use App\Http\Middleware\RequireAdmin;
 
@@ -65,6 +66,9 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
     Route::get('/branches/{branch}/stocks/{product}/sales', [InventoryController::class, 'sales']);
     Route::get('/branches/{branch}/stocks/{product}/mode-changes', [InventoryController::class, 'modeHistory']);
     Route::middleware(RequireAdmin::class)->prefix('admin')->group(function () {
+        Route::get('/branches/{branch}/qr-incidents', [QrIncidentController::class, 'index']);
+        Route::get('/qr-incidents/{id}', [QrIncidentController::class, 'show']);
+        Route::post('/qr-incidents/{id}/retry', [QrIncidentController::class, 'retry']);
         Route::get('/catalog-imports', [CatalogImportController::class, 'index']);
         Route::post('/catalog-imports', [CatalogImportController::class, 'stage']);
         Route::get('/catalog-imports/{import}/preview', [CatalogImportController::class, 'preview']);

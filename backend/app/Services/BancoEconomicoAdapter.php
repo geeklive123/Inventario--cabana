@@ -110,6 +110,8 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         if ($cents!==(string)$attempt->total_cents || ($payment['currency'] ?? null)!==$attempt->currency || ($payment['qrId'] ?? null)!==$attempt->bank_qr_id) return $mismatch;
         $tx=$payment['transactionId'] ?? null;
         return ['status'=>'paid','bank_qr_id'=>$attempt->bank_qr_id,'amount_cents'=>(int)$attempt->total_cents,'currency'=>$attempt->currency,
-            'bank_payment_id'=>is_string($tx) && strlen($tx)<=190 && trim($tx)!=='' ? $tx : null];
+            'bank_payment_id'=>is_string($tx) && strlen($tx)<=190 && trim($tx)!=='' ? $tx : null,
+            // Campo utilizado solo por el verificador ficticio; el contrato real aún no lo garantiza.
+            'commercial_reference'=>is_string($payment['commercialReference'] ?? null) && strlen($payment['commercialReference'])<=64 ? $payment['commercialReference'] : null];
     }
 }

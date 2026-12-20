@@ -1,6 +1,6 @@
 # Estados mínimos propuestos para QR
 
-Diseño simplificado, aún no implementado. El intento no es una venta y ningún estado local demuestra por sí solo un pago bancario. El sistema conserva evidencia y no reemite a ciegas.
+Estados implementados parcialmente: la finalización `completed` solo se ejercita en pruebas con correlación ficticia; el banco real y la finalización fuera de testing permanecen bloqueados. El intento no es una venta y ningún estado local demuestra por sí solo un pago bancario. El sistema conserva evidencia y no reemite a ciegas.
 
 | Estado | Significado y transición |
 | --- | --- |
@@ -34,3 +34,5 @@ stateDiagram-v2
 ```
 
 La observación de pago se guarda antes de la transacción de venta y puede representarse mediante evidencia del intento/evento, sin añadir un estado visible extra. Si el pago llega después del vencimiento, cancelación o cierre excepcional, se registra y concilia conforme a la decisión anterior; no se finaliza automáticamente. El administrador puede autorizar una resolución posterior según política aún no definida, sin modificar cierres históricos silenciosamente. El vencimiento visual debe dejar claro que el QR aún podría ser pagable. Un cambio de estado debe estar sujeto a bloqueo y autorización; nunca pasar `review` a `completed` sin evidencia bancaria y validación de inventario.
+
+En pruebas, `review` con `payment_verified_simulated` permite finalizar; un conflicto de stock o sesión queda en `review` con `sale_finalize_failed`, conserva evidencia y admite reintento administrativo auditado. Una interrupción después de persistir evidencia puede recuperarse consultando el mismo intento. Fuera de testing no hay resolución que finalice ventas QR ni forma de declarar verificada manualmente la referencia.

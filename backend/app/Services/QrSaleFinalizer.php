@@ -1,0 +1,66 @@
+<?php
+namespace App\Services;
+
+use App\Models\QrAttemptEvent;
+use App\Models\QrPaymentAttempt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class QrSaleFinalizer {
+    public function __construct(private readonly PosService $pos) {}
+
+    public function finalize(int $attemptId,?int $actorId=null): QrPaymentAttempt {
+        // La correlación comercial real sigue sin garantías: nunca vender fuera de pruebas.
+        if (!app()->environment('testing')) throw new \LogicException('La finalización QR real permanece bloqueada.');
+        try {
+            return DB::transaction(function () use ($attemptId,$actorId) {
+                $candidate=QrPaymentAttempt::findOrFail($attemptId);
+                $session=DB::table('register_sessions')->where('id',$candidate->register_session_id)->lockForUpdate()->first();
+                $a=QrPaymentAttempt::whereKey($attemptId)->lockForUpdate()->firstOrFail();
+                if ($a->status==='completed' && $a->sale()->exists()) return $a;
+                $e=$a->bank_evidence ?? [];
+                if ($a->status!=='review' || !in_array($a->issue_code,['payment_verified_simulated','sale_finalize_failed'],true) || ($e['confirmed'] ?? false)!==true || ($e['reference_verified'] ?? false)!==true
+                    || ($e['bank_qr_id'] ?? null)!==$a->bank_qr_id || ($e['amount_cents'] ?? null)!==(int)$a->total_cents
+                    || ($e['currency'] ?? null)!==$a->currency || ($e['commercial_reference'] ?? null)!==$a->commercial_reference
+                    || !is_string($a->bank_payment_id) || $a->bank_payment_id==='' || ($e['bank_payment_id'] ?? null)!==$a->bank_payment_id)
+                    throw ValidationException::withMessages(['qr'=>'La evidencia bancaria no está verificada.']);
+                if (!$session || $session->closed_at!==null || (int)$session->user_id!==(int)$a->user_id || (int)$session->register_id!==(int)$a->register_id)
+                    throw ValidationException::withMessages(['qr'=>'Sesión de caja no disponible.']);
+                if (!$a->expires_at || $a->expires_at->isPast()) throw ValidationException::withMessages(['qr'=>'El pago fuera de plazo requiere conciliación.']);
+                $register=DB::table('registers')->where('id',$a->register_id)->first();
+                if (!$register || (int)$register->branch_id!==(int)$a->branch_id || !DB::table('users')->where('id',$a->user_id)->where('active',true)->exists() || !DB::table('branch_user')->where('branch_id',$a->branch_id)->where('user_id',$a->user_id)->exists())
+                    throw ValidationException::withMessages(['qr'=>'Sucursal o responsable no disponible.']);
+                $lines=$a->cart_snapshot['lines'] ?? null;
+                if (!is_array($lines) || !$lines) throw ValidationException::withMessages(['qr'=>'Carrito guardado inválido.']);
+                $ordered=$lines; usort($ordered,fn($x,$y)=>strcmp((string)($x['sku'] ?? ''),(string)($y['sku'] ?? '')));
+                $sum=0;
+                foreach ($ordered as $line) {
+                    if (!isset($line['product_id'],$line['sku'],$line['name'],$line['units'],$line['unit_price_cents'],$line['subtotal_cents'],$line['stock_mode'])
+                        || !is_int($line['units']) || $line['units']<1 || !is_int($line['unit_price_cents']) || $line['unit_price_cents']<0
+                        || $line['unit_price_cents']>intdiv(PosService::MAX_CENTS,$line['units']) || $line['subtotal_cents']!==$line['units']*$line['unit_price_cents']
+                        || $line['subtotal_cents']>PosService::MAX_CENTS-$sum) throw ValidationException::withMessages(['qr'=>'Carrito guardado inválido.']);
+                    $sum+=$line['subtotal_cents'];
+                    $product=DB::table('products')->where('id',$line['product_id'])->lockForUpdate()->first();
+                    if (!$product || !$product->active || $product->sku!==$line['sku']) throw ValidationException::withMessages(['qr'=>'Producto no disponible.']);
+                }
+                if ($sum!==(int)$a->total_cents) throw ValidationException::withMessages(['qr'=>'El total guardado no coincide.']);
+                if ($sum>9007199254740991-$this->pos->totals($session)['qr_sales_cents']) throw ValidationException::withMessages(['qr'=>'Total QR de caja excedido.']);
+                $sale=$this->pos->recordSale((int)$a->user_id,(int)$a->register_session_id,(int)$a->branch_id,$lines,$sum,'qr',null,$a->id);
+                $a->status='completed'; $a->issue_code=null; $a->active_session_id=null; $a->save();
+                QrAttemptEvent::create(['qr_payment_attempt_id'=>$a->id,'user_id'=>$actorId,'event'=>'sale_completed','from_status'=>'review','to_status'=>'completed','reason'=>null,'created_at'=>now()]);
+                return $a->refresh();
+            },3);
+        } catch (ValidationException $e) {
+            // El pago y su evidencia ya fueron guardados en una transacción anterior.
+            DB::transaction(function () use ($attemptId,$actorId,$e) {
+                $a=QrPaymentAttempt::whereKey($attemptId)->lockForUpdate()->firstOrFail();
+                if ($a->status!=='review' || !in_array($a->issue_code,['payment_verified_simulated','sale_finalize_failed'],true)) return;
+                $a->status='review';
+                if ($a->issue_code==='payment_verified_simulated') $a->issue_code='sale_finalize_failed';
+                $a->save();
+                QrAttemptEvent::create(['qr_payment_attempt_id'=>$a->id,'user_id'=>$actorId,'event'=>'sale_finalize_failed','from_status'=>'review','to_status'=>'review','reason'=>mb_substr($e->getMessage(),0,255),'created_at'=>now()]);
+            });
+            return QrPaymentAttempt::findOrFail($attemptId);
+        }
+    }
+}

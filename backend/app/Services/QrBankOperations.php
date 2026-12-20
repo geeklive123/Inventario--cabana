@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
 
 class QrBankOperations {
-    public function __construct(private readonly QrAttemptService $attempts,private readonly BancoEconomicoAdapter $bank) {}
+    public function __construct(private readonly QrAttemptService $attempts,private readonly BancoEconomicoAdapter $bank,private readonly QrReferenceVerifier $references,private readonly QrSaleFinalizer $finalizer) {}
 
     private function enabled(): void {
         // No external bank communication is permitted in this phase, even if an environment variable is set.
@@ -90,7 +90,11 @@ class QrBankOperations {
             if ($a->last_checked_at && $a->last_checked_at->gt(now()->subSeconds((int)config('baneco.poll_seconds')))) return false;
             $a->last_checked_at=now(); $a->save(); return true;
         },3);
-        if (!$claimed) return $candidate->refresh();
+        if (!$claimed) {
+            $candidate->refresh();
+            if ($candidate->status==='review' && $candidate->issue_code==='payment_verified_simulated') return $this->finalizer->finalize($candidate->id,$user);
+            return $candidate;
+        }
         try { $result=$this->bank->check($candidate->refresh()); }
         catch (QrBankException $e) {
             return DB::transaction(function () use ($candidate,$user,$e) {
@@ -101,14 +105,18 @@ class QrBankOperations {
                 $a->save(); $this->event($a,$user,'bank_check_failed',$from,$e->issue); return $a;
             },3);
         }
-        try { return DB::transaction(function () use ($candidate,$user,$result) {
+        $candidate->refresh();
+        $late=$candidate->expires_at && $candidate->expires_at->isPast();
+        $correlated=($result['status'] ?? null)==='paid' && app()->environment('testing') && $candidate->expires_at && !$late && $this->references->verify($candidate,$result);
+        try { $observed=DB::transaction(function () use ($candidate,$user,$result,$correlated,$late) {
             $a=QrPaymentAttempt::whereKey($candidate->id)->lockForUpdate()->firstOrFail(); $from=$a->status;
             if (!in_array($from,['pending','unknown'],true)) return $a;
             if ($result['status']==='paid') {
-                // El banco aún no ha garantizado la correlación de referencia. Nunca finalizar venta en esta fase.
+                // Solo el verificador ficticio de pruebas puede confirmar la referencia por ahora.
                 $a->bank_evidence=['confirmed'=>true,'bank_reported_paid'=>true,'bank_qr_id'=>$result['bank_qr_id'],'amount_cents'=>$result['amount_cents'],
-                    'currency'=>$result['currency'],'bank_payment_id'=>$result['bank_payment_id'],'reference_verified'=>false];
-                $a->status='review'; $a->issue_code='payment_confirmed_reference_unverified';
+                    'currency'=>$result['currency'],'bank_payment_id'=>$result['bank_payment_id'],'reference_verified'=>$correlated,
+                    'commercial_reference'=>$correlated ? $result['commercial_reference'] : null];
+                $a->status='review'; $a->issue_code=$correlated ? 'payment_verified_simulated' : ($late ? 'late_payment' : 'payment_confirmed_reference_unverified');
                 if ($result['bank_payment_id']) {
                     $duplicate=QrPaymentAttempt::where('bank_payment_scope','baneco')->where('bank_payment_id',$result['bank_payment_id'])->where('id','!=',$a->id)->exists();
                     if ($duplicate) $a->issue_code='bank_payment_id_collision';
@@ -122,7 +130,10 @@ class QrBankOperations {
                 $a->status='review'; $a->issue_code='expiry_unconfirmed';
             } else { $a->status='pending'; $a->issue_code=null; }
             $a->save(); $this->event($a,$user,'bank_checked',$from,$a->issue_code); return $a;
-        },3); } catch (\Illuminate\Database\QueryException $e) {
+        },3);
+        if ($observed->issue_code==='payment_verified_simulated') return $this->finalizer->finalize($observed->id,$user);
+        return $observed;
+        } catch (\Illuminate\Database\QueryException $e) {
             $paymentId=$result['bank_payment_id'] ?? null;
             if (($result['status'] ?? null)!=='paid' || !$paymentId || !QrPaymentAttempt::where('bank_payment_scope','baneco')->where('bank_payment_id',$paymentId)->where('id','!=',$candidate->id)->exists()) throw $e;
             return DB::transaction(function () use ($candidate,$user,$result) {

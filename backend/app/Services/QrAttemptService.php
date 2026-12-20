@@ -74,7 +74,7 @@ class QrAttemptService {
             if (!in_array($to,self::TRANSITIONS[$from] ?? [],true)) throw ValidationException::withMessages(['status'=>'Transición QR no permitida.']);
             if ($to === 'pending' && !$attempt->bank_qr_id) throw ValidationException::withMessages(['status'=>'Falta el identificador bancario del QR.']);
             if ($to === 'cancelled' && $from !== 'prepared') throw ValidationException::withMessages(['status'=>'La cancelación bancaria requiere evidencia; aún no está implementada.']);
-            if ($to === 'completed' && (!$session || $session->closed_at !== null || !$attempt->sale()->exists() || empty($attempt->bank_evidence['confirmed'])))
+            if ($to === 'completed' && (!app()->environment('testing') || !$session || $session->closed_at !== null || !$attempt->sale()->exists() || empty($attempt->bank_evidence['confirmed']) || empty($attempt->bank_evidence['reference_verified'])))
                 throw ValidationException::withMessages(['status'=>'La finalización requiere venta y confirmación bancaria verificadas.']);
             if (in_array($to,['review','cancelled'],true) && (!is_string($reason) || trim($reason)==='' || mb_strlen($reason)>255))
                 throw ValidationException::withMessages(['reason'=>'Se requiere motivo de hasta 255 caracteres.']);

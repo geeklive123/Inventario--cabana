@@ -128,3 +128,13 @@ Pruebas: **66 pruebas PHP, 776 aserciones**, con SQLite en memoria y respuestas 
 
 No se inició MariaDB, no se alteraron las copias de recuperación, el Excel original ni `importacion_prueba.sqlite`; las huellas de los dos últimos se conservaron. No se modificó el frontend ni se ejecutaron cobros reales.
 
+## Fase 3.5 — finalización QR en pruebas aisladas
+
+Se reutiliza el registro transaccional de ventas para finalizar un pago QR simulado y verificado con el carrito y los precios guardados. En una misma transacción se registran venta, detalle, vínculo único con el intento, movimientos y descuento de inventario controlado, y finalización del intento. Los productos ilimitados conservan sus cantidades sin inventar existencias. Los ingresos QR se informan por separado y no forman parte del efectivo esperado de caja. No se añadieron migraciones ni reservas de inventario.
+
+La referencia comercial sigue sin garantías confirmadas por el banco: el verificador predeterminado no la acredita y tanto la finalización como las llamadas bancarias reales permanecen bloqueadas. Solo las pruebas en `testing` pueden suministrar un verificador y respuestas HTTP ficticios. Un pago confirmado sin correlación verificable, tardío o que no puede finalizar por stock u otra incidencia queda en revisión; no se ignora ni se convierte en venta. La recuperación y el reintento administrativo registran eventos y no aceptan una confirmación del frontend. No se implementaron devoluciones automáticas ni impresión.
+
+Las pruebas automatizadas usaron datos ficticios y SQLite en memoria: **77 pruebas PHP y 867 aserciones**, **33 pruebas React** y **4 pruebas Python**, todas aprobadas. Cubren finalización única, precios históricos, stock controlado e ilimitado, efectivo separado, incidencias y recuperación tras fallo transaccional. Los escenarios de seis cajeras y la concurrencia real requieren pruebas posteriores en una base InnoDB dedicada; SQLite no demuestra ese comportamiento. También faltan la confirmación del contrato y correlación bancaria, la protección de auditoría frente a SQL directo y la aprobación para habilitar operaciones reales.
+
+El contrato del POS y las incidencias está en [CONTRATO_API.md](CONTRATO_API.md) y la guía para Antigravity en [INTEGRACION_FRONTEND_QR.md](../docs/INTEGRACION_FRONTEND_QR.md). Los cambios permanecen en `feature/qr-backend`; no se modificaron el worktree de Antigravity ni `frontend/`. No se inició MariaDB ni se tocaron las copias de recuperación; las huellas del Excel original y de `importacion_prueba.sqlite` permanecen iguales.
+

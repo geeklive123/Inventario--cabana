@@ -1,6 +1,6 @@
 # Configuración bancaria QR — Fase 3.4
 
-La integración está **deshabilitada fuera de `APP_ENV=testing`**, incluso si se habilita una variable. En pruebas se exige `Http::fake`; el adaptador activa `Http::preventStrayRequests()` para impedir llamadas no simuladas. No se ha contactado al banco, no existe venta QR definitiva ni se han usado credenciales reales. Antes de cualquier homologación o llamada real se requiere aprobación expresa, revisión del bloqueo de fase y configuración separada.
+La integración está **deshabilitada fuera de `APP_ENV=testing`**, incluso si se habilita una variable. En pruebas se exige `Http::fake`; el adaptador activa `Http::preventStrayRequests()` para impedir llamadas no simuladas. No se ha contactado al banco ni se han usado credenciales reales. La Fase 3.5 finaliza ventas solo en pruebas cuando se inyecta un verificador ficticio; la correlación y finalización reales continúan bloqueadas. Antes de cualquier homologación o llamada real se requiere aprobación expresa, revisión del bloqueo de fase y configuración separada.
 
 ## Variables previstas
 
@@ -23,7 +23,7 @@ El protocolo estudiado envía datos de autenticación al endpoint de preparació
 
 `BancoEconomicoAdapter` implementa `QrBankAdapter`, basado en los servicios de autenticación, emisión y consulta del POS interno documentados en [DISENO_TECNICO_QR.md](DISENO_TECNICO_QR.md). `QrBankOperations` conserva el intento antes de emitir, llama al proveedor fuera de transacciones y conserva el resultado o la incertidumbre. No se copia configuración ni credenciales de Masa Maná; su modelo de pedidos, pagos mixtos y checkout público no se incorporan. La comunicación real y el proveedor de producción no están habilitados.
 
-El POS de referencia envía una referencia comercial en la generación, pero la consulta revisada no devuelve una relación contractual demostrada entre ella y el identificador de abono. Cabana valida ID QR, importe y moneda; si el banco indica pagado, lo conserva como **confirmado, referencia no verificada, en revisión**. Si los datos no coinciden, conserva una observación mínima y pide revisión. Ninguno de esos casos crea una venta o descuenta inventario en esta fase.
+El POS de referencia envía una referencia comercial en la generación, pero la consulta revisada no devuelve una relación contractual demostrada entre ella y el identificador de abono. Cabana valida ID QR, importe y moneda; por defecto, si el banco simulado indica pagado, lo conserva como **confirmado, referencia no verificada, en revisión**. Si los datos no coinciden, conserva una observación mínima y pide revisión. Solo las pruebas inyectan un verificador ficticio para ejercitar la venta; ningún verificador real está habilitado.
 
 Si la base de datos falla después de recibir una respuesta y antes de guardar la evidencia, no se puede garantizar su persistencia: quedan el intento y la referencia preparados anteriormente, y es necesario volver a consultar o conciliar con el banco. Una interrupción después de reclamar emisión pero antes de registrar su resultado queda incierta; no se reenvía automáticamente. La recuperación por referencia sin ID QR depende de capacidades aún no confirmadas del proveedor.
 
