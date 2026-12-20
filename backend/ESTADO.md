@@ -138,3 +138,9 @@ Las pruebas automatizadas usaron datos ficticios y SQLite en memoria: **77 prueb
 
 El contrato del POS y las incidencias está en [CONTRATO_API.md](CONTRATO_API.md) y la guía para Antigravity en [INTEGRACION_FRONTEND_QR.md](../docs/INTEGRACION_FRONTEND_QR.md). Los cambios permanecen en `feature/qr-backend`; no se modificaron el worktree de Antigravity ni `frontend/`. No se inició MariaDB ni se tocaron las copias de recuperación; las huellas del Excel original y de `importacion_prueba.sqlite` permanecen iguales.
 
+## Fase 3.6 — preparación de integración QR
+
+Se amplió la [guía de integración](../docs/INTEGRACION_FRONTEND_QR.md) con ejemplos HTTP, permisos, estados, recuperación, incidencias, propuesta de simulación visual aislada y plan de integración. Se añadieron dos pruebas de contrato para frontend con SQLite en memoria y HTTP ficticio: **2 pruebas, 76 aserciones**. La suite PHP completa aprobó **79 pruebas y 943 aserciones**. No se habilitó un simulador visual ni se modificó lógica bancaria o de ventas.
+
+Al revisar Git, `feature/qr-backend` estaba en `a95ccd8` y `feature/ui-cabana` en `ff25f3b`, ambos worktrees limpios, sin archivos coincidentes cambiados desde el ancestro común. La finalización del trabajo de Antigravity aún requiere confirmación; no se creó el worktree de integración ni se fusionaron ramas. El banco real permanece bloqueado; no se inició MariaDB.
+
