@@ -165,6 +165,13 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     expect(screen.queryByText('Asignación de sucursales')).not.toBeInTheDocument();
     expect(screen.queryByText('Cajas por sucursal')).not.toBeInTheDocument();
 
+    // Permite plegar y expandir el menú lateral compacto (UI-02) conservando la navegación accesible
+    const collapseBtn = screen.getByRole('button', { name: 'Plegar menú lateral' });
+    fireEvent.click(collapseBtn);
+    expect(screen.getByRole('button', { name: 'Expandir menú lateral' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Expandir menú lateral' }));
+    expect(screen.getByRole('button', { name: 'Plegar menú lateral' })).toBeInTheDocument();
+
     // Detecta sesión abierta #77 sin cerrarla
     await waitFor(() => {
       expect(screen.getAllByText(/Sesión #77/i).length).toBeGreaterThan(0);

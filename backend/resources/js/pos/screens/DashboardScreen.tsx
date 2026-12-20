@@ -26,6 +26,7 @@ import type {
   AppScreen,
   Branch,
   MeResponse,
+  PosRegister,
   SelectedWorkstation,
 } from '../types/api';
 
@@ -49,6 +50,9 @@ export function DashboardScreen({
   const [myBranches, setMyBranches] = useState<Branch[]>([]);
   const [allBranches, setAllBranches] = useState<Branch[]>([]);
   const [allUsers, setAllUsers] = useState<AdminUser[]>([]);
+  const [branchRegisters, setBranchRegisters] = useState<
+    Array<PosRegister & { branchName: string }>
+  >([]);
   const [registerCounts, setRegisterCounts] = useState<{ total: number; open: number }>({
     total: 0,
     open: 0,
@@ -67,11 +71,15 @@ export function DashboardScreen({
       let activeSessionFound: SelectedWorkstation | null = null;
       let totalRegs = 0;
       let openRegs = 0;
+      const collectedRegs: Array<PosRegister & { branchName: string }> = [];
 
       for (const b of assigned) {
         const regs = await listBranchRegisters(b.id);
         totalRegs += regs.length;
         openRegs += regs.filter((r) => r.is_open).length;
+        for (const r of regs) {
+          collectedRegs.push({ ...r, branchName: b.name });
+        }
 
         if (!activeSessionFound) {
           const mine = regs.find((r) => r.my_session_id !== null);
@@ -88,6 +96,7 @@ export function DashboardScreen({
         }
       }
 
+      setBranchRegisters(collectedRegs);
       setRegisterCounts({ total: totalRegs, open: openRegs });
       setDetectedSession(activeSessionFound);
       if (assigned.length === 1 && activeSessionFound && !workstationRef.current) {
@@ -121,13 +130,18 @@ export function DashboardScreen({
   const inactiveUsersCount = allUsers.length - activeUsersCount;
   const currentWorkstation = workstation ?? detectedSession;
   const freeRegistersCount = Math.max(0, registerCounts.total - registerCounts.open);
+  const primaryBranchName =
+    currentWorkstation?.branchName ??
+    (myBranches.length > 0 ? myBranches.map((b) => b.name).join(', ') : 'Sin sucursal asignada');
 
   return (
     <div>
       <div className="mj-page-header">
         <div>
           <div className="mj-page-eyebrow">
-            {isAdmin ? 'Administración · Importadora Cabana' : 'Atención en Caja · Importadora Cabana'}
+            {isAdmin
+              ? 'Administración · Importadora Cabana'
+              : 'Atención en Caja · Importadora Cabana'}
           </div>
           <h1 className="mj-page-title">¡Hola, {user.name}!</h1>
         </div>
@@ -178,7 +192,7 @@ export function DashboardScreen({
       {isAdmin && !loading && myBranches.length === 0 && (
         <FeedbackBanner
           kind="info"
-          message="Para abrir una caja con tu cuenta, primero asígnate una sucursal en «Asignación de sucursales»."
+          message="Para operar una caja con tu cuenta, asígnate primero una sucursal en «Asignación de sucursales»."
         />
       )}
 
@@ -189,11 +203,12 @@ export function DashboardScreen({
         />
       )}
 
+      {/* INDICADORES DE USUARIO, SUCURSAL, CAJA Y ESTADO DE SESIÓN (API REAL) */}
       <div className="mj-stats-grid">
         <div className="mj-stat-card">
           <div>
-            <div className="mj-stat-label">Responsable en turno</div>
-            <div className="mj-stat-value" style={{ fontSize: 20 }}>
+            <div className="mj-stat-label">Usuario en sesión</div>
+            <div className="mj-stat-value" style={{ fontSize: 19 }}>
               {user.name}
             </div>
             <div className="mj-stat-note">
@@ -207,8 +222,27 @@ export function DashboardScreen({
 
         <div className="mj-stat-card">
           <div>
-            <div className="mj-stat-label">Caja activa y estado</div>
-            <div className="mj-stat-value" style={{ fontSize: 20 }}>
+            <div className="mj-stat-label">Sucursal asignada</div>
+            <div className="mj-stat-value" style={{ fontSize: 19 }}>
+              {loading ? '…' : primaryBranchName}
+            </div>
+            <div className="mj-stat-note">
+              {loading
+                ? 'Consultando...'
+                : myBranches.length > 0
+                  ? `${registerCounts.total} cajas habilitadas en tienda`
+                  : 'Pendiente de asignación'}
+            </div>
+          </div>
+          <div className="mj-stat-icon">
+            <BranchIcon />
+          </div>
+        </div>
+
+        <div className="mj-stat-card">
+          <div>
+            <div className="mj-stat-label">Caja y estado de sesión</div>
+            <div className="mj-stat-value" style={{ fontSize: 19 }}>
               {loading
                 ? '…'
                 : currentWorkstation
@@ -221,13 +255,13 @@ export function DashboardScreen({
               ) : currentWorkstation ? (
                 currentWorkstation.sessionId ? (
                   <span style={{ color: 'var(--cb-success-ink)', fontWeight: 700 }}>
-                    ● Abierta · Sesión #{currentWorkstation.sessionId} ({currentWorkstation.branchName})
+                    ● Abierta · Sesión #{currentWorkstation.sessionId}
                   </span>
                 ) : (
-                  `Cerrada · ${currentWorkstation.branchName}`
+                  'Cerrada · Lista para apertura'
                 )
               ) : (
-                'Elige una caja disponible para iniciar'
+                'Selecciona una caja libre para cobrar'
               )}
             </div>
           </div>
@@ -238,8 +272,8 @@ export function DashboardScreen({
 
         <div className="mj-stat-card">
           <div>
-            <div className="mj-stat-label">Cajas en tu sucursal</div>
-            <div className="mj-stat-value" style={{ fontSize: 20 }}>
+            <div className="mj-stat-label">Cajas simultáneas</div>
+            <div className="mj-stat-value" style={{ fontSize: 19 }}>
               {loading
                 ? '…'
                 : myBranches.length === 0
@@ -247,50 +281,104 @@ export function DashboardScreen({
                   : `${freeRegistersCount} libres · ${registerCounts.open} abiertas`}
             </div>
             <div className="mj-stat-note">
-              {myBranches.length > 0
-                ? myBranches.map((b) => b.name).join(', ')
-                : 'Sin sucursal asignada'}
+              {isAdmin && !loading
+                ? `Personal: ${activeUsersCount} activos · ${inactiveUsersCount} inactivos (${allBranches.length} ${
+                    allBranches.length === 1 ? 'sucursal' : 'sucursales'
+                  })`
+                : 'Inventario compartido en tiempo real'}
             </div>
           </div>
-          <div className="mj-stat-icon">
-            <BranchIcon />
+          <div className="mj-stat-icon is-teal">
+            <CashIcon />
           </div>
         </div>
-
-        {isAdmin && (
-          <>
-            <div className="mj-stat-card">
-              <div>
-                <div className="mj-stat-label">Personal registrado</div>
-                <div className="mj-stat-value" style={{ fontSize: 20 }}>
-                  {loading ? '…' : allUsers.length}
-                </div>
-                <div className="mj-stat-note">
-                  {loading
-                    ? 'Consultando...'
-                    : `${activeUsersCount} activos · ${inactiveUsersCount} inactivos`}
-                </div>
-              </div>
-              <div className="mj-stat-icon">
-                <UsersIcon />
-              </div>
-            </div>
-
-            <div className="mj-stat-card">
-              <div>
-                <div className="mj-stat-label">Sucursales registradas</div>
-                <div className="mj-stat-value" style={{ fontSize: 20 }}>
-                  {loading ? '…' : allBranches.length}
-                </div>
-                <div className="mj-stat-note">Tiendas activas en el sistema</div>
-              </div>
-              <div className="mj-stat-icon is-teal">
-                <BranchIcon />
-              </div>
-            </div>
-          </>
-        )}
       </div>
+
+      {/* ACCESOS RÁPIDOS DIRECTOS: VENTAS, PRODUCTOS, INVENTARIO Y CAJAS */}
+      <div className="mj-card mj-quick-strip-card">
+        <div className="mj-quick-strip-head">
+          <span className="mj-quick-strip-title">Accesos rápidos</span>
+          <span className="mj-quick-strip-sub">Operación directa de mostrador</span>
+        </div>
+        <div className="mj-quick-strip-btns">
+          <button
+            type="button"
+            className="mj-btn mj-btn-primary"
+            onClick={() => onNavigate('pos')}
+          >
+            <CartIcon size={17} />
+            <span>Ventas (POS)</span>
+          </button>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary"
+            onClick={() => onNavigate(isAdmin ? 'admin-products' : 'catalog-products')}
+          >
+            <TagIcon size={17} />
+            <span>Catálogo de productos</span>
+          </button>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary"
+            onClick={() => onNavigate('inventory')}
+          >
+            <InventoryIcon size={17} />
+            <span>Control de inventario</span>
+          </button>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary"
+            onClick={() =>
+              onNavigate(currentWorkstation?.sessionId ? 'cash-sessions' : 'workstation')
+            }
+          >
+            <RegisterIcon size={17} />
+            <span>Cajas y turnos</span>
+          </button>
+        </div>
+      </div>
+
+      {/* MONITOR EN VIVO DE CAJAS SIMULTÁNEAS DE LA SUCURSAL */}
+      {!loading && branchRegisters.length > 0 && (
+        <div className="mj-card" style={{ padding: '14px 16px' }}>
+          <div className="mj-card-header" style={{ marginBottom: 10 }}>
+            <div>
+              <h2 className="mj-card-title" style={{ fontSize: 15.5 }}>
+                Estado de cajas en sucursal ({branchRegisters.length})
+              </h2>
+            </div>
+            <button
+              type="button"
+              className="mj-btn mj-btn-ghost mj-btn-sm"
+              onClick={() => onNavigate('workstation')}
+            >
+              Gestionar mi puesto
+            </button>
+          </div>
+          <div className="mj-registers-live-grid">
+            {branchRegisters.map((reg) => {
+              const isMine = reg.my_session_id !== null;
+              return (
+                <div
+                  key={reg.id}
+                  className={`mj-register-live-tile ${
+                    isMine ? 'is-mine' : reg.is_open ? 'is-busy' : 'is-free'
+                  }`}
+                >
+                  <div className="mj-register-live-name">{reg.name}</div>
+                  <div className="mj-register-live-state">
+                    {isMine
+                      ? `● Tu turno (#${reg.my_session_id})`
+                      : reg.is_open
+                        ? '● Ocupada en turno'
+                        : '○ Disponible'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <h2 className="mj-card-title" style={{ marginBottom: 12 }}>
         Módulos de operación

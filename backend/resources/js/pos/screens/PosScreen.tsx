@@ -140,7 +140,9 @@ export function PosScreen({
   const [skuError, setSkuError] = useState<string | null>(null);
   const [skuInfo, setSkuInfo] = useState<string | null>(null);
   const skuInputRef = useRef<HTMLInputElement | null>(null);
+  const manualSearchRef = useRef<HTMLInputElement | null>(null);
   const receivedInputRef = useRef<HTMLInputElement | null>(null);
+  const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Buscador auxiliar de catálogo de sucursal e imágenes de referencia
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -306,28 +308,51 @@ export function PosScreen({
 
   useEffect(() => {
     function handlePosShortcuts(e: KeyboardEvent) {
-      if (e.key === 'Escape' && previewImage) {
-        e.preventDefault();
-        setPreviewImage(null);
-        skuInputRef.current?.focus();
-        return;
+      if (e.key === 'Escape') {
+        if (previewImage) {
+          e.preventDefault();
+          setPreviewImage(null);
+          skuInputRef.current?.focus();
+          return;
+        }
+        if (catalogOpen) {
+          e.preventDefault();
+          setCatalogOpen(false);
+          skuInputRef.current?.focus();
+          return;
+        }
       }
       if (saleUncertain || selling) return;
       if (e.key === 'F2') {
         e.preventDefault();
         skuInputRef.current?.focus();
         skuInputRef.current?.select();
+      } else if (e.key === 'F3') {
+        e.preventDefault();
+        setCatalogOpen(true);
+        window.setTimeout(() => {
+          manualSearchRef.current?.focus();
+          manualSearchRef.current?.select();
+        }, 0);
       } else if (e.key === 'F4') {
         if (receivedInputRef.current && !receivedInputRef.current.disabled) {
           e.preventDefault();
           receivedInputRef.current.focus();
           receivedInputRef.current.select();
         }
+      } else if (e.key === 'F8') {
+        if (quote) {
+          e.preventDefault();
+          setReceivedBs(centsToDecimalInput(quote.total_cents));
+          window.setTimeout(() => {
+            confirmBtnRef.current?.focus();
+          }, 0);
+        }
       }
     }
     window.addEventListener('keydown', handlePosShortcuts);
     return () => window.removeEventListener('keydown', handlePosShortcuts);
-  }, [previewImage, saleUncertain, selling]);
+  }, [catalogOpen, previewImage, quote, saleUncertain, selling]);
 
   // Recalcular cotización en el servidor cada vez que cambia el carrito (salvo cuando está bloqueado en estado incierto)
   const refreshServerQuote = useCallback(async (branchId: number, rows: PosCartRow[]) => {
@@ -819,6 +844,9 @@ export function PosScreen({
       <div className="mj-page-header mj-pos-topbar">
         <div className="mj-pos-topbar-title">
           <h1 className="mj-page-title">Punto de Venta (POS)</h1>
+          <span className="mj-pos-cashier-chip">
+            {isAdmin ? 'Admin' : 'Cajera'}: {user.name}
+          </span>
           {!loadingContext && branches.length > 0 && (
             currentSession ? (
               <span className="mj-pos-session-chip is-open">
@@ -1084,13 +1112,39 @@ export function PosScreen({
                   <button
                     type="button"
                     className="mj-btn mj-btn-secondary"
-                    onClick={() => setCatalogOpen((v) => !v)}
+                    onClick={() => {
+                      setCatalogOpen((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          window.setTimeout(() => manualSearchRef.current?.focus(), 0);
+                        }
+                        return next;
+                      });
+                    }}
                     disabled={saleUncertain || selling}
                   >
                     <SearchIcon size={15} />
                     <span>{catalogOpen ? 'Ocultar catálogo' : 'Catálogo'}</span>
                   </button>
                 </form>
+
+                <div className="mj-pos-shortcuts-bar" aria-label="Atajos de teclado del punto de venta">
+                  <span>
+                    <kbd>F2</kbd> Escáner SKU
+                  </span>
+                  <span>
+                    <kbd>F3</kbd> Buscar nombre/código
+                  </span>
+                  <span>
+                    <kbd>F4</kbd> Efectivo recibido
+                  </span>
+                  <span>
+                    <kbd>F8</kbd> Monto exacto
+                  </span>
+                  <span>
+                    <kbd>Esc</kbd> Volver a escáner
+                  </span>
+                </div>
 
                 {/* BUSCADOR AUXILIAR DE CATÁLOGO */}
                 {catalogOpen && (
@@ -1100,6 +1154,8 @@ export function PosScreen({
                       style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}
                     >
                       <input
+                        ref={manualSearchRef}
+                        id="pos-manual-search-input"
                         type="search"
                         className="mj-input"
                         style={{ flex: '1 1 200px' }}
@@ -1847,27 +1903,38 @@ export function PosScreen({
                     )}
                   </div>
 
-                  {/* PREVISUALIZACIÓN DE CAMBIO */}
-                  <div
-                    className={`mj-pos-change-box ${
-                      estimatedChangeCents === null
-                        ? ''
-                        : estimatedChangeCents < 0
-                          ? 'is-short'
-                          : 'is-ready'
-                    }`}
-                  >
-                    <span className="mj-pos-change-label">Cambio a entregar</span>
-                    <span className="mj-pos-change-value">
-                      {estimatedChangeCents === null
-                        ? 'Bs. 0.00'
-                        : estimatedChangeCents < 0
-                          ? `Faltan ${formatCentsToBolivianos(Math.abs(estimatedChangeCents))}`
-                          : formatCentsToBolivianos(estimatedChangeCents)}
-                    </span>
+                  {/* RESUMEN DE EFECTIVO RECIBIDO Y CAMBIO A ENTREGAR */}
+                  <div className="mj-pos-cash-summary">
+                    <div className="mj-pos-cash-summary-row">
+                      <span>Efectivo recibido</span>
+                      <strong>
+                        {parsedReceivedCents !== null
+                          ? formatCentsToBolivianos(parsedReceivedCents)
+                          : 'Bs. 0.00'}
+                      </strong>
+                    </div>
+                    <div
+                      className={`mj-pos-change-box ${
+                        estimatedChangeCents === null
+                          ? ''
+                          : estimatedChangeCents < 0
+                            ? 'is-short'
+                            : 'is-ready'
+                      }`}
+                    >
+                      <span className="mj-pos-change-label">Cambio a entregar</span>
+                      <span className="mj-pos-change-value">
+                        {estimatedChangeCents === null
+                          ? 'Bs. 0.00'
+                          : estimatedChangeCents < 0
+                            ? `Faltan ${formatCentsToBolivianos(Math.abs(estimatedChangeCents))}`
+                            : formatCentsToBolivianos(estimatedChangeCents)}
+                      </span>
+                    </div>
                   </div>
 
                   <button
+                    ref={confirmBtnRef}
                     type="submit"
                     className="mj-btn mj-btn-primary mj-btn-block"
                     style={{ minHeight: 46, fontSize: 15 }}
