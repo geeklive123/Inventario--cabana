@@ -671,6 +671,115 @@ export interface BranchInventoryMovementsReportResponse {
   movements: PaginatedResponse<BranchInventoryMovementReportRow>;
 }
 
+// ============================================================================
+// Pagos QR e Incidencias Administrativas QR — Fase UI-09 (INTEGRACION_FRONTEND_QR.md)
+// ============================================================================
+
+export type QrAttemptStatus =
+  | 'prepared'
+  | 'generating'
+  | 'pending'
+  | 'unknown'
+  | 'review'
+  | 'completed'
+  | 'cancelled';
+
+export interface QrAttemptSnapshotLine {
+  product_id?: number;
+  sku: string;
+  name?: string;
+  presentation?: ProductPresentation;
+  quantity?: number;
+  units: number;
+  unit_price_cents: number;
+  subtotal_cents: number;
+}
+
+export interface CreateQrAttemptPayload {
+  session_id: number;
+  items: PosCartLineInput[];
+}
+
+export interface CreateQrAttemptResponse {
+  id: string;
+  status: QrAttemptStatus;
+  total_cents: number;
+  currency: string;
+}
+
+export interface QrAttemptGenerateResponse {
+  id: string;
+  status: QrAttemptStatus;
+  issue_code: string | null;
+  image_available: boolean;
+}
+
+export interface QrAttemptCheckResponse {
+  id: string;
+  status: QrAttemptStatus;
+  issue_code: string | null;
+  bank_payment_confirmed: boolean;
+  bank_reported_paid: boolean;
+  sale_id: number | null;
+}
+
+export interface QrAttemptCancelResponse {
+  id: string;
+  status: QrAttemptStatus;
+}
+
+export interface QrAttemptRecord {
+  id?: number;
+  public_id: string;
+  branch_id: number;
+  register_id?: number;
+  register_session_id: number;
+  user_id: number;
+  status: QrAttemptStatus;
+  total_cents: number;
+  currency: string;
+  issue_code: string | null;
+  cart_snapshot: QrAttemptSnapshotLine[] | { lines?: QrAttemptSnapshotLine[]; items?: PosCartLineInput[] } | null;
+  expires_at: string | null;
+  last_checked_at?: string | null;
+  created_at: string;
+  updated_at?: string;
+  bank_payment_confirmed?: boolean;
+  bank_reported_paid?: boolean;
+  sale?: { id: number; qr_payment_attempt_id?: number } | null;
+}
+
+export interface QrAttemptEventRecord {
+  id: number;
+  qr_payment_attempt_id?: number;
+  user_id: number | null;
+  event: string;
+  from_status: QrAttemptStatus | null;
+  to_status: QrAttemptStatus | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface AdminQrIncidentDetailResponse {
+  attempt: QrAttemptRecord;
+  sale_id: number | null;
+  bank_reported_paid: boolean;
+  bank_payment_confirmed: boolean;
+  reference_verified: boolean;
+  events: PaginatedResponse<QrAttemptEventRecord>;
+}
+
+export interface AdminQrIncidentRetryPayload {
+  reason: string;
+}
+
+export interface AdminQrIncidentRetryResponse {
+  id: string;
+  status: QrAttemptStatus;
+  issue_code: string | null;
+  sale_id: number | null;
+}
+
 export type AppScreen =
   | 'dashboard'
   | 'pos'
@@ -681,6 +790,7 @@ export type AppScreen =
   | 'admin-reports'
   | 'admin-products'
   | 'admin-catalog-imports'
+  | 'admin-qr-incidents'
   | 'admin-users'
   | 'admin-assignments'
   | 'admin-branches'

@@ -1,6 +1,9 @@
 import type {
   AdminProduct,
   AdminProductPayload,
+  AdminQrIncidentDetailResponse,
+  AdminQrIncidentRetryPayload,
+  AdminQrIncidentRetryResponse,
   AdminRegister,
   AdminUser,
   Branch,
@@ -22,6 +25,8 @@ import type {
   CreateCashMovementPayload,
   CreateCashMovementResponse,
   CreateInventoryMovementPayload,
+  CreateQrAttemptPayload,
+  CreateQrAttemptResponse,
   CreateSalePayload,
   CreateSaleResponse,
   CreateUserPayload,
@@ -38,6 +43,11 @@ import type {
   PosRegister,
   ProductBranchStock,
   ProductHistoricalSaleRecord,
+  QrAttemptCancelResponse,
+  QrAttemptCheckResponse,
+  QrAttemptEventRecord,
+  QrAttemptGenerateResponse,
+  QrAttemptRecord,
   QuoteResponse,
   RegisterSessionDetail,
   RegisterSessionListItem,
@@ -914,5 +924,105 @@ export function getBranchInventoryMovementsReport({
   });
   return apiRequest<BranchInventoryMovementsReportResponse>(
     `/api/branches/${branchId}/reports/inventory-movements?${qs}`,
+  );
+}
+
+// ============================================================================
+// Pagos QR e Incidencias QR — Fase UI-09 (INTEGRACION_FRONTEND_QR.md)
+// ============================================================================
+
+export function createQrAttempt(
+  payload: CreateQrAttemptPayload,
+  idempotencyKey: string,
+): Promise<IdempotentResult<CreateQrAttemptResponse>> {
+  return apiRequestWithMeta<CreateQrAttemptResponse>('/api/qr-attempts', {
+    method: 'POST',
+    idempotencyKey,
+    body: payload,
+  });
+}
+
+export function generateQrAttempt(publicId: string): Promise<QrAttemptGenerateResponse> {
+  return apiRequest<QrAttemptGenerateResponse>(
+    `/api/qr-attempts/${encodeURIComponent(publicId)}/generate`,
+    { method: 'POST' },
+  );
+}
+
+export function checkQrAttempt(publicId: string): Promise<QrAttemptCheckResponse> {
+  return apiRequest<QrAttemptCheckResponse>(
+    `/api/qr-attempts/${encodeURIComponent(publicId)}/check`,
+    { method: 'POST' },
+  );
+}
+
+export function getQrAttempt(publicId: string): Promise<QrAttemptRecord> {
+  return apiRequest<QrAttemptRecord>(`/api/qr-attempts/${encodeURIComponent(publicId)}`);
+}
+
+export function listSessionQrAttempts(
+  sessionId: number,
+  page = 1,
+  perPage = 25,
+): Promise<PaginatedResponse<QrAttemptRecord>> {
+  return apiRequest<PaginatedResponse<QrAttemptRecord>>(
+    `/api/register-sessions/${sessionId}/qr-attempts?page=${page}&per_page=${perPage}`,
+  );
+}
+
+export function listQrAttemptEvents(
+  publicId: string,
+  page = 1,
+): Promise<PaginatedResponse<QrAttemptEventRecord>> {
+  return apiRequest<PaginatedResponse<QrAttemptEventRecord>>(
+    `/api/qr-attempts/${encodeURIComponent(publicId)}/events?page=${page}`,
+  );
+}
+
+export function cancelPreparedQrAttempt(
+  publicId: string,
+  idempotencyKey: string,
+): Promise<IdempotentResult<QrAttemptCancelResponse>> {
+  return apiRequestWithMeta<QrAttemptCancelResponse>(
+    `/api/qr-attempts/${encodeURIComponent(publicId)}/cancel`,
+    {
+      method: 'POST',
+      idempotencyKey,
+    },
+  );
+}
+
+export function getQrAttemptImageUrl(publicId: string): string {
+  return `/api/qr-attempts/${encodeURIComponent(publicId)}/image`;
+}
+
+export function listAdminQrIncidents(
+  branchId: number,
+  page = 1,
+  perPage = 25,
+): Promise<PaginatedResponse<QrAttemptRecord>> {
+  return apiRequest<PaginatedResponse<QrAttemptRecord>>(
+    `/api/admin/branches/${branchId}/qr-incidents?page=${page}&per_page=${perPage}`,
+  );
+}
+
+export function getAdminQrIncidentDetail(
+  publicId: string,
+): Promise<AdminQrIncidentDetailResponse> {
+  return apiRequest<AdminQrIncidentDetailResponse>(
+    `/api/admin/qr-incidents/${encodeURIComponent(publicId)}`,
+  );
+}
+
+export function retryAdminQrIncident(
+  publicId: string,
+  payload: AdminQrIncidentRetryPayload,
+): Promise<AdminQrIncidentRetryResponse> {
+  return apiRequest<AdminQrIncidentRetryResponse>(
+    `/api/admin/qr-incidents/${encodeURIComponent(publicId)}/retry`,
+    {
+      method: 'POST',
+      body: payload,
+    },
   );
 }

@@ -13,6 +13,7 @@ import {
   LogoutIcon,
   MenuIcon,
   PackageIcon,
+  QrCodeIcon,
   RegisterIcon,
   SidebarCollapseIcon,
   TagIcon,
@@ -264,6 +265,20 @@ export function AppShell({
                   <ImportReviewIcon />
                   <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>
                     Migración 814 productos
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`mj-nav-btn ${
+                    activeScreen === 'admin-qr-incidents' ? 'is-active' : ''
+                  }`}
+                  onClick={() => handleSelect('admin-qr-incidents')}
+                  title="Incidencias QR"
+                >
+                  <QrCodeIcon />
+                  <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>
+                    Incidencias QR
                   </span>
                 </button>
 

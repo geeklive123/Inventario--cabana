@@ -191,6 +191,16 @@ Dentro de **Administración → Productos** (`AdminProductsScreen.tsx`, exclusiv
   - **Operación ágil por teclado:** `F2` (escáner SKU), `F3` (buscar por nombre o código), `F4` (efectivo recibido), `F8` (cargar monto exacto) y `Esc` (cerrar modal o buscador y volver al escáner).
   - **Panel de cobro de alto contraste:** visor `#263746` con `Total a cobrar` grande (`36px`, `Bs.`), botón **Efectivo** activo, botón **`Pago QR (No disponible)`** visible y deshabilitado hasta completar el backend QR, desglose claro de **Efectivo recibido** y **Cambio a entregar**, y recuperación íntegra de ventas pendientes (`Idempotency-Key` + `pendingSale.ts`).
 
+### Fase UI-09 — Diseño de la Interfaz de Cobro QR e Incidencias Administrativas (Rama `feature/ui-cabana`, componentes y pruebas aisladas)
+- **Alineación estricta con `INTEGRACION_FRONTEND_QR.md` y `CONTRATO_API.md`:**
+  - Clientes API y tipos listos para `POST /api/qr-attempts` (`Idempotency-Key`), `POST /api/qr-attempts/{id}/generate`, `GET /api/qr-attempts/{id}/image` (privada, sin caché pública), `POST /api/qr-attempts/{id}/check`, `POST /api/qr-attempts/{id}/cancel` (`prepared`), `GET /api/register-sessions/{session}/qr-attempts`, y rutas administrativas `GET /api/admin/branches/{branch}/qr-incidents`, `GET /api/admin/qr-incidents/{id}` y `POST /api/admin/qr-incidents/{id}/retry` (`{ reason }`).
+- **Bloqueo de seguridad en aplicación normal:**
+  - `PosScreen` mantiene `qrCheckoutEnabled = false` por defecto, conservando **`Pago QR (No disponible)`** deshabilitado en operación normal y sin servicios bancarios reales ni ventas ficticias hasta coordinar la integración con `feature/qr-backend`.
+- **Ventana centrada de cobro QR (`QrPaymentModal.tsx`):**
+  - Visor `#263746` con **Total a cobrar grande e importe bloqueado**, bloqueo completo del carrito mientras exista un intento activo, prohibición absoluta de confirmación manual por la cajera, estado de espera con imagen QR, estado de verificación, confirmación exitosa exclusiva con `sale_id` del servidor, retención segura ante error de comunicación, aviso de QR expirado sin reemisión ciega, banner de recuperación de intento pendiente y alerta crítica de **Pago bancario detectado con incidencia (`review`)** para impedir doble cobro.
+- **Vista administrativa de incidencias QR (`AdminQrIncidentsScreen.tsx`):**
+  - Tabla paginada de intentos `review` / `unknown` por sucursal, panel de evidencia bancaria (`bank_reported_paid`, `bank_payment_confirmed`, `reference_verified`), bitácora inmutable de eventos y formulario de reintento auditado con motivo obligatorio, además de laboratorio visual aislado disponible únicamente en entorno de pruebas / `?qr_preview=1` local.
+
 ---
 
 ## 6. Propuesta visual — Fase UI-04: Registro múltiple de productos estilo Excel (Pendiente de aprobación)
