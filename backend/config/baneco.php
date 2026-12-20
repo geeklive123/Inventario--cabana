@@ -1,0 +1,15 @@
+<?php
+return [
+    // La Fase 3.4 solo permite peticiones con HTTP simulado en APP_ENV=testing.
+    'enabled' => env('BANECO_ENABLED',false),
+    'base_url' => env('BANECO_BASE_URL',''),
+    'username' => env('BANECO_USERNAME',''),
+    'password' => env('BANECO_PASSWORD',''),
+    'aes_key' => env('BANECO_AES_KEY',''),
+    'account_credit' => env('BANECO_ACCOUNT_CREDIT',''),
+    'branch_code' => env('BANECO_BRANCH_CODE',''),
+    'connect_timeout' => 5,
+    'timeout' => 12,
+    'poll_seconds' => 6,
+    'due_days' => 1,
+];

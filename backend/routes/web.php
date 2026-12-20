@@ -37,6 +37,9 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
     Route::post('/qr-attempts', [QrAttemptController::class, 'store']);
     Route::get('/qr-attempts/{id}', [QrAttemptController::class, 'show']);
     Route::get('/qr-attempts/{id}/events', [QrAttemptController::class, 'events']);
+    Route::post('/qr-attempts/{id}/generate', [QrAttemptController::class, 'generate'])->middleware('throttle:10,1');
+    Route::post('/qr-attempts/{id}/check', [QrAttemptController::class, 'check'])->middleware('throttle:20,1');
+    Route::get('/qr-attempts/{id}/image', [QrAttemptController::class, 'image']);
     Route::post('/qr-attempts/{id}/cancel', [QrAttemptController::class, 'cancelPrepared']);
     Route::get('/register-sessions/{session}/qr-attempts', [QrAttemptController::class, 'index']);
     Route::post('/register-sessions', [PosController::class, 'open']);

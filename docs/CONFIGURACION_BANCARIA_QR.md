@@ -1,0 +1,35 @@
+# Configuración bancaria QR — Fase 3.4
+
+La integración está **deshabilitada fuera de `APP_ENV=testing`**, incluso si se habilita una variable. En pruebas se exige `Http::fake`; el adaptador activa `Http::preventStrayRequests()` para impedir llamadas no simuladas. No se ha contactado al banco, no existe venta QR definitiva ni se han usado credenciales reales. Antes de cualquier homologación o llamada real se requiere aprobación expresa, revisión del bloqueo de fase y configuración separada.
+
+## Variables previstas
+
+Configurar exclusivamente en el entorno privado de Laravel o su gestor de secretos; no introducir valores en frontend, Git, capturas ni mensajes. `.env.example` contiene solo nombres y valores vacíos o desactivados.
+
+| Nombre | Función |
+| --- | --- |
+| `BANECO_ENABLED` | Habilita la ruta de prueba simulada; no anula el bloqueo fuera de testing. |
+| `BANECO_BASE_URL` | Dirección HTTPS proporcionada por el banco para el ambiente autorizado. |
+| `BANECO_USERNAME`, `BANECO_PASSWORD` | Identidad de API del comercio Cabana. |
+| `BANECO_AES_KEY` | Parámetro de autenticación proporcionado por el proveedor. |
+| `BANECO_ACCOUNT_CREDIT` | Cuenta de abono del comercio. |
+| `BANECO_BRANCH_CODE` | Código bancario de sucursal, solo si el banco lo requiere. |
+
+Laravel guarda temporalmente el token en caché cifrada y limita su duración; ante 401 en una consulta de estado renueva una vez. En una emisión respondida con 401 o timeout no reenvía el QR: el resultado se marca incierto. Los tiempos de conexión (5 s), respuesta (12 s), sondeo por intento (6 s) y plazo observado (un día comercial) son provisionales en `config/baneco.php`, no garantías del banco. La referencia numérica de 16 dígitos sigue el patrón observado en el POS interno de Masa Maná; verificarla con el proveedor. Un intento antiguo `prepared` con formato distinto queda bloqueado para revisión, sin cambiar su referencia.
+
+El protocolo estudiado envía datos de autenticación al endpoint de preparación del banco como parámetros de consulta. En cualquier habilitación futura deben revisarse los registros y la instrumentación HTTP de la aplicación, proxy y proveedor para que no conserven esas URL o datos sensibles; consultar con el banco si ofrece una alternativa. Los errores del adaptador actual se reducen a códigos sin incluir la solicitud ni su contenido.
+
+## Reutilización y diferencias
+
+`BancoEconomicoAdapter` implementa `QrBankAdapter`, basado en los servicios de autenticación, emisión y consulta del POS interno documentados en [DISENO_TECNICO_QR.md](DISENO_TECNICO_QR.md). `QrBankOperations` conserva el intento antes de emitir, llama al proveedor fuera de transacciones y conserva el resultado o la incertidumbre. No se copia configuración ni credenciales de Masa Maná; su modelo de pedidos, pagos mixtos y checkout público no se incorporan. La comunicación real y el proveedor de producción no están habilitados.
+
+El POS de referencia envía una referencia comercial en la generación, pero la consulta revisada no devuelve una relación contractual demostrada entre ella y el identificador de abono. Cabana valida ID QR, importe y moneda; si el banco indica pagado, lo conserva como **confirmado, referencia no verificada, en revisión**. Si los datos no coinciden, conserva una observación mínima y pide revisión. Ninguno de esos casos crea una venta o descuenta inventario en esta fase.
+
+Si la base de datos falla después de recibir una respuesta y antes de guardar la evidencia, no se puede garantizar su persistencia: quedan el intento y la referencia preparados anteriormente, y es necesario volver a consultar o conciliar con el banco. Una interrupción después de reclamar emisión pero antes de registrar su resultado queda incierta; no se reenvía automáticamente. La recuperación por referencia sin ID QR depende de capacidades aún no confirmadas del proveedor.
+
+## Antes de futuras pruebas reales
+
+1. Confirmar con el banco documentación contractual, credenciales y ambiente de homologación propios de Cabana, formato y longitud de referencia, consulta cuando no se recibió ID QR, unicidad y correlación del abono, importe/moneda, vigencia, cancelación y pagos tardíos.
+2. Acordar límites de sondeo globales para seis cajas, política de renovación de tokens, direcciones permitidas, certificados y procedimiento de conciliación/devolución. Confirmar capacidades de hosting y sus límites; no depender solo de tareas programadas.
+3. Validar en un servidor de pruebas dedicado las restricciones y carreras de base de datos, recuperación, auditoría y la futura finalización idempotente de venta. Desarrollar y revisar esa fase por separado.
+4. Obtener aprobación expresa antes de modificar el bloqueo de red y ejecutar pruebas de homologación. Definir monto autorizado, monitoreo, conciliación y restauración; no usar bases ni credenciales de otros proyectos. No ejecutar pruebas reales con el código de esta fase habilitado solo mediante variables.

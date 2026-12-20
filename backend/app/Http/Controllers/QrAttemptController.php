@@ -3,6 +3,7 @@ namespace App\Http\Controllers;
 
 use App\Services\PosIdempotency;
 use App\Services\QrAttemptService;
+use App\Services\QrBankOperations;
 use Illuminate\Http\Request;
 
 class QrAttemptController extends Controller {
@@ -20,7 +21,10 @@ class QrAttemptController extends Controller {
     }
     public function show(Request $request,QrAttemptService $attempts,string $id) {
         $attempt=$attempts->getForUser((int)$request->user()->id,$id);
-        return response()->json($attempt->load('sale:id,qr_payment_attempt_id'));
+        return response()->json($attempt->load('sale:id,qr_payment_attempt_id')->toArray()+[
+            'bank_payment_confirmed'=>(bool)($attempt->bank_evidence['confirmed'] ?? false),
+            'bank_reported_paid'=>(bool)($attempt->bank_evidence['bank_reported_paid'] ?? false),
+        ]);
     }
     public function index(Request $request,QrAttemptService $attempts,int $session) {
         return response()->json($attempts->listForUser((int)$request->user()->id,$session));
@@ -28,6 +32,20 @@ class QrAttemptController extends Controller {
     public function events(Request $request,QrAttemptService $attempts,string $id) {
         $attempt=$attempts->getForUser((int)$request->user()->id,$id);
         return response()->json($attempt->events()->orderBy('id')->paginate(25));
+    }
+    public function generate(Request $request,QrBankOperations $bank,string $id) {
+        $a=$bank->generate((int)$request->user()->id,$id);
+        return response()->json(['id'=>$a->public_id,'status'=>$a->status,'issue_code'=>$a->issue_code,'image_available'=>(bool)$a->qr_image]);
+    }
+    public function check(Request $request,QrBankOperations $bank,string $id) {
+        $a=$bank->check((int)$request->user()->id,$id);
+        return response()->json(['id'=>$a->public_id,'status'=>$a->status,'issue_code'=>$a->issue_code,'bank_payment_confirmed'=>(bool)($a->bank_evidence['confirmed'] ?? false),'bank_reported_paid'=>(bool)($a->bank_evidence['bank_reported_paid'] ?? false)]);
+    }
+    public function image(Request $request,QrAttemptService $attempts,string $id) {
+        $a=$attempts->getForUser((int)$request->user()->id,$id);
+        abort_unless(is_string($a->qr_image) && preg_match('#^data:image/(png|jpeg);base64,(.+)$#s',$a->qr_image,$m),404);
+        $bytes=base64_decode($m[2],true); abort_if($bytes===false,404);
+        return response($bytes,200,['Content-Type'=>'image/'.$m[1],'Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);
     }
     public function cancelPrepared(Request $request,QrAttemptService $attempts,PosIdempotency $idempotency,string $id) {
         $attempt=$attempts->getForUser((int)$request->user()->id,$id);

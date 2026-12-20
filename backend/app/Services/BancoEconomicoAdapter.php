@@ -1,0 +1,115 @@
+<?php
+namespace App\Services;
+
+use App\Contracts\QrBankAdapter;
+use App\Models\QrPaymentAttempt;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Http;
+
+/** Adaptado del gateway interno de Masa Maná. En esta fase nunca contacta un banco real. */
+class BancoEconomicoAdapter implements QrBankAdapter {
+    private function ready(): void {
+        if (!app()->environment('testing') || !config('baneco.enabled')) throw new QrBankException('bank_disabled');
+        $url=(string)config('baneco.base_url');
+        if (!str_starts_with($url,'https://') || parse_url($url,PHP_URL_USER) || parse_url($url,PHP_URL_PASS)) throw new QrBankException('invalid_bank_url');
+        foreach (['username','password','aes_key','account_credit'] as $key) if (!is_string(config('baneco.'.$key)) || config('baneco.'.$key)==='') throw new QrBankException('missing_bank_configuration');
+    }
+    private function request(string $method,string $path,?array $query=null,?string $body=null,?string $token=null,bool $uncertain=false) {
+        $this->ready();
+        try {
+            Http::preventStrayRequests();
+            $req=Http::acceptJson()->connectTimeout((int)config('baneco.connect_timeout'))->timeout((int)config('baneco.timeout'))->withoutRedirecting();
+            if ($token!==null) $req=$req->withToken($token);
+            if ($body!==null) $req=$req->withBody($body,'application/json');
+            return $req->send($method,rtrim((string)config('baneco.base_url'),'/').'/'.$path,$query ? ['query'=>$query] : []);
+        } catch (\Throwable) { throw new QrBankException('bank_unreachable',$uncertain); }
+    }
+    private function encryptForBank(string $plain): string {
+        $response=$this->request('GET','api/authentication/encrypt',['text'=>$plain,'aesKey'=>config('baneco.aes_key')]);
+        if (!$response->successful()) throw new QrBankException('bank_authentication_failed');
+        $value=json_decode($response->body(),true);
+        if (!is_string($value)) $value=json_last_error()!==JSON_ERROR_NONE ? trim($response->body()) : null;
+        if (!is_string($value) || $value==='' || strlen($value)>16384) throw new QrBankException('bank_authentication_failed');
+        return $value;
+    }
+    private function token(bool $refresh=false): string {
+        $this->ready();
+        $key='cabana:baneco:token:'.hash('sha256',(string)config('baneco.base_url').'|'.(string)config('baneco.username').'|'.(string)config('baneco.password').'|'.(string)config('baneco.aes_key'));
+        if ($refresh) Cache::forget($key);
+        $cached=Cache::get($key);
+        if (is_string($cached)) { try { return Crypt::decryptString($cached); } catch (\Throwable) { Cache::forget($key); } }
+        $data=$this->decode($this->request('POST','api/authentication/authenticate',body:json_encode(['userName'=>config('baneco.username'),'password'=>$this->encryptForBank((string)config('baneco.password'))],JSON_THROW_ON_ERROR)));
+        $token=$data['token'] ?? null;
+        if (!is_string($token) || $token==='' || strlen($token)>16384) throw new QrBankException('bank_authentication_failed');
+        $parts=explode('.',$token); $payload=isset($parts[1]) ? json_decode((string)base64_decode(strtr($parts[1],'-_','+/')),true) : null;
+        $ttl=isset($payload['exp']) && is_numeric($payload['exp']) ? max(1,min(1800,(int)$payload['exp']-time()-60)) : 600;
+        Cache::put($key,Crypt::encryptString($token),$ttl);
+        return $token;
+    }
+    private function decode($response,bool $uncertain=false): array {
+        if (!$response->successful()) throw new QrBankException('bank_http_'.$response->status(),$uncertain);
+        $raw=$response->body();
+        json_decode($raw,true,512,JSON_BIGINT_AS_STRING);
+        if (json_last_error()!==JSON_ERROR_NONE) throw new QrBankException('bank_invalid_response',$uncertain);
+        // Preservar números decimales como texto, sin pasar por float.
+        $out=''; $string=false; $escape=false; $len=strlen($raw);
+        for ($i=0;$i<$len;$i++) {
+            $c=$raw[$i];
+            if ($string) { $out.=$c; if ($escape) $escape=false; elseif ($c==='\\') $escape=true; elseif ($c==='"') $string=false; }
+            elseif ($c==='"') { $string=true; $out.=$c; }
+            elseif ($c==='-' || ($c>='0' && $c<='9')) { $start=$i; while ($i+1<$len && str_contains('0123456789.eE+-',$raw[$i+1])) $i++; $out.='"'.substr($raw,$start,$i-$start+1).'"'; }
+            else $out.=$c;
+        }
+        $data=json_decode($out,true);
+        if (!is_array($data) || (string)($data['responseCode'] ?? $data['response_code'] ?? '')!=='0') throw new QrBankException('bank_invalid_response',$uncertain);
+        return $data;
+    }
+    public function generate(QrPaymentAttempt $attempt): array {
+        $this->ready();
+        if (!$attempt->expires_at) throw new QrBankException('missing_expiry');
+        $account=$this->encryptForBank((string)config('baneco.account_credit'));
+        $token=$this->token();
+        $cents=(int)$attempt->total_cents; $amount=intdiv($cents,100).'.'.str_pad((string)($cents%100),2,'0',STR_PAD_LEFT);
+        $body=['transactionId'=>$attempt->commercial_reference,'accountCredit'=>$account,'currency'=>$attempt->currency,'amount'=>'__AMOUNT__',
+            'description'=>'Importadora Cabana','dueDate'=>$attempt->expires_at->copy()->timezone('America/La_Paz')->format('Y-m-d'),'singleUse'=>true,'modifyAmount'=>false];
+        if (config('baneco.branch_code')) $body['branchCode']=config('baneco.branch_code');
+        $json=str_replace('"__AMOUNT__"',$amount,json_encode($body,JSON_THROW_ON_ERROR));
+        $data=$this->decode($this->request('POST','api/qrsimple/generateQR',body:$json,token:$token,uncertain:true),true);
+        $id=$data['qrId'] ?? null; $image=$data['qrImage'] ?? null;
+        if (!is_string($id) || !preg_match('/\A[A-Za-z0-9_-]{1,190}\z/D',$id) || !is_string($image)) throw new QrBankException('invalid_generation_response',true);
+        $base64=preg_replace('#^data:image/(?:png|jpeg);base64,#','',$image);
+        $bytes=strlen($base64)<=2000000 ? base64_decode($base64,true) : false;
+        $info=$bytes===false ? false : @getimagesizefromstring($bytes);
+        if (!$info || !in_array($info['mime'],['image/png','image/jpeg'],true) || $info[0]>4096 || $info[1]>4096) throw new QrBankException('invalid_qr_image',true,$id);
+        return ['bank_qr_id'=>$id,'qr_image'=>'data:'.$info['mime'].';base64,'.base64_encode($bytes)];
+    }
+    public function check(QrPaymentAttempt $attempt): array {
+        $this->ready();
+        if (!is_string($attempt->bank_qr_id) || !preg_match('/\A[A-Za-z0-9_-]{1,190}\z/D',$attempt->bank_qr_id)) throw new QrBankException('missing_qr_id');
+        $path='api/qrsimple/v2/statusQR/'.rawurlencode($attempt->bank_qr_id);
+        $response=$this->request('GET',$path,token:$this->token());
+        if ($response->status()===401) $response=$this->request('GET',$path,token:$this->token(true));
+        $data=$this->decode($response);
+        if (isset($data['statusQrCode'],$data['statusQRCode']) && $data['statusQrCode']!==$data['statusQRCode']) throw new QrBankException('conflicting_bank_status');
+        $status=(string)($data['statusQrCode'] ?? $data['statusQRCode'] ?? '');
+        if ($status==='0') return ['status'=>'pending'];
+        if ($status==='9') return ['status'=>'cancelled'];
+        if ($status!=='1') throw new QrBankException('unknown_bank_status');
+        $payment=$data['payment'] ?? null;
+        if (is_array($payment) && array_is_list($payment)) $payment=count($payment)===1 ? $payment[0] : null;
+        $amount=is_array($payment) ? ($payment['amount'] ?? null) : null;
+        $mismatch=['status'=>'mismatch','bank_reported_paid'=>true,
+            'observed_qr_id'=>is_string($payment['qrId'] ?? null) && strlen($payment['qrId'])<=190 ? $payment['qrId'] : null,
+            'observed_amount'=>is_string($amount) && strlen($amount)<=32 ? $amount : null,
+            'observed_currency'=>is_string($payment['currency'] ?? null) && strlen($payment['currency'])<=8 ? $payment['currency'] : null,
+            'observed_payment_id'=>is_string($payment['transactionId'] ?? null) && strlen($payment['transactionId'])<=190 ? $payment['transactionId'] : null];
+        if (!is_string($amount) || !preg_match('/\A\d{1,15}(?:\.\d{1,2})?\z/D',$amount)) return $mismatch;
+        [$whole,$fraction]=array_pad(explode('.',$amount,2),2,'');
+        $cents=ltrim($whole.str_pad($fraction,2,'0'),'0'); $cents=$cents==='' ? '0' : $cents;
+        if ($cents!==(string)$attempt->total_cents || ($payment['currency'] ?? null)!==$attempt->currency || ($payment['qrId'] ?? null)!==$attempt->bank_qr_id) return $mismatch;
+        $tx=$payment['transactionId'] ?? null;
+        return ['status'=>'paid','bank_qr_id'=>$attempt->bank_qr_id,'amount_cents'=>(int)$attempt->total_cents,'currency'=>$attempt->currency,
+            'bank_payment_id'=>is_string($tx) && strlen($tx)<=190 && trim($tx)!=='' ? $tx : null];
+    }
+}

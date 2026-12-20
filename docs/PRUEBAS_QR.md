@@ -1,6 +1,8 @@
 # Pruebas propuestas para QR simplificado
 
-**No ejecutadas; diseño sin implementación.** Usar proveedor falso y bases aisladas con productos ficticios; no consultar el banco real ni iniciar la MariaDB compartida. SQLite prueba comportamiento funcional, pero no demuestra bloqueos del motor final. Para carreras se necesita una instancia transaccional dedicada y exclusivamente de prueba.
+Las pruebas de la Fase 3.4 usan HTTP bancario simulado y SQLite en memoria; el listado siguiente incluye pruebas futuras que todavía no se han ejecutado. No consultar el banco real ni iniciar la MariaDB compartida. SQLite prueba comportamiento funcional, pero no demuestra bloqueos del motor final. Para carreras se necesita una instancia transaccional dedicada y exclusivamente de prueba.
+
+La suite `tests/Feature/QrBankAdapterTest.php` cubre autenticación simulada, emisión, estado pendiente, pago observado, importe/moneda/QR distintos, identificador de abono repetido, caducidad, timeout, interrupción, token vencido, recuperación tras imagen inválida, permisos y bloqueo fuera de testing. Las respuestas pagadas quedan en revisión y no se registra venta. `Http::preventStrayRequests()` impide solicitudes bancarias no simuladas. La prueba de caja y la de idempotencia de Fase 3.3 continúan en `QrAttemptsTest.php`. Las pruebas de finalización de venta, seis cajeras reales y banco homologado siguen pendientes.
 
 ## Flujo y consistencia
 

@@ -151,3 +151,11 @@ Endpoints autenticados con sucursal asignada: `POST /api/qr-attempts` recibe `se
 `POST /api/qr-attempts/{public_id}/cancel` exige `Idempotency-Key` y solo permite a la responsable cancelar un intento `prepared` que aún no se ha enviado; las cancelaciones de intentos inciertos o enviados requieren futura verificación bancaria. El cierre devuelve 409 mientras exista un intento activo; hoy la cancelación local permite liberar únicamente el preparado. No existe aún resolución administrativa para intentos inciertos.
 
 No hay emisor, comprobación bancaria, QR visual, confirmación ni venta QR en esta fase. El adaptador ficticio reside únicamente en pruebas y no está registrado en la aplicación. El diseño completo y sus campos siguen siendo futuros hasta integrar y aprobar la siguiente fase.
+
+## Fase 3.4 — adaptador bancario con HTTP simulado
+
+Se añadieron `POST /api/qr-attempts/{public_id}/generate`, `POST /api/qr-attempts/{public_id}/check` y `GET /api/qr-attempts/{public_id}/image`, bajo autenticación, usuario responsable y asignación; la imagen también admite el administrador asignado para consulta. El adaptador concreto solo permite llamadas en `testing` con `BANECO_ENABLED` y HTTP simulado; fuera de ese entorno `generate`/`check` devuelven 503 sin llamar al banco. No existen credenciales en frontend.
+
+La emisión reclama el intento antes de la llamada, sin transacción de base abierta durante la red. Una respuesta incierta conserva el intento y no reemite al repetir. La consulta aplica un intervalo mínimo por intento y devuelve `{id,status,issue_code,bank_payment_confirmed,bank_reported_paid}`. `bank_reported_paid` indica que el proveedor informó pago; `bank_payment_confirmed` que también coincidieron ID QR, importe y moneda. Ambos requieren revisión de la referencia comercial con el banco y no crean venta. Un pago discordante conserva evidencia mínima no expuesta en la respuesta. Las respuestas se limitan a datos necesarios y los eventos no incluyen credenciales.
+
+Ninguna ruta acepta confirmación de pago del frontend ni finaliza ventas QR. La caducidad local o una pérdida de red no autorizan a generar otro QR. La configuración, bloqueo y preguntas al banco están en [CONFIGURACION_BANCARIA_QR.md](../docs/CONFIGURACION_BANCARIA_QR.md).

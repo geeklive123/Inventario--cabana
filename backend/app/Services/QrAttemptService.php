@@ -35,7 +35,8 @@ class QrAttemptService {
                 if (!$stock || !in_array($stock->mode,['controlled','unlimited'],true) || ($stock->mode === 'controlled' && (int)$stock->units < $line['units']))
                     throw ValidationException::withMessages(['items'=>'Stock insuficiente o sin configurar.']);
             }
-            $reference=(string)Str::uuid();
+            // Referencia numérica de 16 dígitos, siguiendo el formato observado en el POS de referencia.
+            $reference=now()->format('ymdHis').str_pad((string)random_int(0,9999),4,'0',STR_PAD_LEFT);
             $attempt=QrPaymentAttempt::create([
                 'public_id'=>(string)Str::uuid(),'register_session_id'=>$session,'active_session_id'=>$session,
                 'register_id'=>$register->id,'branch_id'=>$register->branch_id,'user_id'=>$user,
