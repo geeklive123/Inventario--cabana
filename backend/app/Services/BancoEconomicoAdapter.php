@@ -14,6 +14,8 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         $url=(string)config('baneco.base_url');
         if (!str_starts_with($url,'https://') || parse_url($url,PHP_URL_USER) || parse_url($url,PHP_URL_PASS)) throw new QrBankException('invalid_bank_url');
         foreach (['username','password','aes_key','account_credit'] as $key) if (!is_string(config('baneco.'.$key)) || config('baneco.'.$key)==='') throw new QrBankException('missing_bank_configuration');
+        $branch=config('baneco.branch_code');
+        if (!is_string($branch) || mb_strlen($branch)>5) throw new QrBankException('invalid_branch_code');
     }
     private function request(string $method,string $path,?array $query=null,?string $body=null,?string $token=null,bool $uncertain=false) {
         $this->ready();
@@ -115,7 +117,8 @@ class BancoEconomicoAdapter implements QrBankAdapter {
             $out[]=array_intersect_key($payment,array_flip(['qrId','transactionId','currency','amount','paymentDate','paymentTime']));
         }
         return $out;
-    }    public function check(QrPaymentAttempt $attempt): array {
+    }
+    public function check(QrPaymentAttempt $attempt): array {
         $this->ready();
         if (!is_string($attempt->bank_qr_id) || !preg_match('/\A[A-Za-z0-9_-]{1,190}\z/D',$attempt->bank_qr_id)) throw new QrBankException('missing_qr_id');
         $path='api/qrsimple/v2/statusQR/'.rawurlencode($attempt->bank_qr_id);

@@ -31,6 +31,7 @@ class QrBankAdapterTest extends TestCase {
     private bool $numericAmount=false;
     private bool $shortToken=false;
     private bool $wrongReference=false;
+    private bool $officialArray=false;
     private int $authCount=0;
     private int $generateCount=0;
 
@@ -61,6 +62,7 @@ class QrBankAdapterTest extends TestCase {
                 if ($this->networkDown) throw new ConnectionException('fake network failure');
                 if ($this->status401) { $this->status401=false; return Http::response([],401); }
                 if ($this->numericAmount) return Http::response('{"responseCode":0,"statusQrCode":1,"payment":{"amount":24.00,"currency":"BOB","qrId":"bank-1","transactionId":"fake-payment-1"}}',200);
+                if ($this->officialArray) return Http::response(['responseCode'=>0,'statusQrCode'=>$this->bankStatus,'payment'=>[['amount'=>$this->amount,'currency'=>$this->currency,'qrId'=>$this->bankId,'transactionId'=>'bank-transaction-distinct']]],200);
                 $ref=$this->wrongReference ? 'incorrecta' : QrPaymentAttempt::where('bank_qr_id',$this->bankId)->value('commercial_reference');
                 return Http::response(['responseCode'=>0,'statusQrCode'=>$this->bankStatus,'payment'=>['amount'=>$this->amount,'currency'=>$this->currency,'qrId'=>$this->bankId,'transactionId'=>'fake-payment-1','commercialReference'=>$ref]],200);
             }
@@ -79,6 +81,11 @@ class QrBankAdapterTest extends TestCase {
         return compact('user','other','admin','branch','session','product','id');
     }
 
+    private function rejectCorrelationForTest(): void {
+        app()->instance(QrReferenceVerifier::class,new class extends QrReferenceVerifier {
+            public function verify(QrPaymentAttempt $attempt,array $bankResult): bool { return false; }
+        });
+    }
     private function trustOnlyFictitiousCorrelation(): void {
         app()->instance(QrReferenceVerifier::class,new class extends QrReferenceVerifier {
             public function verify(QrPaymentAttempt $attempt,array $bankResult): bool {
@@ -114,8 +121,38 @@ class QrBankAdapterTest extends TestCase {
             $this->assertNull($attempt->fresh()->last_checked_at);
         } finally { $lock->release(); }
     }
-    public function test_generation_pending_and_confirmed_preserve_payment_without_creating_sale(): void {
+    public function test_branch_code_accepts_five_characters_and_rejects_six_before_network(): void {
         $f=$this->setupBank();
+        $attempt=QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail();
+        config(['baneco.branch_code'=>'ABCDEF']);
+        try { app(BancoEconomicoAdapter::class)->generate($attempt); $this->fail('Código largo aceptado'); }
+        catch (QrBankException $e) { $this->assertSame('invalid_branch_code',$e->issue); }
+        config(['baneco.branch_code'=>'ABCDE']);
+        try { app(BancoEconomicoAdapter::class)->generate($attempt); $this->fail('Falta vencimiento'); }
+        catch (QrBankException $e) { $this->assertSame('missing_expiry',$e->issue); }
+        $this->assertSame(0,$this->generateCount);
+    }
+    public function test_official_payment_array_correlates_by_qr_id_and_creates_one_sale(): void {
+        $f=$this->setupBank(); $this->officialArray=true;
+        $pilot=new class extends \App\Services\LocalPrintPilot {
+            public function enabled(): bool { return true; }
+            protected function send(string $bytes): void { throw new \LogicException('No se imprime en pruebas.'); }
+        };
+        app()->instance(\App\Services\LocalPrintPilot::class,$pilot);
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk()->assertJsonPath('status','pending');
+        $this->assertDatabaseCount('sales',0); $this->assertDatabaseCount('local_print_jobs',0);
+        $this->bankStatus='1';
+        $sale=$this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('status','completed')->json('sale_id');
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('sale_id',$sale);
+        $attempt=QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail();
+        $this->assertNotSame($attempt->commercial_reference,$attempt->bank_payment_id);
+        $this->assertSame('bank-transaction-distinct',$attempt->bank_payment_id);
+        $this->assertTrue($attempt->bank_evidence['reference_verified']);
+        $this->assertDatabaseCount('sales',1); $this->assertDatabaseCount('inventory_movements',1); $this->assertDatabaseCount('local_print_jobs',1);
+        $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>2]);
+    }
+    public function test_generation_pending_and_confirmed_preserve_payment_without_creating_sale(): void {
+        $f=$this->setupBank(); $this->rejectCorrelationForTest();
         $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk()->assertJsonPath('status','pending')->assertJsonPath('image_available',true);
         $this->get('/api/qr-attempts/'.$f['id'].'/image')->assertOk()->assertHeader('Content-Type','image/png');
         $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('status','pending');
@@ -176,7 +213,7 @@ class QrBankAdapterTest extends TestCase {
     }
 
     public function test_numeric_json_amount_is_compared_exactly_without_float(): void {
-        $f=$this->setupBank(); $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $f=$this->setupBank(); $this->rejectCorrelationForTest(); $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
         $this->numericAmount=true;
         $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('bank_payment_confirmed',true)->assertJsonPath('status','review');
         $this->assertDatabaseCount('sales',0);
@@ -189,7 +226,7 @@ class QrBankAdapterTest extends TestCase {
     }
 
     public function test_same_bank_payment_on_two_attempts_is_preserved_for_review(): void {
-        $f=$this->setupBank(); $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk(); $this->bankStatus='1';
+        $f=$this->setupBank(); $this->rejectCorrelationForTest(); $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk(); $this->bankStatus='1';
         $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','review');
         $r=DB::table('registers')->insertGetId(['branch_id'=>$f['branch'],'name'=>'Otra caja']);
         $s=DB::table('register_sessions')->insertGetId(['register_id'=>$r,'user_id'=>$f['other']->id,'opening_cents'=>0,'opened_at'=>now()]);
@@ -249,7 +286,7 @@ class QrBankAdapterTest extends TestCase {
     }
 
     public function test_invalid_image_preserves_known_qr_id_for_recovery(): void {
-        $f=$this->setupBank(); $this->invalidImage=true;
+        $f=$this->setupBank(); $this->rejectCorrelationForTest(); $this->invalidImage=true;
         $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk()->assertJsonPath('status','unknown');
         $this->assertDatabaseHas('qr_payment_attempts',['public_id'=>$f['id'],'bank_qr_id'=>'bank-1']);
         $this->bankStatus='1';

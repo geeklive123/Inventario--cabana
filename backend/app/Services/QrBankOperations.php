@@ -112,10 +112,10 @@ class QrBankOperations {
             $a=QrPaymentAttempt::whereKey($candidate->id)->lockForUpdate()->firstOrFail(); $from=$a->status;
             if (!in_array($from,['pending','unknown'],true)) return $a;
             if ($result['status']==='paid') {
-                // Solo el verificador ficticio de pruebas puede confirmar la referencia por ahora.
+                // La referencia local permanece asociada al QR; el identificador de pago es independiente.
                 $a->bank_evidence=['confirmed'=>true,'bank_reported_paid'=>true,'bank_qr_id'=>$result['bank_qr_id'],'amount_cents'=>$result['amount_cents'],
                     'currency'=>$result['currency'],'bank_payment_id'=>$result['bank_payment_id'],'reference_verified'=>$correlated,
-                    'commercial_reference'=>$correlated ? $result['commercial_reference'] : null];
+                    'commercial_reference'=>$correlated ? $a->commercial_reference : null];
                 $a->status='review'; $a->issue_code=$correlated ? 'payment_verified_simulated' : ($late ? 'late_payment' : 'payment_confirmed_reference_unverified');
                 if ($result['bank_payment_id']) {
                     $duplicate=QrPaymentAttempt::where('bank_payment_scope','baneco')->where('bank_payment_id',$result['bank_payment_id'])->where('id','!=',$a->id)->exists();
