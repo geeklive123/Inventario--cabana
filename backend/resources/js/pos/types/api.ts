@@ -949,6 +949,7 @@ export interface ExchangeRatesPayload {
   retail_rate: string;
   wholesale_rate: string;
   note?: string | null;
+  expected_previous_scaled?: Record<ExchangeRateType, number>;
 }
 
 export interface ExchangeRatePreviewSample {
@@ -976,6 +977,8 @@ export interface ExchangeRatesPreviewResponse {
   has_changes: boolean;
   changed_types: ExchangeRateType[];
   total_distinct_affected_products: number;
+  wholesale_above_retail_warnings_count?: number;
+  expected_previous_scaled?: Record<ExchangeRateType, number>;
   rates: Record<ExchangeRateType, ExchangeRatePreviewItem>;
 }
 

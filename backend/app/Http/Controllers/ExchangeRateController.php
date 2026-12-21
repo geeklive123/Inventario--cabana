@@ -37,15 +37,20 @@ class ExchangeRateController extends Controller
     public function update(Request $request, ExchangeRateService $service)
     {
         $proposed = $this->parseRatesPayload($request, $service);
-        $validatedNote = $request->validate([
+        $validatedExtra = $request->validate([
             'note' => ['sometimes', 'nullable', 'string', 'max:255', TextInput::plain()],
+            'expected_previous_scaled' => ['sometimes', 'nullable', 'array'],
+            'expected_previous_scaled.purchase' => ['sometimes', 'integer', 'min:1'],
+            'expected_previous_scaled.retail' => ['sometimes', 'integer', 'min:1'],
+            'expected_previous_scaled.wholesale' => ['sometimes', 'integer', 'min:1'],
         ]);
-        $note = isset($validatedNote['note']) ? TextInput::trim($validatedNote['note']) : null;
+        $note = isset($validatedExtra['note']) ? TextInput::trim($validatedExtra['note']) : null;
         if ($note === '') {
             $note = null;
         }
+        $expectedPrev = $validatedExtra['expected_previous_scaled'] ?? null;
 
-        $result = $service->applyChanges((int) $request->user()->id, $proposed, $note);
+        $result = $service->applyChanges((int) $request->user()->id, $proposed, $note, $expectedPrev);
         $history = $service->history(1, 15);
 
         return response()->json([

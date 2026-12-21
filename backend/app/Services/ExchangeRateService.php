@@ -307,8 +307,9 @@ class ExchangeRateService
         }
 
         $totalDistinctAffected = 0;
+        $wholesaleAboveRetailCount = 0;
         if ($changedTypes !== []) {
-            $totalDistinctAffected = (int) DB::table('products')
+            $affectedRows = DB::table('products')
                 ->where(function ($q) use ($changedTypes) {
                     foreach ($changedTypes as $i => $type) {
                         $col = self::USD_COLUMN_BY_TYPE[$type];
@@ -319,13 +320,32 @@ class ExchangeRateService
                         }
                     }
                 })
-                ->count();
+                ->get(['id', 'retail_usd_cents', 'wholesale_usd_cents', 'retail_cents', 'wholesale_cents']);
+
+            $totalDistinctAffected = $affectedRows->count();
+            $nextRetailScaled = isset($proposedScaled['retail']) ? (int) $proposedScaled['retail'] : $current['retail'];
+            $nextWholesaleScaled = isset($proposedScaled['wholesale']) ? (int) $proposedScaled['wholesale'] : $current['wholesale'];
+
+            foreach ($affectedRows as $row) {
+                $nextRetailBs = $row->retail_usd_cents !== null
+                    ? $this->calculateBsCentsForType('retail', (int) $row->retail_usd_cents, $nextRetailScaled)
+                    : ($row->retail_cents === null ? null : (int) $row->retail_cents);
+                $nextWholesaleBs = $row->wholesale_usd_cents !== null
+                    ? $this->calculateBsCentsForType('wholesale', (int) $row->wholesale_usd_cents, $nextWholesaleScaled)
+                    : ($row->wholesale_cents === null ? null : (int) $row->wholesale_cents);
+
+                if ($nextRetailBs !== null && $nextWholesaleBs !== null && $nextWholesaleBs > $nextRetailBs) {
+                    $wholesaleAboveRetailCount++;
+                }
+            }
         }
 
         return [
             'has_changes' => $changedTypes !== [],
             'changed_types' => $changedTypes,
             'total_distinct_affected_products' => $totalDistinctAffected,
+            'wholesale_above_retail_warnings_count' => $wholesaleAboveRetailCount,
+            'expected_previous_scaled' => $current,
             'rates' => $changes,
         ];
     }
@@ -334,10 +354,28 @@ class ExchangeRateService
      * Aplica de manera transaccional y atómica los nuevos tipos de cambio, recalculando únicamente
      * las columnas en Bs cuyos tipos de cambio cambiaron y registrando auditoría completa.
      */
-    public function applyChanges(int $userId, array $proposedScaled, ?string $note = null): array
-    {
-        return DB::transaction(function () use ($userId, $proposedScaled, $note) {
+    public function applyChanges(
+        int $userId,
+        array $proposedScaled,
+        ?string $note = null,
+        ?array $expectedPreviousScaled = null,
+    ): array {
+        return DB::transaction(function () use ($userId, $proposedScaled, $note, $expectedPreviousScaled) {
             $current = $this->getScaledMap(true);
+
+            if ($expectedPreviousScaled !== null) {
+                foreach (self::TYPES as $type) {
+                    if (
+                        isset($expectedPreviousScaled[$type])
+                        && (int) $expectedPreviousScaled[$type] !== $current[$type]
+                    ) {
+                        abort(
+                            409,
+                            'Los tipos de cambio fueron modificados por otro administrador mientras revisabas la vista previa. Vuelve a calcular el impacto antes de confirmar.',
+                        );
+                    }
+                }
+            }
             $changedTypes = [];
             foreach (self::TYPES as $type) {
                 $newScaled = isset($proposedScaled[$type]) ? (int) $proposedScaled[$type] : $current[$type];

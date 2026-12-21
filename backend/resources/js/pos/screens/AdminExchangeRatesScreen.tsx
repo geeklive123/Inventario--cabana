@@ -176,6 +176,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
         retail_rate: retailInput.trim(),
         wholesale_rate: wholesaleInput.trim(),
         note: noteInput.trim() || null,
+        expected_previous_scaled: preview.expected_previous_scaled,
       });
       setRates(res.rates);
       setCatalogSummary(res.catalog_summary);
@@ -524,6 +525,27 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
               {preview.total_distinct_affected_products === 1 ? 'producto vinculado' : 'productos vinculados'}.
               Las ventas históricas y los intentos QR ya generados no se modifican.
             </div>
+
+            {(preview.wholesale_above_retail_warnings_count ?? 0) > 0 && (
+              <div
+                role="alert"
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: 10,
+                  background: '#FFFBEB',
+                  border: '1px solid #F59E0B',
+                  color: '#92400E',
+                  fontSize: 13,
+                }}
+              >
+                <WarningIcon /> Atención:{' '}
+                <strong>{preview.wholesale_above_retail_warnings_count}</strong>{' '}
+                {preview.wholesale_above_retail_warnings_count === 1
+                  ? 'producto quedaría'
+                  : 'productos quedarían'}{' '}
+                con Precio mayorista Bs mayor al Precio público Bs con estos tipos de cambio.
+              </div>
+            )}
 
             {(['purchase', 'retail', 'wholesale'] as ExchangeRateType[]).map((type) => {
               const item = preview.rates[type];
