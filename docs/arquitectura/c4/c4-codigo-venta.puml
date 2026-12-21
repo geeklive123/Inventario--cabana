@@ -1,0 +1,106 @@
+@startuml c4-codigo-venta
+title Nivel 4 · Código — venta en efectivo y venta QR
+
+skinparam defaultFontName "Helvetica"
+skinparam classBackgroundColor #FFFFFF
+skinparam classBorderColor #2C87C8
+skinparam classHeaderBackgroundColor #EAF3FA
+skinparam arrowColor #184F7D
+skinparam packageBorderColor #8A99A8
+skinparam shadowing false
+hide empty members
+
+package "Http" {
+  class PosController {
+    +quote(Request)
+    +open(Request, PosService, PosIdempotency)
+    +sell(Request, PosService, PosIdempotency)
+    +close(Request)
+  }
+  class QrAttemptController {
+    +store(Request)
+    +generate(Request, id)
+    +check(Request, id)
+  }
+  class QrIncidentController {
+    +retry(Request, QrAttemptService, QrSaleFinalizer, id)
+  }
+}
+
+package "Services" {
+  class PosIdempotency {
+    +execute(Request, operation, payload, status, action)
+  }
+  class PosService {
+    +open(user, register, opening): int
+    +quote(branch, items, lockProducts): array
+    +sell(user, session, items, received, expectedTotal): int
+    +cashMovement(user, session, type, amount, reason): int
+    +close(user, session, counted, note): array
+    +forceClose(admin, session, counted, reason): array
+  }
+  class QrAttemptService {
+    +create(user, session, items, key): QrPaymentAttempt
+    +transition(user, publicId, to, reason): QrPaymentAttempt
+  }
+  class QrBankOperations {
+    +generate(user, id): QrPaymentAttempt
+    +check(user, id): QrPaymentAttempt
+  }
+  class QrSaleFinalizer {
+    +finalize(attemptId, actorId): QrPaymentAttempt
+  }
+  class QrReferenceVerifier
+  interface QrBankAdapter {
+    +generate(...)
+    +check(...)
+  }
+  class BancoEconomicoAdapter <<solo testing>>
+  class LocalPrintPilot <<piloto>> {
+    +enqueue(sale)
+    +process(sale)
+  }
+  class PriceChangedException <<409 PRICE_CHANGED>>
+}
+
+package "Models" {
+  class Branch
+  class Register
+  class RegisterSession
+  class Sale
+  class QrPaymentAttempt
+  class QrAttemptEvent
+  class User
+}
+
+PosController --> PosIdempotency
+PosController --> PosService
+PosController ..> LocalPrintPilot : process() tras commit
+QrAttemptController --> QrAttemptService
+QrAttemptController --> QrBankOperations
+QrIncidentController --> QrSaleFinalizer
+
+PosService ..> PriceChangedException : lanza si cambió el total
+PosService ..> LocalPrintPilot : enqueue() en la transacción
+QrAttemptService --> PosService : quote()
+QrSaleFinalizer --> PosService : registra la venta
+QrBankOperations --> QrAttemptService
+QrBankOperations --> BancoEconomicoAdapter
+QrBankOperations --> QrReferenceVerifier
+QrBankOperations ..> QrSaleFinalizer
+BancoEconomicoAdapter ..|> QrBankAdapter
+
+Branch "1" *-- "many" Register
+Register "1" *-- "many" RegisterSession
+User "1" -- "many" RegisterSession : responsable
+RegisterSession "1" *-- "many" Sale
+RegisterSession "1" *-- "many" QrPaymentAttempt
+QrPaymentAttempt "1" *-- "many" QrAttemptEvent
+QrPaymentAttempt "0..1" -- "0..1" Sale : finaliza en
+
+note bottom of PosService
+  Precio calculado en servidor: 1–2 u. del mismo SKU a precio público,
+  3+ u. a mayorista. Dinero en centavos enteros. Bloquea el stock
+  controlado dentro de la transacción.
+end note
+@enduml

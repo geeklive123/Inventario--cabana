@@ -1,6 +1,9 @@
 export interface LaravelErrorPayload {
   message?: string;
   errors?: Record<string, string[] | string>;
+  /** Código de negocio opcional (p. ej. "PRICE_CHANGED"). */
+  code?: string;
+  [extra: string]: unknown;
 }
 
 const FIELD_LABELS: Record<string, string> = {
@@ -25,6 +28,11 @@ const FIELD_LABELS: Record<string, string> = {
   retail_cents: 'precio al público',
   wholesale_cents: 'precio mayorista',
   image_urls: 'imágenes',
+  image: 'imagen',
+  current_password: 'contraseña actual',
+  difference_note: 'explicación de la diferencia',
+  from: 'fecha desde',
+  to: 'fecha hasta',
   sell_unit: 'venta por unidad',
   sell_dozen: 'venta por docena',
   sell_box: 'venta por caja',
@@ -118,6 +126,56 @@ export function translateLaravelMessage(raw: string, field?: string): string {
   if (lower.includes('must be true or false')) {
     return `El campo ${label} debe ser verdadero o falso.`;
   }
+  if (lower.includes('must be an image')) {
+    return 'El archivo debe ser una imagen JPG, PNG o WEBP.';
+  }
+  if (lower.includes('must be a file of type') || lower.includes('must be a file of the type')) {
+    return 'Formato no permitido. Usa una imagen JPG, PNG o WEBP.';
+  }
+  if (lower.includes('failed to upload') || lower.includes('must be a file')) {
+    return 'No se pudo subir el archivo. Usa una imagen JPG, PNG o WEBP de hasta 2 MB.';
+  }
+  const maxKbMatch = trimmed.match(/must not be greater than (\d+) kilobytes/i);
+  if (maxKbMatch) {
+    const mb = Math.round((Number(maxKbMatch[1]) / 1024) * 10) / 10;
+    return `El archivo supera el tamaño máximo permitido (${mb} MB).`;
+  }
+  if (lower.includes('invalid image dimensions') || lower.includes('has invalid image dimensions')) {
+    return 'La imagen es demasiado grande en píxeles. Usa una de hasta 4000 × 4000.';
+  }
+  if (lower.includes('must be a number') || lower.includes('must be numeric')) {
+    return `El valor de ${label} debe ser un número.`;
+  }
+  if (lower.includes('must be a string')) {
+    return `El campo ${label} debe ser texto.`;
+  }
+  if (lower.includes('must be an array')) {
+    return `El campo ${label} no tiene el formato esperado.`;
+  }
+  if (lower.includes('must be a valid date') || lower.includes('does not match the format')) {
+    return `La fecha de ${label} no es válida.`;
+  }
+  const afterMatch = lower.match(/must be a date (after|before)(?: or equal to)?/);
+  if (afterMatch) {
+    return afterMatch[1] === 'after'
+      ? `Revisa ${label}: la fecha es anterior a la permitida.`
+      : `Revisa ${label}: la fecha es posterior a la permitida.`;
+  }
+  if (lower.includes('must be between')) {
+    return `El valor de ${label} está fuera del rango permitido.`;
+  }
+  if (lower.includes('confirmation does not match')) {
+    return 'Las contraseñas no coinciden.';
+  }
+  if (lower.includes('must contain at least one')) {
+    return `La ${label} debe combinar letras y números.`;
+  }
+  if (lower.includes('must be at least') || lower.includes('must not be greater than')) {
+    return `El valor de ${label} está fuera del rango permitido.`;
+  }
+  if (lower.includes('format is invalid')) {
+    return `El formato de ${label} no es válido.`;
+  }
   if (lower === 'unauthenticated.') {
     return 'Tu sesión no está activa o ha expirado. Inicia sesión nuevamente.';
   }
@@ -128,10 +186,29 @@ export function translateLaravelMessage(raw: string, field?: string): string {
   return trimmed;
 }
 
+/** Mensajes técnicos que no deben llegar a la persona tal cual. */
+export const NETWORK_ERROR_MESSAGE =
+  'Se perdió la conexión con el servidor. Revisa la red e inténtalo de nuevo.';
+
+function normalizeTechnicalMessage(status: number, message: string): string {
+  if (status === 0) {
+    if (/imagen/i.test(message)) return 'No se pudo subir la imagen: se perdió la conexión. Inténtalo de nuevo.';
+    return NETWORK_ERROR_MESSAGE;
+  }
+  if (/token CSRF/i.test(message)) {
+    return 'No se pudo preparar la conexión segura. Recarga la página e inténtalo de nuevo.';
+  }
+  return message;
+}
+
 export class ApiError extends Error {
   public readonly status: number;
   public readonly fieldErrors: Record<string, string[]>;
   public readonly rawMessage?: string;
+  /** Código de negocio enviado por el servidor (p. ej. "PRICE_CHANGED"), si existe. */
+  public code?: string;
+  /** Cuerpo JSON original del error, para datos adicionales (p. ej. la nueva cotización). */
+  public payload?: LaravelErrorPayload | null;
 
   constructor(
     status: number,
@@ -139,7 +216,7 @@ export class ApiError extends Error {
     fieldErrors: Record<string, string[]> = {},
     rawMessage?: string,
   ) {
-    super(message);
+    super(normalizeTechnicalMessage(status, message));
     this.name = 'ApiError';
     this.status = status;
     this.fieldErrors = fieldErrors;
@@ -156,6 +233,13 @@ export class ApiError extends Error {
 }
 
 export function buildApiError(status: number, payload: LaravelErrorPayload | null): ApiError {
+  const error = buildApiErrorBase(status, payload);
+  error.payload = payload;
+  if (payload && typeof payload.code === 'string') error.code = payload.code;
+  return error;
+}
+
+function buildApiErrorBase(status: number, payload: LaravelErrorPayload | null): ApiError {
   const normalizedFields: Record<string, string[]> = {};
   const allMessages: string[] = [];
 
@@ -180,7 +264,7 @@ export function buildApiError(status: number, payload: LaravelErrorPayload | nul
   if (status === 403) {
     return new ApiError(
       403,
-      'No tienes permisos para realizar esta acción o acceder a la sucursal solicitada (403).',
+      'No tienes permiso para hacer esto o para entrar a esta sucursal.',
       normalizedFields,
       payload?.message,
     );
@@ -189,7 +273,7 @@ export function buildApiError(status: number, payload: LaravelErrorPayload | nul
   if (status === 404) {
     return new ApiError(
       404,
-      'El registro o producto solicitado no fue encontrado o no está activo (404).',
+      'No encontramos lo que buscas. Puede que se haya eliminado o desactivado.',
       normalizedFields,
       payload?.message,
     );
@@ -199,10 +283,10 @@ export function buildApiError(status: number, payload: LaravelErrorPayload | nul
     const conflictDetail =
       payload?.message && /[áéíóúñ]/i.test(payload.message)
         ? payload.message
-        : 'La clave de seguridad de la operación (Idempotency-Key) ya fue utilizada con otro contenido (409).';
+        : 'Esta operación ya se envió con otros datos.';
     return new ApiError(
       409,
-      `${conflictDetail} Verifica el estado actual de la sesión antes de iniciar una operación nueva.`,
+      `${conflictDetail} Revisa el estado actual antes de intentarlo de nuevo.`,
       normalizedFields,
       payload?.message,
     );
@@ -211,7 +295,7 @@ export function buildApiError(status: number, payload: LaravelErrorPayload | nul
   if (status === 419) {
     return new ApiError(
       419,
-      'El token de seguridad (CSRF) venció por inactividad. Por favor, intenta la acción nuevamente.',
+      'La página estuvo inactiva mucho tiempo. Intenta la acción nuevamente.',
       normalizedFields,
       payload?.message,
     );
@@ -223,8 +307,17 @@ export function buildApiError(status: number, payload: LaravelErrorPayload | nul
         ? allMessages[0]
         : payload?.message
           ? translateLaravelMessage(payload.message)
-          : 'Revisa los datos ingresados: no se pudo validar la solicitud (422).';
+          : 'Revisa los datos ingresados.';
     return new ApiError(422, primary, normalizedFields, payload?.message);
+  }
+
+  if (status === 413) {
+    return new ApiError(
+      413,
+      'La imagen supera el tamaño máximo permitido (2 MB).',
+      normalizedFields,
+      payload?.message,
+    );
   }
 
   if (status === 429) {
@@ -240,13 +333,15 @@ export function buildApiError(status: number, payload: LaravelErrorPayload | nul
     const custom503 =
       payload?.message && /[áéíóúñ]/i.test(payload.message)
         ? payload.message
-        : 'Este servicio temporal aún no está disponible en el servidor local (503).';
+        : 'Este servicio no está disponible en este momento. Inténtalo más tarde.';
     return new ApiError(503, custom503, normalizedFields, payload?.message);
   }
 
   return new ApiError(
     status,
-    `Ocurrió un error inesperado en el servidor (código ${status}). Intenta de nuevo en unos segundos.`,
+    status >= 500
+      ? 'Ocurrió un problema en el servidor. Intenta de nuevo en unos segundos.'
+      : 'No se pudo completar la acción. Intenta de nuevo.',
     normalizedFields,
     payload?.message,
   );

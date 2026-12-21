@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import {
@@ -44,11 +44,11 @@ describe('Sprint 01 — Traducción y manejo de errores HTTP (401, 403, 404, 422
 
     const err403 = buildApiError(403, { message: 'Forbidden' });
     expect(err403.status).toBe(403);
-    expect(err403.message).toContain('No tienes permisos');
+    expect(err403.message).toContain('No tienes permiso');
 
     const err404 = buildApiError(404, { message: 'Not Found' });
     expect(err404.status).toBe(404);
-    expect(err404.message).toContain('no fue encontrado');
+    expect(err404.message).toContain('No encontramos');
 
     const err422Rule = buildApiError(422, {
       errors: { branch_ids: ['No se puede retirar una sucursal con caja abierta.'] },
@@ -157,33 +157,50 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
 
     render(<App />);
 
+    // La cajera entra directo a Vender (sin Panel)
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera 1!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
     });
 
-    // No debe ver secciones administrativas en el menú lateral
+    // No debe ver secciones administrativas en el menú lateral: solo Vender, Mi turno y Productos
+    const sidebar = screen.getByRole('complementary', { name: 'Navegación principal' });
+    expect(
+      within(sidebar)
+        .getAllByRole('button')
+        .filter((b) => b.classList.contains('mj-nav-btn'))
+        .map((b) => b.textContent?.trim()),
+    ).toEqual(['Vender', 'Mi turno', 'Productos']);
     expect(screen.queryByText('Asignación de sucursales')).not.toBeInTheDocument();
     expect(screen.queryByText('Cajas por sucursal')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Panel$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Usuarios$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Reportes$/i })).not.toBeInTheDocument();
 
     // Permite plegar y expandir el menú lateral compacto (UI-02) conservando la navegación accesible
-    const collapseBtn = screen.getByRole('button', { name: 'Plegar menú lateral' });
+    const collapseBtn = screen.getByRole('button', { name: 'Contraer menú' });
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(collapseBtn);
-    expect(screen.getByRole('button', { name: 'Expandir menú lateral' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Expandir menú lateral' }));
-    expect(screen.getByRole('button', { name: 'Plegar menú lateral' })).toBeInTheDocument();
+    const expandBtn = screen.getByRole('button', { name: 'Expandir menú' });
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(window.localStorage.getItem('cabana:sidebar-collapsed')).toBe('1');
+    // En modo compacto los nombres siguen disponibles para lectores de pantalla.
+    expect(screen.getByRole('button', { name: /^Vender$/i })).toBeInTheDocument();
+    fireEvent.click(expandBtn);
+    expect(screen.getByRole('button', { name: 'Contraer menú' })).toBeInTheDocument();
+    expect(window.localStorage.getItem('cabana:sidebar-collapsed')).toBe('0');
 
     // Detecta sesión abierta #77 sin cerrarla
     await waitFor(() => {
       expect(screen.getAllByText(/Sesión #77/i).length).toBeGreaterThan(0);
     });
 
-    // Navegar a selección de sucursal y caja
-    fireEvent.click(screen.getByRole('button', { name: /^Sucursal y caja$/i }));
-
+    // El puesto actual muestra la caja abierta existente (Caja 1, sesión #77) sin cerrarla
     await waitFor(() => {
-      expect(screen.getByText('Selección de sucursal y caja')).toBeInTheDocument();
-      expect(screen.getByText('Caja 1')).toBeInTheDocument();
-      expect(screen.getByText(/Tu sesión #77/i)).toBeInTheDocument();
+      expect(
+        screen.getAllByRole('button', { name: /^Puesto actual:/ })[0],
+      ).toHaveAccessibleName(
+        'Puesto actual: Sucursal Central · Caja 1 · Caja abierta, sesión #77. Ver mi turno',
+      );
     });
   });
 
@@ -220,11 +237,13 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera Temporal!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Sucursal Sur' })).toBeInTheDocument();
     });
 
     deactivated = true;
-    fireEvent.click(screen.getByRole('button', { name: /^Sucursal y caja$/i }));
+    // Volver a consultar las cajas: el backend responde 401 por cuenta desactivada
+    fireEvent.click(screen.getByRole('button', { name: /Actualizar/i }));
 
     await waitFor(() => {
       expect(screen.getByLabelText('Importadora Cabana')).toBeInTheDocument();
@@ -291,7 +310,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ingresar' }));
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin Cabana!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
   });
 
@@ -359,14 +378,14 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin Principal!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
 
-    // Opciones administrativas visibles
+    // Opciones administrativas visibles (asignaciones y cajas se abren desde Usuarios y Sucursales y cajas)
     expect(screen.getByRole('button', { name: /^Usuarios$/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Asignación de sucursales/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Sucursales$/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Cajas por sucursal/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Sucursales y cajas$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Asignación de sucursales$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Cajas por sucursal$/i })).not.toBeInTheDocument();
 
     // Ir a Usuarios y editar Cajera Norte
     fireEvent.click(screen.getByRole('button', { name: /^Usuarios$/i }));
@@ -465,13 +484,13 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin Principal!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
 
-    // 1. Crear sucursal en Administración de sucursales
-    fireEvent.click(screen.getByRole('button', { name: /^Sucursales$/i }));
+    // 1. Crear sucursal en Sucursales y cajas
+    fireEvent.click(screen.getByRole('button', { name: /^Sucursales y cajas$/i }));
     await waitFor(() => {
-      expect(screen.getByText('Administración de sucursales')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Sucursales y cajas' })).toBeInTheDocument();
     });
 
     fireEvent.change(screen.getByLabelText('Nombre de la nueva sucursal'), {
@@ -488,6 +507,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     fireEvent.click(manageButtons[1]); // Sucursal Norte
 
     await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Cajas' })).toBeInTheDocument();
       expect(screen.getByText('Agregar caja en Sucursal Norte')).toBeInTheDocument();
     });
 
@@ -500,12 +520,20 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
       expect(screen.getByText('Caja Principal')).toBeInTheDocument();
     });
 
-    // 3. Ir a Asignación de sucursales e intentar quitar sucursal con caja abierta -> 422 claro
-    fireEvent.click(screen.getByRole('button', { name: /Asignación de sucursales/i }));
+    // 3. Desde Usuarios abrir las sucursales de Cajera 1 e intentar quitar sucursal con caja abierta -> 422 claro
+    fireEvent.click(screen.getByRole('button', { name: /^Usuarios$/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Cajera 1')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Sucursales$/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Asignación de sucursales' })).toBeInTheDocument();
+    });
     await waitFor(() => {
       expect(screen.getByText(/Sucursales de Cajera 1/i)).toBeInTheDocument();
     });
 
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Quitar todas' }));
     fireEvent.click(screen.getByRole('button', { name: 'Guardar sucursales' }));
 

@@ -125,14 +125,18 @@ describe('Sprint 02 — Catálogo de productos por sucursal y visibilidad para c
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera Catálogo!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
     });
 
-    // La cajera ve "Productos por sucursal", pero NO el menú administrativo "Productos"
-    expect(screen.getByRole('button', { name: /^Productos por sucursal$/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Productos$/i })).not.toBeInTheDocument();
+    // La cajera consulta el catálogo por sucursal desde "Productos" (sin "Precios y stock" ni menús de admin)
+    expect(screen.getByRole('button', { name: /^Productos$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Precios y stock$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Migración de catálogo$/i })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Productos por sucursal$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Productos$/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Productos' })).toBeInTheDocument();
+    });
 
     await waitFor(() => {
       expect(screen.getByText('Pista Acrobática Turbo')).toBeInTheDocument();
@@ -141,9 +145,9 @@ describe('Sprint 02 — Catálogo de productos por sucursal y visibilidad para c
     });
 
     // Verificar los 3 estados de disponibilidad según CONTRATO_API.md
-    expect(screen.getByText('● 14 unidades')).toBeInTheDocument();
-    expect(screen.getByText('∞ Ilimitado')).toBeInTheDocument();
-    expect(screen.getByText('◌ Sin configurar')).toBeInTheDocument();
+    expect(screen.getByText('14 unidades')).toBeInTheDocument();
+    expect(screen.getByText('Ilimitado')).toBeInTheDocument();
+    expect(screen.getByText('Sin configurar')).toBeInTheDocument();
 
     // No debe existir ninguna referencia a Costo para la cajera
     expect(screen.queryByText(/Costo/i)).not.toBeInTheDocument();
@@ -153,15 +157,15 @@ describe('Sprint 02 — Catálogo de productos por sucursal y visibilidad para c
     fireEvent.click(detailBtns[0]);
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('SKU: 001A')).toBeInTheDocument();
+    expect(within(dialog).getByText('001A')).toBeInTheDocument();
     expect(within(dialog).getByText('FAB-778')).toBeInTheDocument();
     expect(within(dialog).getByText('Vehículos')).toBeInTheDocument();
     expect(within(dialog).getByText('HotTracks')).toBeInTheDocument();
     expect(
       within(dialog).getByText('Incluye 2 autos metálicos y lanzador doble.'),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText('Caja (6 u.)')).toBeInTheDocument();
-    expect(within(dialog).getByText('Imagen 2')).toBeInTheDocument();
+    expect(within(dialog).getByText('Caja de 6')).toBeInTheDocument();
+    expect(within(dialog).getByText('Foto 2')).toBeInTheDocument();
     expect(within(dialog).queryByText(/Costo/i)).not.toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
@@ -169,7 +173,7 @@ describe('Sprint 02 — Catálogo de productos por sucursal y visibilidad para c
     // Probar lectura de SKU exacto con espacios y caracteres especiales sin recortar
     const exactInput = screen.getByLabelText('SKU exacto a consultar');
     fireEvent.change(exactInput, { target: { value: ' 001A+B ' } });
-    fireEvent.click(screen.getByRole('button', { name: /Consultar SKU exacto/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Buscar código/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Juguete Código Exacto')).toBeInTheDocument();
@@ -262,7 +266,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin Productos!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
 
     // Ir a Administración -> Productos
@@ -282,7 +286,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
     fireEvent.change(within(createDialog).getByLabelText(/SKU/i), {
       target: { value: '0077-A' },
     });
-    fireEvent.change(within(createDialog).getByLabelText(/Nombre del juguete/i), {
+    fireEvent.change(within(createDialog).getByLabelText(/^Nombre/i), {
       target: { value: 'Dinosaurio Sonido Real' },
     });
     fireEvent.change(within(createDialog).getByLabelText(/Precio al público/i), {
@@ -291,13 +295,13 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
     fireEvent.change(within(createDialog).getByLabelText(/Precio mayorista/i), {
       target: { value: '48.00' },
     });
-    fireEvent.change(within(createDialog).getByLabelText(/Costo \(Bs\./i), {
+    fireEvent.change(within(createDialog).getByLabelText(/^Costo$/i), {
       target: { value: '31.25' },
     });
-    fireEvent.change(within(createDialog).getByLabelText('Nueva URL de imagen'), {
+    fireEvent.change(within(createDialog).getByLabelText('Enlace de una foto'), {
       target: { value: 'https://example.test/dino.jpg' },
     });
-    fireEvent.click(within(createDialog).getByRole('button', { name: 'Agregar URL' }));
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'Agregar' }));
 
     fireEvent.click(within(createDialog).getByRole('button', { name: 'Crear producto' }));
 
@@ -324,11 +328,11 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
     });
 
     // 2) Edición por reemplazo completo PUT del producto #50 (dejando costo vacío -> null)
-    const editButtons = screen.getAllByRole('button', { name: 'Editar' });
+    const editButtons = screen.getAllByRole('button', { name: /^Editar / });
     fireEvent.click(editButtons[0]);
 
     const editDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(editDialog).getByLabelText(/Costo \(Bs\./i), {
+    fireEvent.change(within(editDialog).getByLabelText(/^Costo$/i), {
       target: { value: '' },
     });
     fireEvent.change(within(editDialog).getByLabelText(/Precio mayorista/i), {

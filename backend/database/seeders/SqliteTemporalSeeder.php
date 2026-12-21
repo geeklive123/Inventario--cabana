@@ -21,10 +21,10 @@ class SqliteTemporalSeeder extends DemoSeeder
         }
         $this->populate($password);
         DB::transaction(function () {
-            $branch = DB::table('branches')->where('name', 'DEMO - Sucursal de prueba')->value('id');
+            $branch = DB::table('branches')->where('name', 'Sucursal Central')->value('id');
             if (! $branch) throw new RuntimeException('No se encontró la sucursal ficticia.');
             foreach ([5, 6] as $number) {
-                $name = 'DEMO - Caja '.$number;
+                $name = 'Caja '.$number;
                 if (! DB::table('registers')->where('branch_id', $branch)->where('name', $name)->exists()) {
                     DB::table('registers')->insert(['branch_id'=>$branch, 'name'=>$name]);
                 }

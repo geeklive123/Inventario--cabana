@@ -3,6 +3,7 @@ namespace App\Http\Controllers;
 
 use App\Services\PosIdempotency;
 use App\Services\PosService;
+use App\Support\TextInput;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -11,7 +12,7 @@ class RegisterSessionController extends Controller {
         abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
     }
     private function pagination(Request $request): array {
-        return $request->validate(['page'=>'sometimes|integer|min:1','per_page'=>'sometimes|integer|min:1|max:100']);
+        return $request->validate(['page'=>'sometimes|integer|min:1|max:10000','per_page'=>'sometimes|integer|min:1|max:100']);
     }
     private function integers($page, array $fields): void {
         $page->setCollection($page->getCollection()->map(function ($row) use ($fields) {
@@ -26,7 +27,10 @@ class RegisterSessionController extends Controller {
         return ['id'=>(int)$s->id,'branch_id'=>(int)$s->branch_id,'register_id'=>(int)$s->register_id,'register_name'=>$s->register_name,
             'user_id'=>(int)$s->user_id,'opening_cents'=>(int)$s->opening_cents,'opened_at'=>$s->opened_at,'closed_at'=>$s->closed_at,
             'counted_cents'=>$s->counted_cents === null ? null : (int)$s->counted_cents,
-            'difference_cents'=>$s->difference_cents === null ? null : (int)$s->difference_cents]+$totals;
+            'difference_cents'=>$s->difference_cents === null ? null : (int)$s->difference_cents,
+            'difference_note'=>$s->difference_note ?? null,'closed_by_user_id'=>isset($s->closed_by_user_id) ? (int)$s->closed_by_user_id : null,
+            'closed_by_user_name'=>isset($s->closed_by_user_id) ? DB::table('users')->where('id',$s->closed_by_user_id)->value('name') : null,
+            'close_reason'=>$s->close_reason ?? null,'forced_close'=>(bool)($s->forced_close ?? false)]+$totals;
     }
     public function current(Request $request, PosService $pos) {
         $branch=(int)$request->validate(['branch_id'=>'required|integer'])['branch_id']; $this->branch($request,$branch);
@@ -57,9 +61,12 @@ class RegisterSessionController extends Controller {
         $page->appends($request->query()); $this->integers($page,['id','register_session_id','user_id','amount_cents']); return response()->json($page);
     }
     public function addMovement(Request $request, PosService $pos, PosIdempotency $idempotency, int $session) {
-        $data=$request->validate(['type'=>'required|in:in,out','amount_cents'=>['required',function ($attribute,$value,$fail) {
-            if (!is_int($value) || $value<1 || $value>PosService::MAX_CENTS) $fail('Debe ser un entero JSON positivo de centavos.');
-        }], 'reason'=>'required|string|max:255']);
+        $max=(int)config('pos.max_cash_movement_cents',10000000);
+        $data=$request->validate(['type'=>'required|in:in,out','amount_cents'=>['required',function ($attribute,$value,$fail) use ($max) {
+            if (!is_int($value) || $value<1) $fail('El monto debe ser un entero positivo de centavos.');
+            elseif ($value>$max) $fail('El monto máximo por movimiento es Bs '.number_format($max/100,0,',','.').'.');
+        }], 'reason'=>['required','string','max:255',TextInput::plain()]]);
+        $data['reason']=(string)TextInput::trim($data['reason']);
         $payload=['session_id'=>$session,'type'=>$data['type'],'amount_cents'=>$data['amount_cents'],'reason'=>$data['reason']];
         return $idempotency->execute($request,'cash_movement',$payload,201,fn()=>['movement_id'=>$pos->cashMovement($request->user()->id,$session,$payload['type'],$payload['amount_cents'],$payload['reason'])]);
     }
@@ -67,13 +74,27 @@ class RegisterSessionController extends Controller {
         $pos->sessionForRead($request->user()->id,$session); $data=$this->pagination($request);
         $page=DB::table('sales')->where('register_session_id',$session)->orderByDesc('id')
             ->paginate((int)($data['per_page'] ?? 25),['id','register_session_id','total_cents','received_cents','change_cents','payment_method','created_at'],'page',(int)($data['page'] ?? 1));
-        $page->appends($request->query()); $this->integers($page,['id','register_session_id','total_cents','received_cents','change_cents']); return response()->json($page);
+        $page->appends($request->query()); $this->integers($page,['id','register_session_id','total_cents','received_cents','change_cents']);
+        $lines=$this->lines($page->getCollection()->pluck('id')->all())->groupBy('sale_id');
+        $page->setCollection($page->getCollection()->map(function ($row) use ($lines) {
+            $row->lines=($lines->get($row->id) ?? collect())->map(function ($line) { $line=clone $line; unset($line->sale_id); return $line; })->values();
+            return $row;
+        }));
+        return response()->json($page);
+    }
+    private function lines(array $saleIds) {
+        return DB::table('sale_lines')->whereIn('sale_id',$saleIds)
+            ->select('sale_id','product_id','sku','name','units','unit_price_cents','subtotal_cents','presentation','presentation_quantity')->orderBy('id')->get()
+            ->map(function ($line) {
+                foreach (['sale_id','product_id','units','unit_price_cents','subtotal_cents'] as $field) $line->$field=(int)$line->$field;
+                $line->presentation_quantity=$line->presentation_quantity === null ? null : (int)$line->presentation_quantity;
+                return $line;
+            });
     }
     public function sale(Request $request, PosService $pos, int $sale) {
         $row=DB::table('sales')->where('id',$sale)->first(); abort_unless($row,404);
         $pos->sessionForRead($request->user()->id,(int)$row->register_session_id);
-        $lines=DB::table('sale_lines')->where('sale_id',$sale)->select('product_id','sku','name','units','unit_price_cents','subtotal_cents')->orderBy('id')->get();
-        $lines=$lines->map(function ($line) { foreach (['product_id','units','unit_price_cents','subtotal_cents'] as $field) $line->$field=(int)$line->$field; return $line; });
+        $lines=$this->lines([$sale])->map(function ($line) { unset($line->sale_id); return $line; })->values();
         return response()->json(['id'=>(int)$row->id,'register_session_id'=>(int)$row->register_session_id,
             'total_cents'=>(int)$row->total_cents,'received_cents'=>$row->received_cents === null ? null : (int)$row->received_cents,
             'change_cents'=>$row->change_cents === null ? null : (int)$row->change_cents,'payment_method'=>$row->payment_method,'created_at'=>$row->created_at,

@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  closeRegisterSession,
   createRegisterCashMovement,
   getCurrentRegisterSession,
   getRegisterSessionDetail,
@@ -12,11 +11,13 @@ import {
   listRegisterSessionSales,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { ArrowDownInIcon, ArrowUpOutIcon } from '../components/CashierIcons';
+import { CloseRegisterModal } from '../components/CloseRegisterModal';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   BranchIcon,
   CartIcon,
-  CashIcon,
+  ClipboardCheckIcon,
   LinkBranchIcon,
   ReceiptIcon,
   RefreshIcon,
@@ -31,6 +32,7 @@ import type {
   CreateCashMovementPayload,
   MeResponse,
   RegisterSessionDetail,
+  RegisterSessionDetailExtended,
   RegisterSessionListItem,
   SaleDetailResponse,
   SelectedWorkstation,
@@ -41,12 +43,8 @@ import {
   resolveIdempotentSlot,
   type PendingIdempotentSlot,
 } from '../utils/idempotency';
-import {
-  formatCentsToBolivianos,
-  formatNullableCents,
-  MAX_POS_MONEY_CENTS,
-  parseBolivianosToCents,
-} from '../utils/money';
+import { formatServerDateTime } from '../utils/datetime';
+import { formatCentsToBolivianos, formatNullableCents, parseMoneyInput } from '../utils/money';
 
 interface CashSessionsScreenProps {
   user: MeResponse;
@@ -55,18 +53,24 @@ interface CashSessionsScreenProps {
   onNavigate: (screen: AppScreen) => void;
 }
 
+/** Tope del contrato para un movimiento de caja: Bs 100,000. */
+const MAX_MOVEMENT_CENTS = 10_000_000;
+const REASON_MAX = 255;
+
 function formatDateTime(value: string | null): string {
-  if (!value) return 'En curso (abierta)';
-  const normalized = value.includes('T') ? value : value.replace(' ', 'T');
-  const d = new Date(normalized);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('es-BO', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  if (!value) return 'En curso';
+  return formatServerDateTime(value, value);
+}
+
+function signedBs(cents: number): string {
+  if (cents === 0) return formatCentsToBolivianos(0);
+  return `${cents > 0 ? '+' : '−'}${formatCentsToBolivianos(Math.abs(cents))}`;
+}
+
+function diffClass(cents: number | null): string {
+  if (cents === null) return '';
+  if (cents === 0) return 'cb-tone-ok';
+  return cents < 0 ? 'cb-tone-short' : 'cb-tone-over';
 }
 
 export function CashSessionsScreen({
@@ -127,21 +131,13 @@ export function CashSessionsScreen({
   const [mvUncertain, setMvUncertain] = useState(false);
   const mvSlotRef = useRef<PendingIdempotentSlot<CreateCashMovementPayload> | null>(null);
 
-  // Modal de Cierre individual con Idempotency-Key
+  // Ventana de cierre (la lógica vive en CloseRegisterModal)
   const [closeModalOpen, setCloseModalOpen] = useState(false);
-  const [countedBs, setCountedBs] = useState('');
-  const [closeSaving, setCloseSaving] = useState(false);
-  const [closeError, setCloseError] = useState<string | null>(null);
-  const [closeUncertain, setCloseUncertain] = useState(false);
-  const closeSlotRef = useRef<
-    PendingIdempotentSlot<{ session_id: number; counted_cents: number }> | null
-  >(null);
 
   const resolveUserLabel = useCallback(
     (userId: number): string => {
-      if (userId === user.id) return `${user.name} (Tú · #${userId})`;
-      const found = userNamesById.get(userId);
-      return found ? `${found} (#${userId})` : `Usuario #${userId}`;
+      if (userId === user.id) return user.name;
+      return userNamesById.get(userId) ?? `Usuario #${userId}`;
     },
     [user.id, user.name, userNamesById],
   );
@@ -315,24 +311,31 @@ export function CashSessionsScreen({
     let slot = mvSlotRef.current;
     if (!useLockedSlot || !slot) {
       const localErrors: Record<string, string[]> = {};
-      const cents = parseBolivianosToCents(mvAmountBs, MAX_POS_MONEY_CENTS);
-      if (cents === null || cents < 1) {
-        localErrors.amount_cents = ['Ingresa un monto positivo mayor a Bs. 0.00.'];
+      const parsedAmount = parseMoneyInput(mvAmountBs, MAX_MOVEMENT_CENTS);
+      const cents = parsedAmount.cents;
+      if (parsedAmount.error) {
+        localErrors.amount_cents = [parsedAmount.error];
+      } else if (cents === null) {
+        localErrors.amount_cents = ['Escribe el monto, por ejemplo 50 o 50,50.'];
+      } else if (cents < 1) {
+        localErrors.amount_cents = ['El monto debe ser mayor a Bs. 0.00.'];
       } else if (
         mvType === 'out' &&
         myCurrentSession.expected_cash_cents !== null &&
         cents > myCurrentSession.expected_cash_cents
       ) {
         localErrors.amount_cents = [
-          `Efectivo esperado insuficiente (${formatCentsToBolivianos(myCurrentSession.expected_cash_cents)} disponibles).`,
+          `No puedes retirar más de lo que hay en caja: ${formatCentsToBolivianos(myCurrentSession.expected_cash_cents)}.`,
         ];
       }
 
       const trimmedReason = mvReason.trim();
       if (!trimmedReason) {
-        localErrors.reason = ['El motivo del ingreso o egreso es obligatorio.'];
-      } else if (trimmedReason.length > 255) {
-        localErrors.reason = ['El motivo no debe superar los 255 caracteres.'];
+        localErrors.reason = ['Escribe el motivo, por ejemplo «Cambio para la caja».'];
+      } else if (trimmedReason.length < 3) {
+        localErrors.reason = ['El motivo es muy corto.'];
+      } else if (trimmedReason.length > REASON_MAX) {
+        localErrors.reason = [`El motivo admite hasta ${REASON_MAX} caracteres.`];
       }
 
       if (Object.keys(localErrors).length > 0 || cents === null) {
@@ -366,8 +369,8 @@ export function CashSessionsScreen({
       setMvAmountBs('');
       setMvReason('');
       setPageSuccess(
-        `${slot.payload.type === 'in' ? 'Ingreso' : 'Egreso'} #${res.movement_id} por ${formatCentsToBolivianos(slot.payload.amount_cents)} registrado${
-          replayed ? ' (reintento seguro confirmado sin duplicar)' : ''
+        `${slot.payload.type === 'in' ? 'Ingreso' : 'Retiro'} #${res.movement_id} por ${formatCentsToBolivianos(slot.payload.amount_cents)} registrado${
+          replayed ? ' sin duplicarlo' : ''
         }.`,
       );
       await loadBranchOverview(
@@ -391,7 +394,7 @@ export function CashSessionsScreen({
           setMvFieldErrors(err.fieldErrors);
         }
       } else {
-        setMvError('No fue posible registrar el movimiento de efectivo.');
+        setMvError('No se pudo registrar el movimiento. Intenta de nuevo.');
       }
     } finally {
       setMvSaving(false);
@@ -403,85 +406,26 @@ export function CashSessionsScreen({
     void submitCashMovement(mvUncertain);
   }
 
-  // ==================== CIERRE INDIVIDUAL CON IDEMPOTENCY-KEY ====================
+  // ==================== CIERRE DE CAJA ====================
   function openCloseModal() {
     if (!myCurrentSession) return;
-    closeSlotRef.current = null;
-    setCloseUncertain(false);
-    setCountedBs('');
-    setCloseError(null);
     setCloseModalOpen(true);
   }
 
-  const previewDifferenceCents = useMemo(() => {
-    if (!myCurrentSession || myCurrentSession.expected_cash_cents === null) return null;
-    const counted = parseBolivianosToCents(countedBs, MAX_POS_MONEY_CENTS);
-    if (counted === null) return null;
-    return counted - myCurrentSession.expected_cash_cents;
-  }, [countedBs, myCurrentSession]);
-
-  async function submitCloseCurrentSession(useLockedSlot = false) {
-    if (!myCurrentSession || !activeBranch || closeSaving) return;
-
-    setCloseError(null);
-
-    let slot = closeSlotRef.current;
-    if (!useLockedSlot || !slot) {
-      const counted = parseBolivianosToCents(countedBs, MAX_POS_MONEY_CENTS);
-      if (counted === null) {
-        setCloseError('Ingresa el monto físico contado en bolivianos (ej. 0.00 o 320.50).');
-        return;
-      }
-      slot = resolveIdempotentSlot(
-        closeSlotRef.current,
-        `close-session:${myCurrentSession.id}`,
-        { session_id: myCurrentSession.id, counted_cents: counted },
-        'close',
-      );
-      closeSlotRef.current = slot;
-    }
-
-    const closingSessionId = myCurrentSession.id;
-    setCloseSaving(true);
-    try {
-      const { data: closedRes, replayed } = await closeRegisterSession(
-        closingSessionId,
-        slot.payload.counted_cents,
-        slot.key,
-      );
-      closeSlotRef.current = null;
-      setCloseUncertain(false);
-      setCloseModalOpen(false);
-      onSelectWorkstation(null);
-      setPageSuccess(
-        `Sesión #${closingSessionId} cerrada. Esperado: ${formatCentsToBolivianos(closedRes.expected_cash_cents)} · Contado: ${formatCentsToBolivianos(closedRes.counted_cents)} · Diferencia: ${closedRes.difference_cents > 0 ? '+' : ''}${formatCentsToBolivianos(closedRes.difference_cents)}${
-          replayed ? ' (reintento seguro confirmado)' : ''
-        }.`,
-      );
-      await loadBranchOverview(
-        activeBranch.id,
-        activeBranch.name,
-        statusFilter,
-        1,
-        closingSessionId,
-      );
-    } catch (err) {
-      if (err instanceof ApiError) {
-        if (err.isUncertainNetwork) {
-          setCloseUncertain(true);
-          setCloseError(err.message);
-        } else {
-          if (err.status === 409) {
-            closeSlotRef.current = null;
-          }
-          setCloseUncertain(false);
-          setCloseError(err.message);
-        }
-      } else {
-        setCloseError('No fue posible cerrar la sesión de caja.');
-      }
-    } finally {
-      setCloseSaving(false);
+  async function handleSessionClosed(
+    closedRes: { expected_cash_cents: number; counted_cents: number; difference_cents: number },
+    replayed: boolean,
+    closingSessionId: number,
+  ) {
+    setCloseModalOpen(false);
+    onSelectWorkstation(null);
+    setPageSuccess(
+      `Caja cerrada. Sesión #${closingSessionId} cerrada · Esperado ${formatCentsToBolivianos(closedRes.expected_cash_cents)} · Contado ${formatCentsToBolivianos(closedRes.counted_cents)} · Diferencia ${signedBs(closedRes.difference_cents)}${
+        replayed ? ' · sin duplicar el cierre' : ''
+      }.`,
+    );
+    if (activeBranch) {
+      await loadBranchOverview(activeBranch.id, activeBranch.name, statusFilter, 1, closingSessionId);
     }
   }
 
@@ -498,15 +442,22 @@ export function CashSessionsScreen({
     }
   }
 
+  const inspectedExtended = inspectedSession as RegisterSessionDetailExtended | null;
+  const inspectedIsMyOpenSession =
+    inspectedSession !== null &&
+    myCurrentSession !== null &&
+    inspectedSession.id === myCurrentSession.id &&
+    inspectedSession.closed_at === null;
+  const mvAmountError = mvFieldErrors.amount_cents?.[0] ?? null;
+  const mvReasonError = mvFieldErrors.reason?.[0] ?? null;
+
   return (
     <div>
       <div className="mj-page-header">
         <div>
-          <div className="mj-page-eyebrow">Operación · Control de Efectivo</div>
-          <h1 className="mj-page-title">Sesión activa, movimientos y cierres</h1>
+          <h1 className="mj-page-title">Mi turno</h1>
           <p className="mj-page-subtitle">
-            Consulta el efectivo esperado de tu turno, registra ingresos o retiros justificados,
-            ejecuta tu cierre individual y audita cierres anteriores.
+            Efectivo de tu caja, ingresos y retiros, y el cierre al terminar el día.
           </p>
         </div>
 
@@ -518,7 +469,7 @@ export function CashSessionsScreen({
               onClick={() => onNavigate('pos')}
             >
               <CartIcon size={16} />
-              <span>Ir al Punto de Venta</span>
+              <span>Ir a vender</span>
             </button>
           )}
           <button
@@ -549,15 +500,15 @@ export function CashSessionsScreen({
       {loadingBranches ? (
         <div className="mj-card mj-empty-state">
           <div className="mj-spinner" style={{ margin: '0 auto 12px' }} />
-          <p>Cargando sucursales...</p>
+          <p>Cargando tu caja…</p>
         </div>
       ) : branches.length === 0 ? (
         <div className="mj-card mj-empty-state">
           <BranchIcon size={30} />
-          <h3>Sin sucursales asignadas</h3>
+          <h3>No tienes una sucursal asignada</h3>
           {isAdmin ? (
             <>
-              <p>Asígnate al menos una sucursal para consultar sesiones y cierres de caja.</p>
+              <p>Asígnate una sucursal para ver sus cajas y cierres.</p>
               <button
                 type="button"
                 className="mj-btn mj-btn-primary"
@@ -568,7 +519,7 @@ export function CashSessionsScreen({
               </button>
             </>
           ) : (
-            <p>Solicita a administración que habilite tu sucursal de trabajo.</p>
+            <p>Pide a administración que te asigne tu sucursal de trabajo.</p>
           )}
         </div>
       ) : (
@@ -589,134 +540,103 @@ export function CashSessionsScreen({
             ))}
           </div>
 
-          {/* BLOQUE 1: SESIÓN ACTIVA PROPIA EN ESTA SUCURSAL */}
+          {/* BLOQUE 1: CAJA ABIERTA PROPIA */}
           <div className="mj-card" style={{ marginBottom: 20 }}>
             {!myCurrentSession ? (
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 14,
-                }}
-              >
+              <div className="cb-ws-current-row">
                 <div>
-                  <h2 className="mj-card-title">
-                    No tienes una sesión abierta en {activeBranch?.name}
-                  </h2>
-                  <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--mj-ink-secondary)' }}>
-                    Para cobrar ventas o registrar ingresos/egresos de efectivo debes abrir una caja
-                    a tu nombre. Aún puedes consultar los cierres históricos más abajo.
+                  <h2 className="mj-card-title">No tienes una caja abierta</h2>
+                  <p className="cb-card-text">
+                    Abre una caja desde «Vender» para cobrar y registrar ingresos o retiros. Abajo
+                    están tus cierres anteriores.
                   </p>
                 </div>
                 <button
                   type="button"
                   className="mj-btn mj-btn-primary"
-                  onClick={() => onNavigate('workstation')}
+                  onClick={() => onNavigate('pos')}
                 >
                   <RegisterIcon size={18} />
-                  <span>Ir a Sucursal y caja</span>
+                  <span>Abrir una caja</span>
                 </button>
               </div>
             ) : (
               <>
                 <div className="mj-card-header">
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span className="mj-badge mj-badge-teal">
-                        ● Tu sesión activa #{myCurrentSession.id}
+                    <div className="cb-badge-row">
+                      <span className="mj-badge mj-badge-success">
+                        <span className="mj-dot" aria-hidden="true" />
+                        Abierta · Sesión #{myCurrentSession.id}
                       </span>
-                      <span className="mj-badge mj-badge-purple">
-                        {myCurrentSession.register_name}
-                      </span>
+                      <span className="mj-badge mj-badge-info">{myCurrentSession.register_name}</span>
                     </div>
                     <h2 className="mj-card-title" style={{ marginTop: 6 }}>
-                      Control de efectivo de tu turno actual
+                      Efectivo de tu turno
                     </h2>
-                    <div style={{ fontSize: 12.5, color: 'var(--mj-ink-muted)' }}>
-                      Abierta: {formatDateTime(myCurrentSession.opened_at)} · Efectivo esperado =
-                      apertura + ventas en efectivo + ingresos − egresos
+                    <div className="cb-muted-sm">
+                      Abierta el {formatDateTime(myCurrentSession.opened_at)}
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn-accent"
-                    onClick={openCloseModal}
-                  >
-                    Cerrar mi caja (Arqueo)
+                  <button type="button" className="mj-btn mj-btn-accent" onClick={openCloseModal}>
+                    <ClipboardCheckIcon size={16} />
+                    <span>Cerrar caja</span>
                   </button>
                 </div>
 
-                <div className="mj-detail-grid">
+                <div className="mj-detail-grid cb-kpi-grid">
                   <div className="mj-detail-box">
                     <div className="mj-detail-box-label">Apertura</div>
                     <div className="mj-detail-box-value">
                       {formatCentsToBolivianos(myCurrentSession.opening_cents)}
                     </div>
                   </div>
-
                   <div className="mj-detail-box">
-                    <div className="mj-detail-box-label">+ Ventas efectivo</div>
-                    <div className="mj-detail-box-value" style={{ color: 'var(--mj-teal-ink)' }}>
+                    <div className="mj-detail-box-label">Ventas en efectivo</div>
+                    <div className="mj-detail-box-value cb-tone-ok">
                       {formatCentsToBolivianos(myCurrentSession.cash_sales_cents)}
                     </div>
                   </div>
-
                   <div className="mj-detail-box">
-                    <div className="mj-detail-box-label">+ Ingresos caja</div>
-                    <div className="mj-detail-box-value" style={{ color: 'var(--mj-purple)' }}>
+                    <div className="mj-detail-box-label">Ingresos</div>
+                    <div className="mj-detail-box-value cb-tone-ok">
                       {formatCentsToBolivianos(myCurrentSession.cash_in_cents)}
                     </div>
                   </div>
-
                   <div className="mj-detail-box">
-                    <div className="mj-detail-box-label">− Egresos / Retiros</div>
-                    <div className="mj-detail-box-value" style={{ color: 'var(--mj-red-ink)' }}>
+                    <div className="mj-detail-box-label">Retiros</div>
+                    <div className="mj-detail-box-value cb-tone-short">
                       {formatCentsToBolivianos(myCurrentSession.cash_out_cents)}
                     </div>
                   </div>
-
-                  <div
-                    className="mj-detail-box"
-                    style={{
-                      background: 'var(--mj-purple-soft)',
-                      borderColor: 'var(--mj-purple)',
-                    }}
-                  >
-                    <div className="mj-detail-box-label" style={{ color: 'var(--mj-purple)' }}>
-                      = Efectivo esperado
-                    </div>
+                  <div className="mj-detail-box cb-detail-box-strong">
+                    <div className="mj-detail-box-label">Debe haber en caja</div>
                     <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
                       {formatNullableCents(myCurrentSession.expected_cash_cents)}
                     </div>
                   </div>
                 </div>
 
-                {/* FORMULARIO INGRESOS / EGRESOS */}
+                {/* FORMULARIO INGRESOS / RETIROS */}
                 <div className="mj-form-section" style={{ marginTop: 14 }}>
-                  <h3 className="mj-form-section-title">
-                    Registrar ingreso o egreso de efectivo (Sesión #{myCurrentSession.id})
-                  </h3>
+                  <h3 className="mj-form-section-title">Registrar ingreso o retiro</h3>
 
                   {mvUncertain ? (
                     <div className="mj-uncertain-box" role="alert">
-                      <h3>Movimiento con respuesta incierta por conexión</h3>
+                      <h3>No sabemos si el movimiento se guardó</h3>
                       <p>
                         {mvError ??
-                          'No se confirmó si el servidor registró el movimiento. Reintenta con la misma clave para no duplicarlo o actualiza la lista.'}
+                          'Se cortó la conexión. Reintenta o revisa la lista: no se registrará dos veces.'}
                       </p>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      <div className="cb-actions-row">
                         <button
                           type="button"
                           className="mj-btn mj-btn-primary mj-btn-sm"
                           onClick={() => void submitCashMovement(true)}
                           disabled={mvSaving}
                         >
-                          {mvSaving
-                            ? 'Reintentando...'
-                            : 'Reintentar movimiento seguro (misma clave)'}
+                          {mvSaving ? 'Reintentando…' : 'Reintentar movimiento'}
                         </button>
                         <button
                           type="button"
@@ -734,7 +654,7 @@ export function CashSessionsScreen({
                           }}
                           disabled={mvSaving}
                         >
-                          Consultar movimientos en servidor
+                          Revisar movimientos
                         </button>
                         <button
                           type="button"
@@ -746,109 +666,121 @@ export function CashSessionsScreen({
                           }}
                           disabled={mvSaving}
                         >
-                          Desbloquear formulario
+                          Ya lo revisé, desbloquear
                         </button>
                       </div>
                     </div>
                   ) : (
-                    <FeedbackBanner
-                      kind="error"
-                      message={mvError}
-                      onDismiss={() => setMvError(null)}
-                    />
+                    <FeedbackBanner kind="error" message={mvError} onDismiss={() => setMvError(null)} />
                   )}
 
                   <form className="mj-form-grid" onSubmit={handleMovementFormSubmit} noValidate>
-                    <div className="mj-form-row-3">
-                      <div className="mj-field">
-                        <label className="mj-label" htmlFor="cash-mv-type">
-                          Tipo de movimiento *
-                        </label>
-                        <select
-                          id="cash-mv-type"
-                          className="mj-select"
-                          value={mvType}
-                          onChange={(e) => setMvType(e.target.value as CashMovementType)}
-                          disabled={mvSaving || mvUncertain}
-                        >
-                          <option value="in">Ingreso de efectivo (+)</option>
-                          <option value="out">Egreso / retiro de efectivo (−)</option>
-                        </select>
-                      </div>
+                    <fieldset className="cb-segmented" disabled={mvSaving || mvUncertain}>
+                      <legend className="mj-label">Tipo</legend>
+                      <label className={`cb-segment ${mvType === 'in' ? 'is-active is-in' : ''}`}>
+                        <input
+                          type="radio"
+                          name="cash-mv-type"
+                          value="in"
+                          checked={mvType === 'in'}
+                          onChange={() => setMvType('in')}
+                        />
+                        <ArrowDownInIcon size={17} />
+                        <span>Ingreso</span>
+                      </label>
+                      <label className={`cb-segment ${mvType === 'out' ? 'is-active is-out' : ''}`}>
+                        <input
+                          type="radio"
+                          name="cash-mv-type"
+                          value="out"
+                          checked={mvType === 'out'}
+                          onChange={() => setMvType('out')}
+                        />
+                        <ArrowUpOutIcon size={17} />
+                        <span>Retiro</span>
+                      </label>
+                    </fieldset>
 
+                    <div className="cb-mv-fields">
                       <div className="mj-field">
                         <label className="mj-label" htmlFor="cash-mv-amount">
-                          Monto en Bolivianos (Bs.) *
+                          Monto
                         </label>
                         <input
                           id="cash-mv-amount"
                           type="text"
                           inputMode="decimal"
-                          className={`mj-input ${mvFieldErrors.amount_cents ? 'has-error' : ''}`}
-                          placeholder="Ej. 50.00"
+                          autoComplete="off"
+                          maxLength={20}
+                          className={`mj-input cb-money-input ${mvAmountError ? 'has-error' : ''}`}
+                          placeholder="Ej. 50"
                           value={mvAmountBs}
-                          onChange={(e) => setMvAmountBs(e.target.value)}
+                          onChange={(e) => {
+                            setMvAmountBs(e.target.value);
+                            if (mvFieldErrors.amount_cents) {
+                              setMvFieldErrors(({ amount_cents: _drop, ...rest }) => rest);
+                            }
+                          }}
                           disabled={mvSaving || mvUncertain}
                           required
+                          aria-invalid={mvAmountError ? true : undefined}
+                          aria-describedby={mvAmountError ? 'cash-mv-amount-error' : 'cash-mv-amount-hint'}
                         />
-                        {mvFieldErrors.amount_cents?.map((m, i) => (
-                          <span key={i} className="mj-field-error">
-                            {m}
+                        {mvAmountError ? (
+                          <span id="cash-mv-amount-error" className="mj-field-error">
+                            {mvAmountError}
                           </span>
-                        ))}
+                        ) : (
+                          <span id="cash-mv-amount-hint" className="mj-field-hint">
+                            {mvType === 'out' && myCurrentSession.expected_cash_cents !== null
+                              ? `Puedes retirar hasta ${formatCentsToBolivianos(myCurrentSession.expected_cash_cents)}.`
+                              : 'Efectivo que entra a la caja.'}
+                          </span>
+                        )}
                       </div>
 
                       <div className="mj-field">
                         <label className="mj-label" htmlFor="cash-mv-reason">
-                          Motivo obligatorio *
+                          Motivo
                         </label>
                         <input
                           id="cash-mv-reason"
                           type="text"
-                          className={`mj-input ${mvFieldErrors.reason ? 'has-error' : ''}`}
-                          placeholder={
-                            mvType === 'in'
-                              ? 'Ej. Cambio sencillo adicional'
-                              : 'Ej. Retiro parcial a bóveda'
-                          }
+                          autoComplete="off"
+                          maxLength={REASON_MAX}
+                          className={`mj-input ${mvReasonError ? 'has-error' : ''}`}
+                          placeholder={mvType === 'in' ? 'Ej. Cambio para la caja' : 'Ej. Entrega a gerencia'}
                           value={mvReason}
-                          onChange={(e) => setMvReason(e.target.value)}
+                          onChange={(e) => {
+                            setMvReason(e.target.value);
+                            if (mvFieldErrors.reason) {
+                              setMvFieldErrors(({ reason: _drop, ...rest }) => rest);
+                            }
+                          }}
                           disabled={mvSaving || mvUncertain}
                           required
+                          aria-invalid={mvReasonError ? true : undefined}
+                          aria-describedby={mvReasonError ? 'cash-mv-reason-error' : undefined}
                         />
-                        {mvFieldErrors.reason?.map((m, i) => (
-                          <span key={i} className="mj-field-error">
-                            {m}
+                        {mvReasonError && (
+                          <span id="cash-mv-reason-error" className="mj-field-error">
+                            {mvReasonError}
                           </span>
-                        ))}
+                        )}
                       </div>
-                    </div>
 
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                      }}
-                    >
-                      <span className="mj-field-hint">
-                        No se admite retirar más del efectivo esperado actual en caja. Protegido con
-                        Idempotency-Key.
-                      </span>
                       <button
                         type="submit"
-                        className="mj-btn mj-btn-primary mj-btn-sm"
+                        className="mj-btn mj-btn-primary cb-mv-submit"
                         disabled={mvSaving || mvUncertain}
                       >
-                        <CashIcon size={16} />
+                        {mvType === 'in' ? <ArrowDownInIcon size={16} /> : <ArrowUpOutIcon size={16} />}
                         <span>
                           {mvSaving
-                            ? 'Registrando...'
+                            ? 'Registrando…'
                             : mvType === 'in'
                               ? 'Registrar ingreso'
-                              : 'Registrar egreso'}
+                              : 'Registrar retiro'}
                         </span>
                       </button>
                     </div>
@@ -858,13 +790,15 @@ export function CashSessionsScreen({
             )}
           </div>
 
-          {/* BLOQUE 2: CONSULTA DE SESIONES, VENTAS, MOVIMIENTOS Y CIERRES */}
+          {/* BLOQUE 2: SESIONES, VENTAS, MOVIMIENTOS Y CIERRES.
+              Sin ninguna sesión todavía (cuenta nueva) no hay nada que listar ni elegir. */}
+          {!loadingBranchData && sessionsTotal === 0 && statusFilter === 'all' ? null : (
           <div className="mj-assignment-layout">
-            {/* COLUMNA IZQUIERDA: LISTA DE SESIONES / CIERRES */}
             <div className="mj-card">
               <div className="mj-card-header" style={{ marginBottom: 10 }}>
-                <h2 className="mj-card-title">
-                  {isAdmin ? 'Sesiones de la sucursal' : 'Tus sesiones y cierres'} ({sessionsTotal})
+                <h2 className="mj-card-title cb-title-count">
+                  {isAdmin ? 'Sesiones de la sucursal' : 'Tus sesiones'}
+                  <span className="mj-badge mj-badge-neutral">{sessionsTotal}</span>
                 </h2>
               </div>
 
@@ -888,18 +822,18 @@ export function CashSessionsScreen({
                   className={`mj-subtab-btn ${statusFilter === 'closed' ? 'is-active' : ''}`}
                   onClick={() => handleStatusFilterChange('closed')}
                 >
-                  Cierres
+                  Cerradas
                 </button>
               </div>
 
               {loadingBranchData ? (
                 <div className="mj-empty-state" style={{ padding: '22px 10px' }}>
                   <div className="mj-spinner" style={{ margin: '0 auto 10px' }} />
-                  <p>Cargando sesiones...</p>
+                  <p>Cargando sesiones…</p>
                 </div>
               ) : sessions.length === 0 ? (
                 <div className="mj-empty-state" style={{ padding: '22px 10px' }}>
-                  <p style={{ marginBottom: 0 }}>No hay sesiones para el filtro seleccionado.</p>
+                  <p style={{ marginBottom: 0 }}>No hay sesiones con este filtro.</p>
                 </div>
               ) : (
                 <>
@@ -913,23 +847,17 @@ export function CashSessionsScreen({
                           type="button"
                           className={`mj-user-picker-item ${isSelected ? 'is-selected' : ''}`}
                           onClick={() => void inspectSessionById(s.id, 1, 1)}
+                          aria-pressed={isSelected}
                         >
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 800, fontSize: 13.5 }}>
                               Sesión #{s.id} · {s.register_name}
                             </div>
-                            <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)' }}>
-                              {resolveUserLabel(s.user_id)}
-                            </div>
-                            <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)' }}>
-                              {formatDateTime(s.opened_at)}
-                            </div>
+                            {isAdmin && <div className="cb-muted-sm">{resolveUserLabel(s.user_id)}</div>}
+                            <div className="cb-muted-sm">{formatDateTime(s.opened_at)}</div>
                           </div>
-                          <span
-                            className={`mj-badge ${
-                              isOpen ? 'mj-badge-teal' : 'mj-badge-neutral'
-                            }`}
-                          >
+                          <span className={`mj-badge ${isOpen ? 'mj-badge-success' : 'mj-badge-neutral'}`}>
+                            <span className={`mj-dot ${isOpen ? '' : 'is-hollow'}`} aria-hidden="true" />
                             {isOpen ? 'Abierta' : 'Cerrada'}
                           </span>
                         </button>
@@ -940,7 +868,7 @@ export function CashSessionsScreen({
                   {sessionsLastPage > 1 && activeBranch && (
                     <div className="mj-pagination">
                       <span style={{ fontSize: 12 }}>
-                        Pág. {sessionsPage}/{sessionsLastPage}
+                        Página {sessionsPage} de {sessionsLastPage}
                       </span>
                       <div className="mj-pagination-controls">
                         <button
@@ -957,7 +885,7 @@ export function CashSessionsScreen({
                             )
                           }
                         >
-                          Ant.
+                          Anterior
                         </button>
                         <button
                           type="button"
@@ -973,7 +901,7 @@ export function CashSessionsScreen({
                             )
                           }
                         >
-                          Sig.
+                          Siguiente
                         </button>
                       </div>
                     </div>
@@ -982,53 +910,43 @@ export function CashSessionsScreen({
               )}
             </div>
 
-            {/* COLUMNA DERECHA: DETALLE DE SESIÓN / CIERRE, VENTAS Y MOVIMIENTOS */}
             <div className="mj-card">
               {loadingInspected ? (
                 <div className="mj-empty-state">
                   <div className="mj-spinner" style={{ margin: '0 auto 10px' }} />
-                  <p>Consultando detalle de la sesión...</p>
+                  <p>Cargando la sesión…</p>
                 </div>
               ) : !inspectedSession ? (
                 <div className="mj-empty-state">
                   <ReceiptIcon size={28} />
-                  <h3>Selecciona una sesión o cierre</h3>
-                  <p>
-                    Elige una sesión de la lista izquierda para revisar sus arqueos, ventas y
-                    movimientos de efectivo.
-                  </p>
+                  <h3>Elige una sesión</h3>
+                  <p>Selecciona una sesión de la lista para ver sus ventas, movimientos y cierre.</p>
                 </div>
               ) : (
                 <>
                   <div className="mj-card-header">
                     <div>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <span className="mj-badge mj-badge-purple">
+                      <div className="cb-badge-row">
+                        <h2 className="mj-card-title" style={{ margin: 0 }}>
                           Sesión #{inspectedSession.id} · {inspectedSession.register_name}
-                        </span>
+                        </h2>
                         <span
                           className={`mj-badge ${
-                            inspectedSession.closed_at === null
-                              ? 'mj-badge-teal'
-                              : 'mj-badge-neutral'
+                            inspectedSession.closed_at === null ? 'mj-badge-success' : 'mj-badge-neutral'
                           }`}
                         >
-                          {inspectedSession.closed_at === null
-                            ? '● Sesión abierta'
-                            : '○ Sesión cerrada'}
+                          <span
+                            className={`mj-dot ${inspectedSession.closed_at === null ? '' : 'is-hollow'}`}
+                            aria-hidden="true"
+                          />
+                          {inspectedSession.closed_at === null ? 'Abierta' : 'Cerrada'}
                         </span>
                       </div>
-                      <div
-                        style={{
-                          fontSize: 13,
-                          color: 'var(--mj-ink-secondary)',
-                          marginTop: 6,
-                        }}
-                      >
-                        Responsable: <strong>{resolveUserLabel(inspectedSession.user_id)}</strong> ·
-                        Apertura: {formatDateTime(inspectedSession.opened_at)}
+                      <div className="cb-muted-sm" style={{ marginTop: 6 }}>
+                        {resolveUserLabel(inspectedSession.user_id)} · Apertura{' '}
+                        {formatDateTime(inspectedSession.opened_at)}
                         {inspectedSession.closed_at &&
-                          ` · Cierre: ${formatDateTime(inspectedSession.closed_at)}`}
+                          ` · Cierre ${formatDateTime(inspectedSession.closed_at)}`}
                       </div>
                     </div>
                   </div>
@@ -1038,98 +956,93 @@ export function CashSessionsScreen({
                     inspectedSession.user_id !== user.id && (
                       <FeedbackBanner
                         kind="info"
-                        message="Modo supervisión: como administrador asignado puedes consultar en tiempo real esta sesión, pero solo su responsable puede registrar ventas, movimientos o cerrarla."
+                        message="Solo quien abrió esta caja puede vender, registrar movimientos o cerrarla."
                       />
                     )}
 
-                  {/* RESUMEN FINANCIERO Y CIERRE (mostrando null histórico como "No disponible") */}
-                  <div className="mj-detail-grid">
-                    <div className="mj-detail-box">
-                      <div className="mj-detail-box-label">Apertura</div>
-                      <div className="mj-detail-box-value">
-                        {formatCentsToBolivianos(inspectedSession.opening_cents)}
+                  {inspectedIsMyOpenSession ? (
+                    <p className="cb-card-text">Es tu caja abierta: las cifras están arriba.</p>
+                  ) : (
+                    <div className="mj-detail-grid cb-kpi-grid">
+                      <div className="mj-detail-box">
+                        <div className="mj-detail-box-label">Apertura</div>
+                        <div className="mj-detail-box-value">
+                          {formatCentsToBolivianos(inspectedSession.opening_cents)}
+                        </div>
+                      </div>
+                      <div className="mj-detail-box">
+                        <div className="mj-detail-box-label">Ventas en efectivo</div>
+                        <div className="mj-detail-box-value">
+                          {formatCentsToBolivianos(inspectedSession.cash_sales_cents)}
+                        </div>
+                      </div>
+                      <div className="mj-detail-box">
+                        <div className="mj-detail-box-label">Ingresos</div>
+                        <div className="mj-detail-box-value cb-tone-ok">
+                          {formatCentsToBolivianos(inspectedSession.cash_in_cents)}
+                        </div>
+                      </div>
+                      <div className="mj-detail-box">
+                        <div className="mj-detail-box-label">Retiros</div>
+                        <div className="mj-detail-box-value cb-tone-short">
+                          {formatCentsToBolivianos(inspectedSession.cash_out_cents)}
+                        </div>
+                      </div>
+                      <div className="mj-detail-box">
+                        <div className="mj-detail-box-label">Esperado</div>
+                        <div className="mj-detail-box-value">
+                          {formatNullableCents(inspectedSession.expected_cash_cents, 'No disponible')}
+                        </div>
+                      </div>
+                      <div className="mj-detail-box">
+                        <div className="mj-detail-box-label">Contado</div>
+                        <div className="mj-detail-box-value">
+                          {inspectedSession.closed_at === null
+                            ? 'Sin cerrar'
+                            : formatNullableCents(inspectedSession.counted_cents, 'No disponible')}
+                        </div>
+                      </div>
+                      <div className="mj-detail-box">
+                        <div className="mj-detail-box-label">Diferencia</div>
+                        <div className={`mj-detail-box-value ${diffClass(inspectedSession.difference_cents)}`}>
+                          {inspectedSession.closed_at === null
+                            ? 'Sin cerrar'
+                            : inspectedSession.difference_cents === null
+                              ? 'No disponible'
+                              : signedBs(inspectedSession.difference_cents)}
+                        </div>
                       </div>
                     </div>
+                  )}
 
-                    <div className="mj-detail-box">
-                      <div className="mj-detail-box-label">Ventas en efectivo</div>
-                      <div className="mj-detail-box-value">
-                        {formatCentsToBolivianos(inspectedSession.cash_sales_cents)}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)' }}>
-                        QR: Bs. 0.00 (no habilitado)
-                      </div>
+                  {inspectedExtended?.difference_note && (
+                    <div className="cb-note-box">
+                      <strong>Motivo de la diferencia</strong>
+                      <span>{inspectedExtended.difference_note}</span>
                     </div>
-
-                    <div className="mj-detail-box">
-                      <div className="mj-detail-box-label">Ingresos / Egresos</div>
-                      <div className="mj-detail-box-value" style={{ fontSize: 13.5 }}>
-                        <span style={{ color: 'var(--mj-teal-ink)' }}>
-                          +{formatCentsToBolivianos(inspectedSession.cash_in_cents)}
-                        </span>{' '}
-                        /{' '}
-                        <span style={{ color: 'var(--mj-red-ink)' }}>
-                          −{formatCentsToBolivianos(inspectedSession.cash_out_cents)}
-                        </span>
-                      </div>
+                  )}
+                  {inspectedExtended?.forced_close && (
+                    <div className="cb-note-box is-warning">
+                      <strong>Cerrada por administración</strong>
+                      <span>{inspectedExtended.close_reason ?? 'Sin motivo registrado'}</span>
                     </div>
+                  )}
 
-                    <div className="mj-detail-box">
-                      <div className="mj-detail-box-label">Efectivo esperado</div>
-                      <div className="mj-detail-box-value">
-                        {formatNullableCents(inspectedSession.expected_cash_cents, 'No disponible')}
-                      </div>
-                    </div>
-
-                    <div className="mj-detail-box">
-                      <div className="mj-detail-box-label">Efectivo contado</div>
-                      <div className="mj-detail-box-value">
-                        {inspectedSession.closed_at === null
-                          ? 'Pendiente de cierre'
-                          : formatNullableCents(inspectedSession.counted_cents, 'No disponible')}
-                      </div>
-                    </div>
-
-                    <div className="mj-detail-box">
-                      <div className="mj-detail-box-label">Diferencia de cierre</div>
-                      <div
-                        className="mj-detail-box-value"
-                        style={{
-                          color:
-                            inspectedSession.difference_cents === null
-                              ? 'var(--mj-ink-muted)'
-                              : inspectedSession.difference_cents === 0
-                                ? 'var(--mj-teal-ink)'
-                                : inspectedSession.difference_cents < 0
-                                  ? 'var(--mj-red)'
-                                  : 'var(--mj-purple)',
-                        }}
-                      >
-                        {inspectedSession.closed_at === null
-                          ? 'Pendiente de cierre'
-                          : inspectedSession.difference_cents === null
-                            ? 'No disponible'
-                            : `${inspectedSession.difference_cents > 0 ? '+' : ''}${formatCentsToBolivianos(inspectedSession.difference_cents)}`}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* SUBPESTAÑAS: VENTAS Y MOVIMIENTOS DE EFECTIVO */}
                   <div className="mj-subtabs" style={{ marginTop: 18 }}>
                     <button
                       type="button"
                       className={`mj-subtab-btn ${detailTab === 'sales' ? 'is-active' : ''}`}
                       onClick={() => setDetailTab('sales')}
                     >
-                      <span>Ventas de la sesión</span>
-                      <span className="mj-badge mj-badge-purple">{salesTotal}</span>
+                      <span>Ventas</span>
+                      <span className="mj-badge mj-badge-neutral">{salesTotal}</span>
                     </button>
                     <button
                       type="button"
                       className={`mj-subtab-btn ${detailTab === 'movements' ? 'is-active' : ''}`}
                       onClick={() => setDetailTab('movements')}
                     >
-                      <span>Ingresos y egresos</span>
+                      <span>Ingresos y retiros</span>
                       <span className="mj-badge mj-badge-neutral">{movementsTotal}</span>
                     </button>
                   </div>
@@ -1137,9 +1050,7 @@ export function CashSessionsScreen({
                   {detailTab === 'sales' ? (
                     sessionSales.length === 0 ? (
                       <div className="mj-empty-state" style={{ padding: '22px 12px' }}>
-                        <p style={{ marginBottom: 0 }}>
-                          No hay ventas registradas en esta sesión de caja.
-                        </p>
+                        <p style={{ marginBottom: 0 }}>Todavía no hay ventas en esta sesión.</p>
                       </div>
                     ) : (
                       <>
@@ -1147,7 +1058,7 @@ export function CashSessionsScreen({
                           <table className="mj-table">
                             <thead>
                               <tr>
-                                <th>Venta / Fecha</th>
+                                <th>Venta</th>
                                 <th>Total</th>
                                 <th>Recibido</th>
                                 <th>Cambio</th>
@@ -1158,35 +1069,20 @@ export function CashSessionsScreen({
                               {sessionSales.map((sale) => (
                                 <tr key={sale.id}>
                                   <td>
-                                    <span className="mj-badge mj-badge-purple">
-                                      Venta #{sale.id}
-                                    </span>
-                                    <div
-                                      style={{
-                                        fontSize: 12,
-                                        color: 'var(--mj-ink-muted)',
-                                        marginTop: 3,
-                                      }}
-                                    >
-                                      {formatDateTime(sale.created_at)}
-                                    </div>
+                                    <strong>Venta #{sale.id}</strong>
+                                    <div className="cb-muted-sm">{formatDateTime(sale.created_at)}</div>
                                   </td>
-                                  <td style={{ fontWeight: 800 }}>
-                                    {formatCentsToBolivianos(sale.total_cents)}
-                                  </td>
-                                  <td>
-                                    {formatNullableCents(sale.received_cents, 'No disponible')}
-                                  </td>
-                                  <td>
-                                    {formatNullableCents(sale.change_cents, 'No disponible')}
-                                  </td>
+                                  <td style={{ fontWeight: 800 }}>{formatCentsToBolivianos(sale.total_cents)}</td>
+                                  <td>{formatNullableCents(sale.received_cents, 'No disponible')}</td>
+                                  <td>{formatNullableCents(sale.change_cents, 'No disponible')}</td>
                                   <td style={{ textAlign: 'right' }}>
                                     <button
                                       type="button"
                                       className="mj-btn mj-btn-ghost mj-btn-sm"
                                       onClick={() => void handleOpenSaleDetail(sale.id)}
                                     >
-                                      Ver líneas
+                                      <ReceiptIcon size={15} />
+                                      <span>Ver detalle</span>
                                     </button>
                                   </td>
                                 </tr>
@@ -1205,13 +1101,7 @@ export function CashSessionsScreen({
                                 type="button"
                                 className="mj-btn mj-btn-ghost mj-btn-sm"
                                 disabled={salesPage <= 1}
-                                onClick={() =>
-                                  void inspectSessionById(
-                                    inspectedSession.id,
-                                    salesPage - 1,
-                                    movementsPage,
-                                  )
-                                }
+                                onClick={() => void inspectSessionById(inspectedSession.id, salesPage - 1, movementsPage)}
                               >
                                 Anterior
                               </button>
@@ -1219,13 +1109,7 @@ export function CashSessionsScreen({
                                 type="button"
                                 className="mj-btn mj-btn-ghost mj-btn-sm"
                                 disabled={salesPage >= salesLastPage}
-                                onClick={() =>
-                                  void inspectSessionById(
-                                    inspectedSession.id,
-                                    salesPage + 1,
-                                    movementsPage,
-                                  )
-                                }
+                                onClick={() => void inspectSessionById(inspectedSession.id, salesPage + 1, movementsPage)}
                               >
                                 Siguiente
                               </button>
@@ -1236,9 +1120,7 @@ export function CashSessionsScreen({
                     )
                   ) : sessionMovements.length === 0 ? (
                     <div className="mj-empty-state" style={{ padding: '22px 12px' }}>
-                      <p style={{ marginBottom: 0 }}>
-                        No se han registrado ingresos ni egresos manuales en esta sesión.
-                      </p>
+                      <p style={{ marginBottom: 0 }}>No hay ingresos ni retiros en esta sesión.</p>
                     </div>
                   ) : (
                     <>
@@ -1250,7 +1132,7 @@ export function CashSessionsScreen({
                               <th>Tipo</th>
                               <th>Monto</th>
                               <th>Motivo</th>
-                              <th>Responsable</th>
+                              {isAdmin && <th>Responsable</th>}
                             </tr>
                           </thead>
                           <tbody>
@@ -1258,24 +1140,17 @@ export function CashSessionsScreen({
                               <tr key={mv.id}>
                                 <td style={{ fontSize: 13 }}>{formatDateTime(mv.created_at)}</td>
                                 <td>
-                                  <span
-                                    className={`mj-badge ${
-                                      mv.type === 'in' ? 'mj-badge-teal' : 'mj-badge-red'
-                                    }`}
-                                  >
-                                    {mv.type === 'in' ? '+ Ingreso' : '− Egreso'}
+                                  <span className={`mj-badge ${mv.type === 'in' ? 'mj-badge-success' : 'mj-badge-danger'}`}>
+                                    {mv.type === 'in' ? <ArrowDownInIcon size={13} /> : <ArrowUpOutIcon size={13} />}
+                                    {mv.type === 'in' ? 'Ingreso' : 'Retiro'}
                                   </span>
                                 </td>
-                                <td
-                                  className={
-                                    mv.type === 'in' ? 'mj-delta-pos' : 'mj-delta-neg'
-                                  }
-                                >
+                                <td className={mv.type === 'in' ? 'mj-delta-pos' : 'mj-delta-neg'}>
                                   {mv.type === 'in' ? '+' : '−'}
                                   {formatCentsToBolivianos(mv.amount_cents)}
                                 </td>
-                                <td>{mv.reason}</td>
-                                <td style={{ fontSize: 13 }}>{resolveUserLabel(mv.user_id)}</td>
+                                <td className="cb-wrap-anywhere">{mv.reason}</td>
+                                {isAdmin && <td style={{ fontSize: 13 }}>{resolveUserLabel(mv.user_id)}</td>}
                               </tr>
                             ))}
                           </tbody>
@@ -1292,13 +1167,7 @@ export function CashSessionsScreen({
                               type="button"
                               className="mj-btn mj-btn-ghost mj-btn-sm"
                               disabled={movementsPage <= 1}
-                              onClick={() =>
-                                void inspectSessionById(
-                                  inspectedSession.id,
-                                  salesPage,
-                                  movementsPage - 1,
-                                )
-                              }
+                              onClick={() => void inspectSessionById(inspectedSession.id, salesPage, movementsPage - 1)}
                             >
                               Anterior
                             </button>
@@ -1306,13 +1175,7 @@ export function CashSessionsScreen({
                               type="button"
                               className="mj-btn mj-btn-ghost mj-btn-sm"
                               disabled={movementsPage >= movementsLastPage}
-                              onClick={() =>
-                                void inspectSessionById(
-                                  inspectedSession.id,
-                                  salesPage,
-                                  movementsPage + 1,
-                                )
-                              }
+                              onClick={() => void inspectSessionById(inspectedSession.id, salesPage, movementsPage + 1)}
                             >
                               Siguiente
                             </button>
@@ -1325,137 +1188,18 @@ export function CashSessionsScreen({
               )}
             </div>
           </div>
+          )}
         </>
       )}
 
-      {/* MODAL CIERRE DE SESIÓN ACTIVA */}
       {closeModalOpen && myCurrentSession && (
-        <div
-          className="mj-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-cash-close-title"
-        >
-          <div className="mj-modal">
-            <div className="mj-modal-header">
-              <h2 id="modal-cash-close-title" className="mj-modal-title">
-                Cerrar {myCurrentSession.register_name} (Sesión #{myCurrentSession.id})
-              </h2>
-              <button
-                type="button"
-                className="mj-banner-close"
-                onClick={() => !closeSaving && setCloseModalOpen(false)}
-                aria-label="Cerrar ventana"
-              >
-                ✕
-              </button>
-            </div>
-
-            <FeedbackBanner
-              kind="warning"
-              message="El arqueo cerrará definitivamente tu sesión actual. En entorno de desarrollo local evita cerrar sesiones demo reservadas si no estás ejecutando una prueba de cierre."
-            />
-
-            <div className="mj-detail-grid" style={{ marginTop: 0 }}>
-              <div className="mj-detail-box">
-                <div className="mj-detail-box-label">Efectivo esperado en caja</div>
-                <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
-                  {formatNullableCents(myCurrentSession.expected_cash_cents)}
-                </div>
-              </div>
-              {previewDifferenceCents !== null && (
-                <div className="mj-detail-box">
-                  <div className="mj-detail-box-label">Diferencia estimada</div>
-                  <div
-                    className="mj-detail-box-value"
-                    style={{
-                      fontSize: 19,
-                      color:
-                        previewDifferenceCents === 0
-                          ? 'var(--mj-teal-ink)'
-                          : previewDifferenceCents < 0
-                            ? 'var(--mj-red)'
-                            : 'var(--mj-purple)',
-                    }}
-                  >
-                    {previewDifferenceCents > 0 ? '+' : ''}
-                    {formatCentsToBolivianos(previewDifferenceCents)}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {closeUncertain ? (
-              <div className="mj-uncertain-box" role="alert">
-                <h3>Respuesta incierta al cerrar sesión</h3>
-                <p>
-                  {closeError ??
-                    'Se interrumpió la conexión durante el cierre. Reintenta con la misma clave para obtener el resultado sin duplicar.'}
-                </p>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn-primary mj-btn-sm"
-                    onClick={() => void submitCloseCurrentSession(true)}
-                    disabled={closeSaving}
-                  >
-                    {closeSaving ? 'Reintentando...' : 'Reintentar cierre seguro (misma clave)'}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <FeedbackBanner
-                kind="error"
-                message={closeError}
-                onDismiss={() => setCloseError(null)}
-              />
-            )}
-
-            <form
-              className="mj-form-grid"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitCloseCurrentSession(closeUncertain);
-              }}
-              noValidate
-            >
-              <div className="mj-field">
-                <label className="mj-label" htmlFor="close-session-counted-bs">
-                  Efectivo físico contado (Bs.) *
-                </label>
-                <input
-                  id="close-session-counted-bs"
-                  type="text"
-                  inputMode="decimal"
-                  className="mj-input"
-                  placeholder="0.00"
-                  value={countedBs}
-                  onChange={(e) => setCountedBs(e.target.value)}
-                  disabled={closeSaving || closeUncertain}
-                  required
-                />
-              </div>
-
-              <div className="mj-modal-footer">
-                <button
-                  type="button"
-                  className="mj-btn mj-btn-ghost"
-                  onClick={() => setCloseModalOpen(false)}
-                  disabled={closeSaving}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="mj-btn mj-btn-accent"
-                  disabled={closeSaving || closeUncertain}
-                >
-                  {closeSaving ? 'Cerrando caja...' : 'Confirmar cierre'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <CloseRegisterModal
+          sessionId={myCurrentSession.id}
+          registerName={myCurrentSession.register_name}
+          initialDetail={myCurrentSession}
+          onCancel={() => setCloseModalOpen(false)}
+          onClosed={(res, replayed, id) => void handleSessionClosed(res, replayed, id)}
+        />
       )}
 
       <SaleDetailModal sale={selectedSaleDetail} onClose={() => setSelectedSaleDetail(null)} />

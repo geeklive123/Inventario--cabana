@@ -123,27 +123,27 @@ describe('Sprint 05 — Vista previa administrativa, propuestas de stock por suc
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin Migración!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Migración 814 productos/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Migración de catálogo$/i }));
 
     await waitFor(() => {
       expect(
-        screen.getByText('Vista previa y conciliación de migración'),
+        screen.getByRole('heading', { name: 'Migración de catálogo' }),
       ).toBeInTheDocument();
     });
 
     // El botón de confirmación de los 814 productos debe estar deshabilitado permanentemente
     const confirmBtn = screen.getByRole('button', {
-      name: /Confirmar importación de 814 productos \(Deshabilitado\)/i,
+      name: /Confirmar importación de 814 productos/i,
     });
     expect(confirmBtn).toBeDisabled();
 
     // Se muestran las clasificaciones (Nuevo, Coincidencia exacta, Conflicto), precios, presentaciones y stock
-    expect(screen.getAllByText('● Nuevo').length).toBeGreaterThan(0);
-    expect(screen.getByText('✓ Coincidencia exacta')).toBeInTheDocument();
-    expect(screen.getByText('▲ Conflicto')).toBeInTheDocument();
+    expect(screen.getAllByText('Nuevo').length).toBeGreaterThan(0);
+    expect(screen.getByText('Coincidencia exacta')).toBeInTheDocument();
+    expect(screen.getByText('Conflicto')).toBeInTheDocument();
     expect(screen.getByText(/Sucursal Central: 36 u\./i)).toBeInTheDocument();
     expect(
       screen.getByText(/Cantidad del desglose no coincide con stock total/i),
@@ -166,23 +166,23 @@ describe('Sprint 05 — Vista previa administrativa, propuestas de stock por suc
       within(dialog).getByText(/Coincidencias detectadas en catálogo local/i),
     ).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText(/Sucursal existente/i), {
+    fireEvent.change(within(dialog).getByLabelText(/^Sucursal/i), {
       target: { value: '2' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Tipo de cantidad propuesta/i), {
+    fireEvent.change(within(dialog).getByLabelText(/^Cantidad \*/i), {
       target: { value: 'unknown' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Nota obligatoria de conciliación/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Nota de conciliación/i), {
       target: { value: 'Discrepancia 12 vs 18; requiere conteo físico en Norte' },
     });
     fireEvent.click(
       within(dialog).getByRole('button', {
-        name: /Registrar propuesta \(pendiente de revisión\)/i,
+        name: /^Registrar propuesta$/i,
       }),
     );
 
     await waitFor(() => {
-      expect(within(dialog).getByText('Desconocida (null)')).toBeInTheDocument();
+      expect(within(dialog).getByText('Desconocida')).toBeInTheDocument();
     });
 
     expect(lastProposalPut).toEqual({
@@ -220,14 +220,14 @@ describe('Sprint 05 — Vista previa administrativa, propuestas de stock por suc
 
     await waitFor(() => {
       expect(
-        screen.getByText(/MODO DE DATOS SIMULADOS CLARAMENTE IDENTIFICADO/i),
+        screen.getByText(/Estás viendo datos de ejemplo/i),
       ).toBeInTheDocument();
     });
 
     // Confirmación sigue estrictamente deshabilitada también en modo simulado
     expect(
       screen.getByRole('button', {
-        name: /Confirmar importación de 814 productos \(Deshabilitado\)/i,
+        name: /Confirmar importación de 814 productos/i,
       }),
     ).toBeDisabled();
 
@@ -238,7 +238,7 @@ describe('Sprint 05 — Vista previa administrativa, propuestas de stock por suc
 
     await waitFor(() => {
       expect(
-        screen.getByText(/Colisión de colación con SKU del catálogo/i),
+        screen.getByText(/SKU igual a otro del catálogo salvo mayúsculas o acentos/i),
       ).toBeInTheDocument();
     });
   });

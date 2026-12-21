@@ -1,0 +1,70 @@
+@startuml c3-componentes
+!include <C4/C4_Component>
+!include _estilo.puml
+
+LAYOUT_TOP_DOWN()
+title Nivel 3 · Componentes de la aplicación Laravel
+
+Container(spa, "Aplicación POS", "React 19")
+ContainerDb(db, "Base de datos", "SQLite / MySQL")
+System_Ext(banco, "Banco Económico", "API QR", $tags="pendiente")
+System_Ext(impresora, "Impresora local", "", $tags="pendiente")
+Container_Ext(verificador, "Verificador Python", "openpyxl")
+
+Container_Boundary(api, "Aplicación web y API · Laravel") {
+  Component(mw, "Middleware", "EnsureActiveUser · RequireAdmin · throttle", "Sesión activa, rol y límites de intentos")
+
+  Component(posCtl, "PosController", "Controlador", "Login, sucursales, cajas, cotización, apertura, venta, cierre")
+  Component(sesCtl, "RegisterSessionController", "Controlador", "Turno actual, movimientos de caja, ventas de la sesión")
+  Component(invCtl, "InventoryController", "Controlador", "Stock, configuración, modalidad, movimientos")
+  Component(prodCtl, "ProductController", "Controlador", "Catálogo, alta y edición, fotos")
+  Component(repCtl, "ReportController", "Controlador", "Ventas, productos, caja, movimientos · hora de La Paz")
+  Component(adminCtl, "AdminController", "Controlador", "Usuarios, asignaciones, sucursales y cajas")
+  Component(qrCtl, "QrAttemptController / QrIncidentController", "Controladores", "Intentos QR, consulta e incidencias")
+  Component(impCtl, "CatalogImportController", "Controlador", "Zona temporal, vista previa, propuestas de stock · confirmar bloqueado")
+
+  Component(idem, "PosIdempotency", "Servicio", "Idempotency-Key: repite la respuesta o rechaza con 409")
+  Component(pos, "PosService", "Servicio de dominio", "Precio público 1–2 u. / mayorista 3+ u., venta transaccional, caja y cierre")
+  Component(inv, "InventoryService", "Servicio de dominio", "Stock controlado o ilimitado, entradas, ajustes, conteos")
+  Component(qr, "QrAttemptService · QrBankOperations · QrSaleFinalizer", "Servicios", "Ciclo de vida del intento QR y venta al confirmar")
+  Component(adapter, "BancoEconomicoAdapter", "QrBankAdapter", "Solo activo en testing", $tags="pendiente")
+  Component(print, "LocalPrintPilot", "Servicio", "Piloto: cola y ticket tras venta en efectivo", $tags="pendiente")
+  Component(import, "CatalogImportSource · Preview · Report", "Servicios", "Verificación, conciliación e informes del Excel")
+  Component(support, "TextInput · PriceChangedException", "Soporte", "Limpieza de texto; 409 PRICE_CHANGED si cambia el total")
+}
+
+Rel(spa, mw, "JSON/HTTPS")
+Rel(mw, posCtl, "")
+Rel(mw, sesCtl, "")
+Rel(mw, invCtl, "")
+Rel(mw, prodCtl, "")
+Rel(mw, repCtl, "")
+Rel(mw, adminCtl, "")
+Rel(mw, qrCtl, "")
+Rel(mw, impCtl, "")
+
+Rel(posCtl, idem, "Envuelve apertura y venta")
+Rel(posCtl, pos, "Usa")
+Rel(sesCtl, pos, "Movimientos y totales")
+Rel(invCtl, inv, "Usa")
+Rel(invCtl, idem, "Movimientos")
+Rel(qrCtl, qr, "Usa")
+Rel(qr, pos, "Cotiza y registra la venta")
+Rel(qr, adapter, "Emite y consulta", $tags="pendiente")
+Rel(adapter, banco, "HTTPS", $tags="pendiente")
+Rel(pos, print, "Encola ticket", $tags="pendiente")
+Rel(print, impresora, "Spooler local", $tags="pendiente")
+Rel(pos, support, "")
+Rel(impCtl, import, "Usa")
+Rel(import, verificador, "Proceso")
+
+Rel(pos, db, "Transacciones")
+Rel(inv, db, "")
+Rel(qr, db, "")
+Rel(import, db, "Zona temporal")
+Rel(repCtl, db, "Consultas")
+Rel(adminCtl, db, "")
+Rel(prodCtl, db, "")
+
+SHOW_LEGEND()
+@enduml

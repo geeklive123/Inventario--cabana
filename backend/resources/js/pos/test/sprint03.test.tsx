@@ -68,6 +68,35 @@ describe('Sprint 03 — Consulta de inventario, Kárdex sin duplicar modalidad y
         if (url.startsWith('/api/registers?branch_id=1')) {
           return jsonResponse([{ id: 5, name: 'Caja 1', is_open: false, my_session_id: null }]);
         }
+        if (url.startsWith('/api/catalog/products?')) {
+          return jsonResponse({
+            data: inventoryList.map((item) => ({
+              id: item.product_id,
+              sku: item.sku,
+              factory_code: null,
+              name: item.name,
+              description: null,
+              category: null,
+              brand: null,
+              image_urls: [],
+              retail_cents: 1200,
+              wholesale_cents: 1000,
+              sell_unit: true,
+              sell_dozen: false,
+              sell_box: false,
+              units_per_box: null,
+              active: item.active,
+              stock_mode: item.mode ?? 'controlled',
+              stock_units: item.units ?? 0,
+              stock_label: item.label,
+              stock_configured: item.configured,
+            })),
+            current_page: 1,
+            per_page: 25,
+            total: 3,
+            last_page: 1,
+          });
+        }
         if (url.startsWith('/api/branches/1/inventory?')) {
           return jsonResponse({
             data: inventoryList,
@@ -190,10 +219,12 @@ describe('Sprint 03 — Consulta de inventario, Kárdex sin duplicar modalidad y
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera Inventario!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^Inventario$/i }));
+    // La cajera no tiene entrada «Inventario» en el menú: consulta el stock desde Productos
+    expect(screen.queryByRole('button', { name: /^Inventario$/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Productos$/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Bloques Magnéticos 64 pzs')).toBeInTheDocument();
@@ -202,18 +233,23 @@ describe('Sprint 03 — Consulta de inventario, Kárdex sin duplicar modalidad y
     });
 
     // Verificar los 3 estados diferenciados en la tabla
-    expect(screen.getByText('● 9 unidades')).toBeInTheDocument();
-    expect(screen.getByText('∞ Ilimitado')).toBeInTheDocument();
-    expect(screen.getByText('◌ Sin configurar')).toBeInTheDocument();
+    expect(screen.getByText('9 unidades')).toBeInTheDocument();
+    expect(screen.getAllByText('Ilimitado').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Sin configurar').length).toBeGreaterThan(0);
 
-    // Abrir Kárdex del producto ilimitado (DEMO-002)
-    const kardexButtons = screen.getAllByRole('button', { name: 'Ver Kárdex' });
-    fireEvent.click(kardexButtons[1]);
+    // Abrir stock e historial del producto ilimitado (DEMO-002)
+    const stockButtons = screen.getAllByRole('button', { name: /^Ver stock$/ });
+    fireEvent.click(stockButtons[1]);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Stock e historial' })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /Volver a Productos/ })).toBeInTheDocument();
 
     const detailPanel = await screen.findByLabelText('Inventario de Burbujero Espacial');
 
     // Modo consulta para cajera: no aparecen botones de escritura administrativa
-    expect(within(detailPanel).getByText(/Modo de consulta/i)).toBeInTheDocument();
+    expect(within(detailPanel).getByText(/Solo consulta/i)).toBeInTheDocument();
     expect(
       within(detailPanel).queryByRole('button', { name: /Guardar movimiento/i }),
     ).not.toBeInTheDocument();
@@ -229,17 +265,17 @@ describe('Sprint 03 — Consulta de inventario, Kárdex sin duplicar modalidad y
     // Al pulsar "Venta #404" salta a la pestaña de Ventas históricas mostrando Caja 1 (#5)
     fireEvent.click(within(detailPanel).getByRole('button', { name: 'Venta #404' }));
     await waitFor(() => {
-      expect(within(detailPanel).getByText('Caja 1 (#5)')).toBeInTheDocument();
+      expect(within(detailPanel).getByText('Caja 1')).toBeInTheDocument();
     });
 
     // En Bitácora de modalidad, identifica el evento compartido con Kárdex sin sumarlo al contador de Kárdex (2 y 2 separados)
-    const modeTab = within(detailPanel).getByRole('tab', { name: /Bitácora de modalidad/i });
+    const modeTab = within(detailPanel).getByRole('tab', { name: /Cambios de control/i });
     fireEvent.click(modeTab);
     await waitFor(() => {
       expect(
-        within(detailPanel).getByText('Mismo evento ya visible en Kárdex'),
+        within(detailPanel).getByText('También en Movimientos'),
       ).toBeInTheDocument();
-      expect(within(detailPanel).getByText('Registro histórico previo')).toBeInTheDocument();
+      expect(within(detailPanel).getByText('Registro anterior')).toBeInTheDocument();
     });
   });
 });
@@ -247,6 +283,7 @@ describe('Sprint 03 — Consulta de inventario, Kárdex sin duplicar modalidad y
 describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cambio de modalidad por Admin asignado', () => {
   it('envía enteros exactos con motivo en configure, movements y mode, y omite cantidad al pasar a ilimitado', async () => {
     const sentRequests: Array<{ method: string; url: string; body: unknown }> = [];
+    const movementKeys: string[] = [];
 
     let currentStock: {
       branch_id: number;
@@ -272,6 +309,10 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
         const parsedBody = init?.body ? JSON.parse(String(init.body)) : undefined;
         if (method !== 'GET') {
           sentRequests.push({ method, url, body: parsedBody });
+          if (url.endsWith('/movements')) {
+            const headers = (init?.headers ?? {}) as Record<string, string>;
+            movementKeys.push(headers['Idempotency-Key'] ?? '');
+          }
         }
 
         if (url === '/api/me') {
@@ -383,7 +424,7 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin Inventario!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /^Inventario$/i }));
@@ -393,23 +434,23 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
     });
 
     // 1) Configurar inventario inicial como controlado con 10 unidades
-    fireEvent.click(screen.getByRole('button', { name: /Configurar \/ Kárdex/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Ver stock de Robot/i }));
 
     const panel = await screen.findByLabelText('Inventario de Robot Transformable Titan');
-    fireEvent.change(within(panel).getByLabelText(/Conteo físico inicial/i), {
+    fireEvent.change(within(panel).getByLabelText(/Unidades en tienda/i), {
       target: { value: '10' },
     });
-    fireEvent.change(within(panel).getByLabelText(/Motivo de configuración/i), {
+    fireEvent.change(within(panel).getByLabelText(/^Motivo$/i), {
       target: { value: 'Conteo inicial apertura Norte' },
     });
-    fireEvent.click(within(panel).getByRole('button', { name: /Confirmar configuración inicial/i }));
+    fireEvent.click(within(panel).getByRole('button', { name: /Guardar stock inicial/i }));
 
     await waitFor(() => {
-      expect(screen.getAllByText('● 10 unidades').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('10 unidades').length).toBeGreaterThan(0);
     });
 
     // 2) Registrar entrada (+5)
-    fireEvent.change(within(panel).getByLabelText(/Unidades que ingresan/i), {
+    fireEvent.change(within(panel).getByLabelText(/Unidades que entran/i), {
       target: { value: '5' },
     });
     fireEvent.change(within(panel).getByLabelText(/Motivo del movimiento/i), {
@@ -418,13 +459,14 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
     fireEvent.click(within(panel).getByRole('button', { name: /Guardar movimiento/i }));
 
     await waitFor(() => {
-      expect(screen.getAllByText('● 15 unidades').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('15 unidades').length).toBeGreaterThan(0);
     });
 
     // 3) Registrar ajuste negativo (-3)
-    fireEvent.click(within(panel).getByRole('button', { name: /± Ajuste/i }));
-    fireEvent.change(within(panel).getByLabelText(/Diferencia firmada/i), {
-      target: { value: '-3' },
+    fireEvent.click(within(panel).getByRole('radio', { name: /^Ajuste$/i }));
+    fireEvent.click(within(panel).getByRole('radio', { name: /Restar/i }));
+    fireEvent.change(within(panel).getByLabelText(/Unidades a restar/i), {
+      target: { value: '3' },
     });
     fireEvent.change(within(panel).getByLabelText(/Motivo del movimiento/i), {
       target: { value: 'Merma por empaque roto' },
@@ -432,17 +474,17 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
     fireEvent.click(within(panel).getByRole('button', { name: /Guardar movimiento/i }));
 
     await waitFor(() => {
-      expect(screen.getAllByText('● 12 unidades').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('12 unidades').length).toBeGreaterThan(0);
     });
 
     // 4) Cambiar modalidad a Ilimitado (no debe enviar physical_units)
-    fireEvent.change(within(panel).getByLabelText(/Motivo del cambio de modalidad/i), {
+    fireEvent.change(within(panel).getByLabelText(/Motivo del cambio/i), {
       target: { value: 'Venta libre fin de semana' },
     });
     fireEvent.click(within(panel).getByRole('button', { name: /Cambiar a Ilimitado/i }));
 
     await waitFor(() => {
-      expect(screen.getAllByText('∞ Ilimitado').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Ilimitado').length).toBeGreaterThan(0);
     });
 
     expect(sentRequests).toEqual([
@@ -482,5 +524,11 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
         },
       },
     ]);
+
+    // Cada movimiento viaja con su propia Idempotency-Key válida.
+    expect(movementKeys).toHaveLength(2);
+    expect(movementKeys[0]).toMatch(/^[a-z0-9][a-z0-9._:-]{15,127}$/);
+    expect(movementKeys[1]).toMatch(/^[a-z0-9][a-z0-9._:-]{15,127}$/);
+    expect(movementKeys[0]).not.toBe(movementKeys[1]);
   });
 });

@@ -18,6 +18,8 @@ import {
   quotePosItems,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { CashierModal } from '../components/CashierModal';
+import { TagSmallIcon, XIcon } from '../components/CashierIcons';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   BarcodeIcon,
@@ -26,11 +28,16 @@ import {
   CashIcon,
   CheckCircleIcon,
   ImageIcon,
+  InventoryIcon,
+  ReceiptIcon,
   LinkBranchIcon,
+  MinusIcon,
+  PlusIcon,
   QrCodeIcon,
   RefreshIcon,
   RegisterIcon,
   SearchIcon,
+  TrashIcon,
 } from '../components/Icons';
 import { ProductAvailabilityBadge } from '../components/ProductBadges';
 import { QrPaymentModal } from '../components/QrPaymentModal';
@@ -42,6 +49,7 @@ import type {
   CreateQrAttemptPayload,
   CreateSalePayload,
   CreateSaleResponse,
+  CreateSaleWithExpectedTotalPayload,
   MeResponse,
   ProductPresentation,
   QrAttemptRecord,
@@ -57,6 +65,8 @@ import {
   resolveIdempotentSlot,
   type PendingIdempotentSlot,
 } from '../utils/idempotency';
+import { clearCartDraft, readCartDraft, saveCartDraft } from '../utils/cartDraft';
+import { formatServerTime } from '../utils/datetime';
 import { clearPendingSale, savePendingSale } from '../utils/pendingSale';
 import { useQrPolling } from '../utils/useQrPolling';
 import {
@@ -64,7 +74,7 @@ import {
   formatCentsToBolivianos,
   formatNullableCents,
   MAX_POS_MONEY_CENTS,
-  parseBolivianosToCents,
+  parseMoneyInput,
 } from '../utils/money';
 
 export interface PosCartRow {
@@ -144,9 +154,9 @@ function defaultPresentation(p: BranchCatalogProduct): ProductPresentation | nul
 }
 
 function presentationLabel(pres: ProductPresentation, unitsPerBox: number | null): string {
-  if (pres === 'unit') return 'Unidad (1 u.)';
-  if (pres === 'dozen') return 'Docena (12 u.)';
-  return unitsPerBox ? `Caja (${unitsPerBox} u.)` : 'Caja';
+  if (pres === 'unit') return 'Unidad';
+  if (pres === 'dozen') return 'Docena';
+  return unitsPerBox ? `Caja de ${unitsPerBox}` : 'Caja';
 }
 
 function presentationUnits(pres: ProductPresentation, unitsPerBox: number | null): number {
@@ -155,7 +165,48 @@ function presentationUnits(pres: ProductPresentation, unitsPerBox: number | null
   return 1;
 }
 
-const QUICK_BILL_CENTS = [1000, 2000, 5000, 10000, 20000];
+/** Múltiplos de billetes para sugerir montos redondos por encima del total. */
+const BILL_STEPS_CENTS = [1000, 2000, 5000, 10000, 20000];
+/** Tope del servidor: el efectivo recibido no puede superar el total por más de Bs 2,000. */
+const MAX_OVERPAY_CENTS = 200_000;
+/** Cambio a partir del cual se pide confirmar (posible error al teclear). */
+const LARGE_CHANGE_CENTS = 50_000;
+const MAX_QTY = 100000;
+const SKU_MAX_LENGTH = 80;
+
+export function suggestCashAmounts(totalCents: number): number[] {
+  if (totalCents <= 0) return [];
+  const set = new Set<number>();
+  const add = (amount: number) => {
+    if (amount > totalCents && amount - totalCents <= MAX_OVERPAY_CENTS) set.add(amount);
+  };
+  for (const step of BILL_STEPS_CENTS) add(Math.ceil(totalCents / step) * step);
+  // Si el total ya es casi redondo, ofrecer también los billetes siguientes (ej. 195 → 200, 250, 300).
+  const base50 = Math.ceil(totalCents / 5000) * 5000;
+  add(base50 + 5000);
+  add(base50 + 10000);
+  return [...set].sort((a, b) => a - b).slice(0, 4);
+}
+
+/** Cantidad escrita por la cajera: solo enteros 1..100000 ("1e3", "2.5" o "-1" no valen). */
+export function parseQuantityText(text: string): { value: number | null; error: string | null } {
+  const t = text.trim();
+  if (t === '') return { value: null, error: 'Escribe una cantidad.' };
+  if (!/^\d+$/.test(t)) return { value: null, error: 'Usa solo números enteros, por ejemplo 3.' };
+  const n = Number(t);
+  if (n < 1) return { value: null, error: 'La cantidad mínima es 1.' };
+  if (n > MAX_QTY) return { value: null, error: 'La cantidad máxima es 100,000.' };
+  return { value: n, error: null };
+}
+
+function isPriceChangedError(err: ApiError): boolean {
+  return err.status === 409 && err.code === 'PRICE_CHANGED';
+}
+
+function priceChangedQuote(err: ApiError): QuoteResponse | null {
+  const q = (err.payload?.quote ?? null) as QuoteResponse | null;
+  return q && Array.isArray(q.lines) && Number.isSafeInteger(q.total_cents) ? q : null;
+}
 
 export function PosScreen({
   user,
@@ -189,6 +240,17 @@ export function PosScreen({
   const [addingSku, setAddingSku] = useState(false);
   const [skuError, setSkuError] = useState<string | null>(null);
   const [skuInfo, setSkuInfo] = useState<string | null>(null);
+  const [addQtyError, setAddQtyError] = useState<string | null>(null);
+  // Cantidades del carrito en edición: se validan al salir del campo o con Enter
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+  const [qtyErrors, setQtyErrors] = useState<Record<string, string>>({});
+  const [wholesaleNotice, setWholesaleNotice] = useState<string | null>(null);
+  const [priceChangedNotice, setPriceChangedNotice] = useState<string | null>(null);
+  const checkoutPanelRef = useRef<HTMLDivElement | null>(null);
+  const nextCustomerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const draftRestoredRef = useRef(false);
+  const wholesaleSeenRef = useRef<Map<number, boolean> | null>(new Map());
+  const wholesaleTimerRef = useRef<number | null>(null);
   const skuInputRef = useRef<HTMLInputElement | null>(null);
   const manualSearchRef = useRef<HTMLInputElement | null>(null);
   const receivedInputRef = useRef<HTMLInputElement | null>(null);
@@ -400,12 +462,7 @@ export function PosScreen({
   useEffect(() => {
     function handlePosShortcuts(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        if (previewImage) {
-          e.preventDefault();
-          setPreviewImage(null);
-          skuInputRef.current?.focus();
-          return;
-        }
+        if (previewImage) return;
         if (catalogOpen) {
           e.preventDefault();
           setCatalogOpen(false);
@@ -574,6 +631,67 @@ export function PosScreen({
     };
   }, [cart, refreshServerQuote, saleUncertain, selectedBranchId, selling]);
 
+  // ==================== BORRADOR DEL CARRITO (sobrevive a cambiar de pantalla y recargar) ====================
+  useEffect(() => {
+    if (draftRestoredRef.current || loadingContext || selectedBranchId === null) return;
+    draftRestoredRef.current = true;
+    if (uncertainSaleRef.current) {
+      clearCartDraft(user.id);
+      return;
+    }
+    const draft = readCartDraft(user.id, selectedBranchId);
+    if (!draft) return;
+    if (draft.sessionId !== null && currentSession && currentSession.id !== draft.sessionId) {
+      // La caja se cerró y volvió a abrir: ese carrito ya no corresponde a esta sesión.
+      clearCartDraft(user.id);
+      return;
+    }
+    wholesaleSeenRef.current = null; // la primera cotización restaurada no genera aviso
+    setCart((prev) => (prev.length === 0 ? draft.rows : prev));
+    setReceivedBs((prev) => (prev === '' ? draft.receivedBs : prev));
+    setSkuInfo(
+      `Recuperamos el carrito que tenías: ${draft.rows.length} ${draft.rows.length === 1 ? 'producto' : 'productos'}.`,
+    );
+  }, [currentSession, loadingContext, selectedBranchId, user.id]);
+
+  useEffect(() => {
+    if (!draftRestoredRef.current || selectedBranchId === null) return;
+    if (saleUncertain || hasActiveQrLock) {
+      // El cobro en curso guarda su propio respaldo; el borrador ya no aplica.
+      clearCartDraft(user.id);
+      return;
+    }
+    saveCartDraft(user.id, selectedBranchId, currentSession?.id ?? null, cart, receivedBs);
+  }, [cart, currentSession?.id, hasActiveQrLock, receivedBs, saleUncertain, selectedBranchId, user.id]);
+
+  // Aviso breve cuando una línea pasa a precio mayorista (3+ u.)
+  useEffect(() => {
+    if (!quote) return;
+    const seen = wholesaleSeenRef.current;
+    const next = new Map<number, boolean>();
+    let newlyWholesale: string | null = null;
+    for (const line of quote.lines) {
+      const isWholesale = line.units >= 3;
+      next.set(line.product_id, isWholesale);
+      if (seen && isWholesale && seen.get(line.product_id) !== true) newlyWholesale = line.name;
+    }
+    wholesaleSeenRef.current = next;
+    if (!newlyWholesale) return;
+    setWholesaleNotice(newlyWholesale);
+    if (wholesaleTimerRef.current !== null) window.clearTimeout(wholesaleTimerRef.current);
+    wholesaleTimerRef.current = window.setTimeout(() => {
+      wholesaleTimerRef.current = null;
+      setWholesaleNotice(null);
+    }, 3500);
+  }, [quote]);
+
+  useEffect(
+    () => () => {
+      if (wholesaleTimerRef.current !== null) window.clearTimeout(wholesaleTimerRef.current);
+    },
+    [],
+  );
+
   const quoteLineByProductId = useMemo(() => {
     const map = new Map<number, QuoteResponse['lines'][number]>();
     if (quote) {
@@ -608,6 +726,8 @@ export function PosScreen({
     if (saleUncertain || selling || hasActiveQrLock) return;
     setSelectedBranchId(branch.id);
     setCart([]);
+    setQtyDrafts({});
+    setQtyErrors({});
     setQuote(null);
     setSkuError(null);
     setSkuInfo(null);
@@ -622,24 +742,26 @@ export function PosScreen({
     setSkuError(null);
     setSkuInfo(null);
     setSaleError(null);
+    setPriceChangedNotice(null);
+    setLastCompletedSale(null);
 
     if (!product.stock_configured) {
       setSkuError(
-        `El producto «${product.name}» (SKU: ${product.sku}) tiene inventario «Sin configurar» en esta sucursal y no puede venderse.`,
+        `«${product.name}» · ${product.sku} todavía no tiene stock configurado en esta sucursal. Pide a administración que lo configure.`,
       );
       return;
     }
 
     if (product.stock_mode === 'controlled' && (product.stock_units ?? 0) <= 0) {
       setSkuError(
-        `El producto «${product.name}» (SKU: ${product.sku}) está agotado (0 unidades disponibles).`,
+        `«${product.name}» · ${product.sku} está agotado.`,
       );
       return;
     }
 
     const pres = defaultPresentation(product);
     if (!pres) {
-      setSkuError(`El producto «${product.name}» no tiene presentaciones de venta habilitadas.`);
+      setSkuError(`«${product.name}» no tiene una presentación de venta habilitada.`);
       return;
     }
 
@@ -713,47 +835,47 @@ export function PosScreen({
 
     setSkuError(null);
     setSkuInfo(null);
-    if (skuInput.length === 0) {
-      setSkuError('Escanea un SKU o escribe código / nombre del producto.');
+    const term = skuInput.trim();
+    if (term.length === 0) {
+      setSkuError('Escanea el código o escribe el SKU o nombre del producto.');
+      skuInputRef.current?.focus();
       return;
     }
 
-    const parsedQty = Number.parseInt(addQtyInput.trim(), 10);
-    if (!Number.isSafeInteger(parsedQty) || parsedQty < 1 || parsedQty > 100000) {
-      setSkuError('La cantidad debe ser un entero entre 1 y 100,000.');
+    const qty = parseQuantityText(addQtyInput);
+    if (qty.value === null) {
+      setAddQtyError(qty.error);
       return;
     }
+    setAddQtyError(null);
 
     setAddingSku(true);
     try {
-      const found = await findBranchProductByExactSku(selectedBranchId, skuInput);
-      addProductToCart(found, parsedQty);
+      const found = await findBranchProductByExactSku(selectedBranchId, term);
+      addProductToCart(found, qty.value);
       setSkuInput('');
       setAddQtyInput('1');
       skuInputRef.current?.focus();
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 404) {
-          const term = skuInput.trim();
-          if (term.length > 0) {
-            const fallback = await runCatalogSearch(selectedBranchId, term);
-            if (fallback && fallback.data.length > 0) {
-              setCatalogQuery(term);
-              setCatalogOpen(true);
-              setSkuInfo(
-                `Se encontraron ${fallback.total} coincidencias para «${term}». Elige el producto abajo:`,
-              );
-              return;
-            }
+          const fallback = await runCatalogSearch(selectedBranchId, term);
+          if (fallback && fallback.data.length > 0) {
+            setCatalogQuery(term);
+            setCatalogOpen(true);
+            setSkuInfo(
+              fallback.total === 1
+                ? `Se encontró 1 coincidencia para «${term}». Elígela abajo.`
+                : `Se encontraron ${fallback.total} coincidencias para «${term}». Elige el producto abajo.`,
+            );
+            return;
           }
-          setSkuError(
-            `No existe ningún producto activo para «${skuInput}» por SKU, código de fábrica ni nombre.`,
-          );
+          setSkuError(`No encontramos «${term}». Revisa el código o búscalo por nombre en Catálogo.`);
         } else {
           setSkuError(err.message);
         }
       } else {
-        setSkuError('No fue posible consultar el SKU en el servidor.');
+        setSkuError('No se pudo buscar el producto. Revisa la conexión e intenta de nuevo.');
       }
     } finally {
       setAddingSku(false);
@@ -767,24 +889,49 @@ export function PosScreen({
   }
 
   function handleAddFromCatalog(item: BranchCatalogProduct) {
-    const parsedQty = Number.parseInt(addQtyInput.trim(), 10);
-    const qty =
-      Number.isSafeInteger(parsedQty) && parsedQty >= 1 && parsedQty <= 100000 ? parsedQty : 1;
-    addProductToCart(item, qty);
+    const parsed = parseQuantityText(addQtyInput);
+    if (parsed.value === null) {
+      setAddQtyError(parsed.error);
+      return;
+    }
+    setAddQtyError(null);
+    addProductToCart(item, parsed.value);
     setSkuInput('');
     setAddQtyInput('1');
     setSkuInfo(null);
     skuInputRef.current?.focus();
   }
 
+  function clearQtyDraft(rowId: string) {
+    setQtyDrafts(({ [rowId]: _d, ...rest }) => rest);
+    setQtyErrors(({ [rowId]: _e, ...rest }) => rest);
+  }
+
+  /** Valida la cantidad escrita en una línea del carrito (al salir del campo o con Enter). */
+  function commitQtyDraft(row: PosCartRow) {
+    const draft = qtyDrafts[row.rowId];
+    if (draft === undefined) return;
+    const parsed = parseQuantityText(draft);
+    if (parsed.value === null) {
+      // Se conserva la cantidad anterior y se explica por qué no se aceptó.
+      setQtyDrafts(({ [row.rowId]: _d, ...rest }) => rest);
+      setQtyErrors((prev) => ({ ...prev, [row.rowId]: `${parsed.error} Se mantuvo ${row.quantity}.` }));
+      return;
+    }
+    clearQtyDraft(row.rowId);
+    if (parsed.value !== row.quantity) updateRowQuantity(row.rowId, parsed.value);
+  }
+
   function updateRowQuantity(rowId: string, nextQuantity: number) {
     if (saleUncertain || selling || hasActiveQrLock) return;
+    clearQtyDraft(rowId);
+    setPriceChangedNotice(null);
     if (nextQuantity <= 0) {
       setCart((prev) => prev.filter((r) => r.rowId !== rowId));
       skuInputRef.current?.focus();
       return;
     }
-    const clamped = Math.min(100000, Math.trunc(nextQuantity));
+    const clamped = Math.min(MAX_QTY, Math.trunc(nextQuantity));
     setCart((prev) => prev.map((r) => (r.rowId === rowId ? { ...r, quantity: clamped } : r)));
   }
 
@@ -808,15 +955,19 @@ export function PosScreen({
     });
   }
 
-  const parsedReceivedCents = useMemo(
-    () => parseBolivianosToCents(receivedBs, MAX_POS_MONEY_CENTS),
-    [receivedBs],
-  );
+  const receivedParse = useMemo(() => parseMoneyInput(receivedBs, MAX_POS_MONEY_CENTS), [receivedBs]);
+  const parsedReceivedCents = receivedParse.cents;
 
   const estimatedChangeCents = useMemo(() => {
     if (!quote || parsedReceivedCents === null) return null;
     return parsedReceivedCents - quote.total_cents;
   }, [parsedReceivedCents, quote]);
+
+  const receivedError: string | null =
+    receivedParse.error ??
+    (quote && estimatedChangeCents !== null && estimatedChangeCents > MAX_OVERPAY_CENTS
+      ? `El cambio no puede pasar de ${formatCentsToBolivianos(MAX_OVERPAY_CENTS)}. Revisa el monto recibido.`
+      : null);
 
   // ==================== COBRO QR CON IDEMPOTENCY-KEY Y BLOQUEO DE IMPORTE ====================
   async function handleGenerateQrForAttempt(publicId: string) {
@@ -1072,9 +1223,10 @@ export function PosScreen({
       setCart([]);
       setQuote(null);
       setReceivedBs('');
+      clearCartDraft(user.id);
     }
     skuInputRef.current?.focus();
-  }, [activeQrAttempt]);
+  }, [activeQrAttempt, user.id]);
 
   function handleFinishCompletedOrCancelledQr() {
     finishCompletedOrCancelledQr();
@@ -1103,6 +1255,7 @@ export function PosScreen({
     if (recoveryError) { setSaleError(recoveryError); return; }
 
     setSaleError(null);
+    setPriceChangedNotice(null);
     setConfirmClearAfterCheck(false);
 
     let slot = uncertainSale?.slot ?? saleSlotRef.current;
@@ -1116,31 +1269,43 @@ export function PosScreen({
       }
 
       if (!currentSession) {
-        setSaleError('No hay una sesión de caja activa para registrar la venta.');
+        setSaleError('Abre tu caja para poder cobrar.');
         return;
       }
 
       if (cart.length === 0 || !quote) {
-        setSaleError('Agrega al menos un producto válido y espera la cotización del servidor.');
+        setSaleError('Agrega productos y espera a que se calcule el total.');
         return;
       }
 
-      if (parsedReceivedCents === null) {
-        setSaleError('Ingresa el monto de efectivo recibido del cliente (ej. 50.00).');
+      if (receivedError || parsedReceivedCents === null) {
+        receivedInputRef.current?.focus();
         return;
       }
 
       if (parsedReceivedCents < quote.total_cents) {
-        setSaleError(
-          `El efectivo recibido (${formatCentsToBolivianos(parsedReceivedCents)}) es menor al total cotizado (${formatCentsToBolivianos(quote.total_cents)}).`,
-        );
+        receivedInputRef.current?.focus();
         return;
       }
 
-      const payload: CreateSalePayload = {
+      const changeCents = parsedReceivedCents - quote.total_cents;
+      if (
+        changeCents > LARGE_CHANGE_CENTS &&
+        typeof window.confirm === 'function' &&
+        !window.confirm(
+          `Vas a entregar ${formatCentsToBolivianos(changeCents)} de cambio. ¿El cliente te dio ${formatCentsToBolivianos(parsedReceivedCents)}?`,
+        )
+      ) {
+        receivedInputRef.current?.focus();
+        receivedInputRef.current?.select();
+        return;
+      }
+
+      const payload: CreateSaleWithExpectedTotalPayload = {
         session_id: currentSession.id,
         payment_method: 'cash',
         received_cents: parsedReceivedCents,
+        expected_total_cents: quote.total_cents,
         items: cart.map((r) => ({
           sku: r.sku,
           presentation: r.presentation,
@@ -1156,17 +1321,20 @@ export function PosScreen({
     const pending: UncertainPosSaleState = uncertainSale ?? {
       branchId: activeBranch.id, slot: { ...slot, uncertainNetwork: true },
       cartSnapshot: [...cart], quoteSnapshot: quote, receivedBs,
-      errorMessage: 'El resultado aún no está confirmado; reintenta con la misma clave.',
+      errorMessage: 'Todavía no sabemos si la venta se registró. Reintenta el cobro seguro: no se cobrará dos veces.',
     };
     try { savePendingSale(user.id, pending); }
-    catch { setSaleError('No se puede guardar o verificar el cobro en este navegador. No se envió la venta; revisa el almacenamiento.'); return; }
+    catch { setSaleError('Este navegador no pudo guardar el respaldo del cobro, así que la venta no se envió. Pide ayuda a administración.'); return; }
     onChangeUncertainSale(pending);
     setSelling(true);
     try {
       const { data: saleRes, replayed } = await createCashSale(slot.payload, slot.key);
       try { clearPendingSale(user.id, slot.key); }
-      catch { setSaleError('La venta respondió, pero no se pudo liberar el cobro guardado. Reintenta con la misma clave o solicita revisión.'); return; }
+      catch { setSaleError('La venta se registró, pero no se pudo liberar el respaldo del cobro. Reintenta el cobro seguro o pide revisión.'); return; }
       saleSlotRef.current = null;
+      clearCartDraft(user.id);
+      setQtyDrafts({});
+      setQtyErrors({});
       onChangeUncertainSale(null);
       setRecentSessionSalesCheck(null);
       setConfirmClearAfterCheck(false);
@@ -1179,8 +1347,27 @@ export function PosScreen({
       setQuote(null);
       setReceivedBs('');
       await loadSessionForBranch(activeBranch);
-      skuInputRef.current?.focus();
+      window.setTimeout(() => nextCustomerBtnRef.current?.focus(), 0);
     } catch (err) {
+      if (err instanceof ApiError && isPriceChangedError(err) && !err.isUncertainNetwork) {
+        // El servidor rechazó la venta porque los precios cambiaron: NO se registró.
+        // Se libera el respaldo y la clave; el próximo intento usará una clave nueva.
+        try { clearPendingSale(user.id, slot.key); onChangeUncertainSale(null); saleSlotRef.current = null; }
+        catch { setSaleError('No se pudo liberar el cobro guardado; pide revisión.'); return; }
+        const fresh = priceChangedQuote(err);
+        if (fresh) {
+          quoteSeqRef.current += 1;
+          setQuote(fresh);
+        } else if (selectedBranchId !== null && cart.length > 0) {
+          void refreshServerQuote(selectedBranchId, cart);
+        }
+        setPriceChangedNotice(
+          fresh
+            ? `Los precios cambiaron y la venta no se registró. Nuevo total: ${formatCentsToBolivianos(fresh.total_cents)}. Revísalo con el cliente y vuelve a cobrar.`
+            : 'Los precios cambiaron y la venta no se registró. Revisa el nuevo total con el cliente y vuelve a cobrar.',
+        );
+        return;
+      }
       if (err instanceof ApiError) {
         if (err.isUncertainNetwork || err.status !== 422 || useLockedSlot) {
           // Estado incierto: persistir clave, cuerpo, carrito y cotización en App para no perderlos ni al cambiar de pantalla
@@ -1200,14 +1387,14 @@ export function PosScreen({
           setSaleError(err.message);
         } else {
           try { clearPendingSale(user.id, slot.key); onChangeUncertainSale(null); saleSlotRef.current = null; }
-          catch { setSaleError('No se pudo liberar el cobro guardado; solicita revisión.'); return; }
+          catch { setSaleError('No se pudo liberar el cobro guardado; pide revisión.'); return; }
           setSaleError(err.message);
           if (selectedBranchId !== null && cart.length > 0) {
             void refreshServerQuote(selectedBranchId, cart);
           }
         }
       } else {
-        setSaleError('Ocurrió un error inesperado al procesar el cobro.');
+        setSaleError('Algo falló al cobrar. Revisa las ventas de la sesión antes de intentar otra vez.');
       }
     } finally {
       setSelling(false);
@@ -1257,9 +1444,30 @@ export function PosScreen({
     setConfirmClearAfterCheck(false);
     setSaleError(null);
     setCart([]);
+    setQtyDrafts({});
+    setQtyErrors({});
     setQuote(null);
     setReceivedBs('');
+    clearCartDraft(user.id);
     skuInputRef.current?.focus();
+  }
+
+  function handleNextCustomer() {
+    setLastCompletedSale(null);
+    setPriceChangedNotice(null);
+    setSkuInfo(null);
+    setCart([]);
+    setQuote(null);
+    setReceivedBs('');
+    window.setTimeout(() => skuInputRef.current?.focus(), 0);
+  }
+
+  function focusCheckout() {
+    checkoutPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.setTimeout(() => {
+      const input = receivedInputRef.current;
+      if (input && !input.disabled) input.focus({ preventScroll: true });
+    }, 250);
   }
 
   async function handleOpenSaleLines(saleId: number) {
@@ -1273,23 +1481,56 @@ export function PosScreen({
     }
   }
 
+  /** Sin caja abierta, Vender muestra las cajas: soltar la selección vieja lleva a esa vista. */
+  function goOpenRegister() {
+    onSelectWorkstation(null);
+    onNavigate('pos');
+  }
+  const quickCashOptions = quote ? suggestCashAmounts(quote.total_cents) : [];
+  const shortCents =
+    quote && parsedReceivedCents !== null && parsedReceivedCents < quote.total_cents
+      ? quote.total_cents - parsedReceivedCents
+      : null;
+  const hasQtyErrors = Object.keys(qtyDrafts).length > 0;
+  const checkoutBlocked =
+    selling ||
+    saleUncertain ||
+    hasActiveQrLock ||
+    qrRecoveryBlocked ||
+    quoting ||
+    !quote ||
+    cart.length === 0 ||
+    stockShortageLines.length > 0;
+  let chargeLabel: string;
+  if (selling) chargeLabel = 'Cobrando…';
+  else if (cart.length === 0) chargeLabel = 'Agrega productos para cobrar';
+  else if (!quote) chargeLabel = quoting ? 'Calculando total…' : 'Agrega productos para cobrar';
+  else if (parsedReceivedCents === null || receivedError) chargeLabel = 'Ingresa el efectivo recibido';
+  else if (shortCents !== null) chargeLabel = `Faltan ${formatCentsToBolivianos(shortCents)}`;
+  else chargeLabel = `Cobrar ${formatCentsToBolivianos(quote.total_cents)}`;
+  const chargeDisabled =
+    checkoutBlocked ||
+    hasQtyErrors ||
+    parsedReceivedCents === null ||
+    receivedError !== null ||
+    shortCents !== null;
+  const receivedDescribedBy = receivedError ? 'pos-received-error' : 'pos-change-status';
+
   return (
-    <div>
+    <div className={cart.length > 0 ? 'cb-pos-has-mobile-bar' : undefined}>
       <div className="mj-page-header mj-pos-topbar">
         <div className="mj-pos-topbar-title">
-          <h1 className="mj-page-title">Punto de Venta (POS)</h1>
-          <span className="mj-pos-cashier-chip">
-            {isAdmin ? 'Admin' : 'Cajera'}: {user.name}
-          </span>
+          <h1 className="mj-page-title">Vender</h1>
           {!loadingContext && branches.length > 0 && (
             currentSession ? (
               <span className="mj-pos-session-chip is-open">
-                ● {currentSession.register_name} · Sesión #{currentSession.id} · Esperado:{' '}
-                {formatNullableCents(currentSession.expected_cash_cents)}
+                <span className="mj-dot" aria-hidden="true" />
+                {currentSession.register_name} · Sesión #{currentSession.id}
               </span>
             ) : (
               <span className="mj-pos-session-chip is-closed">
-                Sin caja abierta en {activeBranch?.name}
+                <span className="mj-dot is-hollow" aria-hidden="true" />
+                Caja cerrada
               </span>
             )
           )}
@@ -1300,31 +1541,24 @@ export function PosScreen({
             <button
               type="button"
               className="mj-btn mj-btn-primary mj-btn-sm"
-              onClick={() => onNavigate('workstation')}
+              onClick={() => goOpenRegister()}
               disabled={saleUncertain}
             >
               <RegisterIcon size={15} />
               <span>Abrir caja</span>
             </button>
           )}
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('qr-payments')}
-            disabled={selling}
-          >
-            <QrCodeIcon size={15} />
-            <span>Ver pagos QR</span>
-          </button>
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('cash-sessions')}
-            disabled={selling}
-          >
-            <CashIcon size={16} />
-            <span>Movimientos y cierre</span>
-          </button>
+          {qrCheckoutEnabled && (
+            <button
+              type="button"
+              className="mj-btn mj-btn-secondary mj-btn-sm"
+              onClick={() => onNavigate('qr-payments')}
+              disabled={selling}
+            >
+              <QrCodeIcon size={15} />
+              <span>Ver pagos QR</span>
+            </button>
+          )}
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm"
@@ -1338,7 +1572,7 @@ export function PosScreen({
             disabled={loadingContext || selling}
           >
             <RefreshIcon />
-            <span>Refrescar caja</span>
+            <span>Actualizar</span>
           </button>
         </div>
       </div>
@@ -1348,17 +1582,15 @@ export function PosScreen({
       {loadingContext ? (
         <div className="mj-card mj-empty-state">
           <div className="mj-spinner" style={{ margin: '0 auto 12px' }} />
-          <p>Preparando Punto de Venta...</p>
+          <p>Preparando la caja…</p>
         </div>
       ) : branches.length === 0 ? (
         <div className="mj-card mj-empty-state">
           <BranchIcon size={30} />
-          <h3>Sin sucursales asignadas para operar el Punto de Venta</h3>
+          <h3>No tienes una sucursal asignada</h3>
           {isAdmin ? (
             <>
-              <p>
-                Asigna una sucursal a tu usuario y abre una sesión de caja para registrar ventas.
-              </p>
+              <p>Asígnate una sucursal y abre una caja para registrar ventas.</p>
               <button
                 type="button"
                 className="mj-btn mj-btn-primary"
@@ -1369,7 +1601,7 @@ export function PosScreen({
               </button>
             </>
           ) : (
-            <p>Solicita al administrador que habilite tu sucursal de trabajo.</p>
+            <p>Pide a administración que te asigne tu sucursal de trabajo.</p>
           )}
         </div>
       ) : (
@@ -1395,124 +1627,72 @@ export function PosScreen({
             <div role="alert" className="mj-alert mj-alert-error">{recoveryError}</div>
           )}
 
-          {/* COMPROBANTE DE ÚLTIMA VENTA CONFIRMADA POR EL SERVIDOR */}
+          {/* CONFIRMACIÓN DE LA ÚLTIMA VENTA */}
           {lastCompletedSale && (
-            <div className="mj-receipt-card" role="status" aria-label="Comprobante de última venta">
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  marginBottom: 10,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <CheckCircleIcon size={22} />
-                  <div>
-                    <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--mj-teal-ink)' }}>
-                      {lastCompletedSale.paymentMethod === 'qr'
-                        ? `¡Venta #${lastCompletedSale.sale_id} registrada por QR!`
-                        : `¡Venta #${lastCompletedSale.sale_id} registrada en efectivo!`}
-                    </div>
-                    {lastCompletedSale.paymentMethod === 'qr' && (
-                      <div style={{ fontSize: 12, color: 'var(--mj-teal-ink)', fontWeight: 700 }}>
-                        {lastCompletedSale.payerSummary
-                          ? `Pagador: ${lastCompletedSale.payerSummary} · Comprobante enviado a impresora.`
-                          : 'Pago bancario verificado · Comprobante enviado automáticamente a impresora.'}
-                      </div>
-                    )}
-                    {lastCompletedSale.replayed && (
-                      <div style={{ fontSize: 12, color: 'var(--mj-teal-ink)', fontWeight: 700 }}>
-                        Confirmación recuperada sin duplicar cobro ni descontar stock dos veces.
-                      </div>
-                    )}
-                    {lastCompletedSale.quotedTotalBeforeSale !== null &&
-                      lastCompletedSale.quotedTotalBeforeSale !== lastCompletedSale.total_cents && (
-                        <div style={{ fontSize: 12, color: 'var(--mj-purple)', fontWeight: 700 }}>
-                          Se aplicó una actualización de precios vigente al confirmar la venta.
-                        </div>
-                      )}
+            <div className="mj-receipt-card cb-sale-done" role="status" aria-label="Comprobante de última venta">
+              <div className="cb-sale-done-main">
+                <span className="cb-sale-done-icon">
+                  <CheckCircleIcon size={26} />
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="cb-sale-done-title">
+                    {lastCompletedSale.paymentMethod === 'qr'
+                      ? `Venta #${lastCompletedSale.sale_id} · Pago QR confirmado`
+                      : `Venta #${lastCompletedSale.sale_id} · Cambio ${formatCentsToBolivianos(
+                          lastCompletedSale.change_cents,
+                        )}`}
                   </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn-secondary mj-btn-sm"
-                    onClick={() => void handleOpenSaleLines(lastCompletedSale.sale_id)}
-                  >
-                    Ver detalle #{lastCompletedSale.sale_id}
-                  </button>
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn-ghost mj-btn-sm"
-                    disabled
-                    title="La impresión física se habilitará en una etapa posterior"
-                  >
-                    Imprimir (deshabilitado)
-                  </button>
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn-ghost mj-btn-sm"
-                    onClick={() => setLastCompletedSale(null)}
-                  >
-                    Ocultar
-                  </button>
+                  <div className="cb-sale-done-sub">
+                    {lastCompletedSale.paymentMethod === 'qr'
+                      ? `Total ${formatCentsToBolivianos(lastCompletedSale.total_cents)}${
+                          lastCompletedSale.payerSummary
+                            ? ` · Pagador: ${lastCompletedSale.payerSummary}`
+                            : ' · Comprobante enviado automáticamente a impresora'
+                        }`
+                      : `Total ${formatCentsToBolivianos(
+                          lastCompletedSale.total_cents,
+                        )} · Recibido ${formatCentsToBolivianos(
+                          lastCompletedSale.received_cents,
+                        )}`}
+                  </div>
+                  {lastCompletedSale.replayed && (
+                    <div className="cb-sale-done-sub">Venta confirmada sin cobrar dos veces.</div>
+                  )}
+                  {lastCompletedSale.quotedTotalBeforeSale !== null &&
+                    lastCompletedSale.quotedTotalBeforeSale !== lastCompletedSale.total_cents && (
+                      <div className="cb-sale-done-sub">Se cobró con los precios vigentes al confirmar.</div>
+                    )}
                 </div>
               </div>
 
-              <div className="mj-detail-grid" style={{ margin: 0 }}>
-                <div className="mj-detail-box" style={{ background: '#fff' }}>
-                  <div className="mj-detail-box-label">Total cobrado</div>
-                  <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
-                    {formatCentsToBolivianos(lastCompletedSale.total_cents)}
-                  </div>
-                </div>
-                {lastCompletedSale.paymentMethod === 'qr' ? (
-                  <div
-                    className="mj-detail-box"
-                    style={{ background: '#fff', borderColor: 'var(--mj-teal)', gridColumn: 'span 2' }}
-                  >
-                    <div className="mj-detail-box-label" style={{ color: 'var(--mj-teal-ink)' }}>
-                      Método confirmado
-                    </div>
-                    <div
-                      className="mj-detail-box-value"
-                      style={{ fontSize: 18, color: 'var(--mj-teal-ink)' }}
-                    >
-                      QR Banco Económico (sin movimiento de efectivo)
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="mj-detail-box" style={{ background: '#fff' }}>
-                      <div className="mj-detail-box-label">Efectivo recibido</div>
-                      <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
-                        {formatCentsToBolivianos(lastCompletedSale.received_cents)}
-                      </div>
-                    </div>
-                    <div
-                      className="mj-detail-box"
-                      style={{ background: '#fff', borderColor: 'var(--mj-teal)' }}
-                    >
-                      <div className="mj-detail-box-label" style={{ color: 'var(--mj-teal-ink)' }}>
-                        Cambio a entregar
-                      </div>
-                      <div
-                        className="mj-detail-box-value"
-                        style={{ fontSize: 21, color: 'var(--mj-teal-ink)' }}
-                      >
-                        {formatCentsToBolivianos(lastCompletedSale.change_cents)}
-                      </div>
-                    </div>
-                  </>
-                )}
+              <div className="cb-sale-done-actions">
+                <button
+                  type="button"
+                  className="mj-btn mj-btn-secondary"
+                  onClick={() => void handleOpenSaleLines(lastCompletedSale.sale_id)}
+                >
+                  <ReceiptIcon size={16} />
+                  <span>Ver detalle</span>
+                </button>
+                <button
+                  ref={nextCustomerBtnRef}
+                  type="button"
+                  className="mj-btn mj-btn-primary cb-next-customer"
+                  onClick={handleNextCustomer}
+                  onKeyDown={(e) => {
+                    // Si la cajera escanea directamente, el código va al campo de SKU.
+                    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                      handleNextCustomer();
+                      skuInputRef.current?.focus();
+                    }
+                  }}
+                >
+                  <span>Siguiente cliente</span>
+                  <span className="mj-kbd-hint cb-kbd-on-primary" aria-hidden="true">Enter</span>
+                </button>
               </div>
             </div>
           )}
-
           <div className="mj-pos-grid">
             {/* COLUMNA IZQUIERDA: ESCÁNER DE SKU PRIORITARIO + TABLA COMPACTA DE CARRITO */}
             <div className="mj-pos-cart-column">
@@ -1547,28 +1727,40 @@ export function PosScreen({
                       ref={skuInputRef}
                       id="pos-sku-input"
                       type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      maxLength={SKU_MAX_LENGTH}
+                      enterKeyHint="search"
                       className="mj-input mj-pos-sku-input"
-                      placeholder="Escanea SKU exacto o escribe código parcial / nombre y presiona Enter..."
+                      placeholder="Escanea o escribe el código y presiona Enter"
                       value={skuInput}
                       onChange={(e) => setSkuInput(e.target.value)}
                       disabled={addingSku || saleUncertain || selling || hasActiveQrLock}
                     />
                   </div>
 
-                  <div className="mj-field" style={{ width: 92 }}>
+                  <div className="mj-field cb-scan-qty-field">
                     <label className="mj-label" htmlFor="pos-qty-input">
                       Cantidad
                     </label>
                     <input
                       id="pos-qty-input"
-                      type="number"
-                      min={1}
-                      max={100000}
-                      step={1}
-                      className="mj-input"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={6}
+                      className={`mj-input ${addQtyError ? 'has-error' : ''}`}
                       value={addQtyInput}
-                      onChange={(e) => setAddQtyInput(e.target.value)}
+                      onChange={(e) => {
+                        setAddQtyInput(e.target.value);
+                        if (addQtyError) setAddQtyError(null);
+                      }}
+                      onBlur={() => {
+                        if (addQtyInput.trim() !== '') setAddQtyError(parseQuantityText(addQtyInput).error);
+                      }}
                       disabled={addingSku || saleUncertain || selling || hasActiveQrLock}
+                      aria-invalid={addQtyError ? true : undefined}
+                      aria-describedby={addQtyError ? 'pos-qty-error' : undefined}
                     />
                   </div>
 
@@ -1577,7 +1769,8 @@ export function PosScreen({
                     className="mj-btn mj-btn-primary"
                     disabled={addingSku || saleUncertain || selling || hasActiveQrLock}
                   >
-                    {addingSku ? 'Agregando...' : 'Agregar al carrito'}
+                    <PlusIcon size={16} />
+                    <span>{addingSku ? 'Agregando…' : 'Agregar al carrito'}</span>
                   </button>
 
                   <button
@@ -1593,18 +1786,24 @@ export function PosScreen({
                       });
                     }}
                     disabled={saleUncertain || selling}
+                    aria-expanded={catalogOpen}
                   >
                     <SearchIcon size={15} />
                     <span>{catalogOpen ? 'Ocultar catálogo' : 'Catálogo'}</span>
                   </button>
                 </form>
+                {addQtyError && (
+                  <span id="pos-qty-error" className="mj-field-error cb-scan-qty-error" role="alert">
+                    {addQtyError}
+                  </span>
+                )}
 
-                <div className="mj-pos-shortcuts-bar" aria-label="Atajos de teclado del punto de venta">
+                <div className="mj-pos-shortcuts-bar" aria-label="Atajos de teclado">
                   <span>
-                    <kbd>F2</kbd> Escáner SKU
+                    <kbd>F2</kbd> Escanear
                   </span>
                   <span>
-                    <kbd>F3</kbd> Buscar nombre/código
+                    <kbd>F3</kbd> Buscar por nombre
                   </span>
                   <span>
                     <kbd>F4</kbd> Efectivo recibido
@@ -1613,10 +1812,9 @@ export function PosScreen({
                     <kbd>F8</kbd> Monto exacto
                   </span>
                   <span>
-                    <kbd>Esc</kbd> Volver a escáner
+                    <kbd>Esc</kbd> Volver al escáner
                   </span>
                 </div>
-
                 {/* BUSCADOR AUXILIAR DE CATÁLOGO */}
                 {catalogOpen && (
                   <div className="mj-form-section" style={{ marginTop: 12, marginBottom: 0 }}>
@@ -1630,7 +1828,8 @@ export function PosScreen({
                         type="search"
                         className="mj-input"
                         style={{ flex: '1 1 200px' }}
-                        placeholder="Buscar por nombre, marca o SKU..."
+                        placeholder="Buscar por nombre, marca o SKU"
+                        maxLength={SKU_MAX_LENGTH}
                         aria-label="Buscar juguete en catálogo"
                         value={catalogQuery}
                         onChange={(e) => setCatalogQuery(e.target.value)}
@@ -1641,7 +1840,7 @@ export function PosScreen({
                         className="mj-btn mj-btn-secondary mj-btn-sm"
                         disabled={loadingCatalog || saleUncertain || selling}
                       >
-                        {loadingCatalog ? 'Buscando...' : 'Buscar'}
+                        {loadingCatalog ? 'Buscando…' : 'Buscar'}
                       </button>
                     </form>
 
@@ -1750,7 +1949,8 @@ export function PosScreen({
                                       }
                                       onClick={() => handleAddFromCatalog(item)}
                                     >
-                                      + Agregar
+                                      <PlusIcon size={15} />
+                                      <span>Agregar</span>
                                     </button>
                                   </td>
                                 </tr>
@@ -1769,7 +1969,7 @@ export function PosScreen({
                             padding: '6px 2px',
                           }}
                         >
-                          Sin coincidencias en catálogo para «{catalogQuery.trim()}».
+                          No hay productos que coincidan con «{catalogQuery.trim()}».
                         </div>
                       )
                     )}
@@ -1787,29 +1987,48 @@ export function PosScreen({
                     >
                       <CartIcon size={19} />
                       <span>
-                        Carrito de venta ({cart.length}{' '}
-                        {cart.length === 1 ? 'línea' : 'líneas'})
+                        Carrito · {cart.length} {cart.length === 1 ? 'línea' : 'líneas'}
                       </span>
                     </h2>
                     {quoting && (
-                      <span className="mj-badge mj-badge-purple">Actualizando precios...</span>
+                      <span className="mj-badge mj-badge-info">Actualizando precios…</span>
+                    )}
+                    {wholesaleNotice && (
+                      <span className="mj-badge mj-badge-wholesale cb-wholesale-notice" role="status">
+                        <TagSmallIcon size={13} />
+                        Precio mayorista aplicado
+                      </span>
                     )}
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                      1–2 u.: Público · 3+ u.: Mayorista
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <span className="cb-tier-hint">
+                      <TagSmallIcon size={13} />
+                      Desde 3 unidades del mismo producto se cobra precio mayorista
                     </span>
                     {cart.length > 0 && (
                       <button
                         type="button"
                         className="mj-btn mj-btn-ghost mj-btn-sm"
                         onClick={() => {
+                          if (
+                            cart.length > 1 &&
+                            typeof window.confirm === 'function' &&
+                            !window.confirm('¿Vaciar el carrito? Se quitarán todos los productos.')
+                          ) {
+                            return;
+                          }
                           setCart([]);
+                          setQtyDrafts({});
+                          setQtyErrors({});
+                          setReceivedBs('');
+                          setPriceChangedNotice(null);
+                          clearCartDraft(user.id);
                           skuInputRef.current?.focus();
                         }}
                         disabled={saleUncertain || selling || hasActiveQrLock}
                       >
-                        Vaciar carrito
+                        <TrashIcon size={15} />
+                        <span>Vaciar carrito</span>
                       </button>
                     )}
                   </div>
@@ -1824,37 +2043,34 @@ export function PosScreen({
                 {stockShortageLines.length > 0 && (
                   <FeedbackBanner
                     kind="warning"
-                    message={`Stock insuficiente para: ${stockShortageLines
-                      .map(
-                        (l) =>
-                          `${l.name} (solicitadas ${l.units} u., disponibles ${l.stock_units ?? 0} u.)`,
-                      )
-                      .join('; ')}. Ajusta las cantidades antes de cobrar.`}
+                    message={`No alcanza el stock: ${stockShortageLines
+                      .map((l) => `${l.name}, pides ${l.units} u. y hay ${l.stock_units ?? 0} u.`)
+                      .join('; ')}. Baja la cantidad antes de cobrar.`}
                   />
                 )}
 
                 {cart.length === 0 ? (
-                  <div className="mj-empty-state" style={{ padding: '28px 14px' }}>
-                    <CartIcon size={26} />
+                  <div className="mj-empty-state mj-cart-empty">
+                    <BarcodeIcon size={28} />
                     <h3>El carrito está vacío</h3>
-                    <p>Escanea o ingresa un código SKU exacto arriba para agregar productos.</p>
+                    <p>Escanea un producto o escribe su código arriba para empezar.</p>
                   </div>
                 ) : (
                   <div className="mj-table-wrap">
-                    <table className="mj-table mj-table-compact">
+                    <table className="mj-table mj-table-compact mj-cart-table">
                       <thead>
                         <tr>
-                          <th>SKU</th>
                           <th>Producto</th>
                           <th>Cantidad</th>
-                          <th>Precio aplicado</th>
+                          <th>Precio</th>
                           <th style={{ textAlign: 'right' }}>Subtotal</th>
-                          <th style={{ textAlign: 'right' }}>Acción</th>
+                          <th>
+                            <span className="mj-sr-only">Acción</span>
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
                         {(() => {
-                          const renderedTierProductIds = new Set<number>();
                           return cart.map((row) => {
                             const allowedPresentations: ProductPresentation[] = [];
                             if (row.sellUnit) allowedPresentations.push('unit');
@@ -1863,8 +2079,6 @@ export function PosScreen({
 
                             const quoteLine = quoteLineByProductId.get(row.productId);
                             const sameSkuRowCount = rowCountByProductId.get(row.productId) ?? 1;
-                            const isPrimarySkuRow = !renderedTierProductIds.has(row.productId);
-                            renderedTierProductIds.add(row.productId);
 
                             const isWholesale = quoteLine ? quoteLine.units >= 3 : false;
 
@@ -1884,21 +2098,6 @@ export function PosScreen({
 
                             return (
                               <tr key={row.rowId}>
-                                <td>
-                                  <span className="mj-sku-pill">{row.sku}</span>
-                                  {row.factoryCode && row.factoryCode !== row.sku && (
-                                    <div
-                                      style={{
-                                        fontSize: 11,
-                                        color: 'var(--mj-ink-muted)',
-                                        marginTop: 2,
-                                      }}
-                                    >
-                                      Fáb: {row.factoryCode}
-                                    </div>
-                                  )}
-                                </td>
-
                                 <td>
                                   <div className="mj-pos-product-cell">
                                     {row.imageUrl && !brokenImageUrls[row.imageUrl] ? (
@@ -1937,8 +2136,16 @@ export function PosScreen({
                                       </span>
                                     )}
                                     <div style={{ minWidth: 0 }}>
-                                      <div style={{ fontWeight: 700, color: 'var(--mj-ink)' }}>
+                                      <div className="mj-cart-name">
                                         {quoteLine?.name ?? row.name}
+                                      </div>
+                                      <div className="mj-cart-codes">
+                                        <span className="mj-sku-pill">{row.sku}</span>
+                                        {row.factoryCode && row.factoryCode !== row.sku && (
+                                          <span className="mj-cart-factory">
+                                            Fáb: {row.factoryCode}
+                                          </span>
+                                        )}
                                       </div>
                                   <div
                                     style={{
@@ -1955,13 +2162,7 @@ export function PosScreen({
                                       </span>
                                     ) : (
                                       <select
-                                        className="mj-select"
-                                        style={{
-                                          minHeight: 28,
-                                          padding: '2px 8px',
-                                          width: 'auto',
-                                          fontSize: 12,
-                                        }}
+                                        className="mj-select mj-select-sm"
                                         aria-label={`Presentación de ${row.name}`}
                                         value={row.presentation}
                                         onChange={(e) =>
@@ -1981,6 +2182,7 @@ export function PosScreen({
                                     )}
                                     {quoteLine && (
                                       <span
+                                        className="mj-stock-line"
                                         style={{
                                           fontSize: 11.5,
                                           color: hasShortage
@@ -1989,11 +2191,12 @@ export function PosScreen({
                                           fontWeight: hasShortage ? 700 : 500,
                                         }}
                                       >
+                                        <InventoryIcon size={13} />
                                         Stock:{' '}
                                         {quoteLine.stock_mode === 'unlimited'
                                           ? 'Ilimitado'
                                           : `${quoteLine.stock_units ?? 0} u.`}
-                                          {hasShortage ? ` (solicitadas ${quoteLine.units} u.)` : ''}
+                                          {hasShortage ? ` · pides ${quoteLine.units} u.` : ''}
                                         </span>
                                       )}
                                       </div>
@@ -2011,21 +2214,36 @@ export function PosScreen({
                                       }
                                       disabled={saleUncertain || selling || hasActiveQrLock}
                                     >
-                                      −
+                                      <MinusIcon size={16} />
                                     </button>
                                     <input
-                                      type="number"
-                                      min={1}
-                                      max={100000}
+                                      type="text"
+                                      inputMode="numeric"
+                                      autoComplete="off"
+                                      maxLength={6}
                                       aria-label={`Cantidad de ${row.name}`}
-                                      value={row.quantity}
+                                      value={qtyDrafts[row.rowId] ?? String(row.quantity)}
                                       onChange={(e) => {
-                                        const val = Number.parseInt(e.target.value, 10);
-                                        if (Number.isSafeInteger(val) && val >= 1) {
-                                          updateRowQuantity(row.rowId, val);
+                                        const value = e.target.value;
+                                        setQtyDrafts((prev) => ({ ...prev, [row.rowId]: value }));
+                                        if (qtyErrors[row.rowId]) {
+                                          setQtyErrors(({ [row.rowId]: _e, ...rest }) => rest);
+                                        }
+                                      }}
+                                      onFocus={(e) => e.currentTarget.select()}
+                                      onBlur={() => commitQtyDraft(row)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          commitQtyDraft(row);
+                                        } else if (e.key === 'Escape') {
+                                          e.stopPropagation();
+                                          clearQtyDraft(row.rowId);
                                         }
                                       }}
                                       disabled={saleUncertain || selling || hasActiveQrLock}
+                                      aria-invalid={qtyErrors[row.rowId] ? true : undefined}
+                                      aria-describedby={qtyErrors[row.rowId] ? `qty-error-${row.rowId}` : undefined}
                                     />
                                     <button
                                       type="button"
@@ -2035,9 +2253,14 @@ export function PosScreen({
                                       }
                                       disabled={saleUncertain || selling || hasActiveQrLock}
                                     >
-                                      +
+                                      <PlusIcon size={16} />
                                     </button>
                                   </div>
+                                  {qtyErrors[row.rowId] && (
+                                    <div id={`qty-error-${row.rowId}`} className="mj-field-error cb-qty-error">
+                                      {qtyErrors[row.rowId]}
+                                    </div>
+                                  )}
                                 </td>
 
                                 <td>
@@ -2060,11 +2283,11 @@ export function PosScreen({
                                       </span>
                                       {isWholesale ? (
                                         <span className="mj-badge mj-badge-wholesale">
-                                          {isPrimarySkuRow ? '★ Mayorista (3+ u.)' : '★ Mayorista'}
+                                          Mayorista
                                         </span>
                                       ) : (
-                                        <span className="mj-badge mj-badge-purple">
-                                          {isPrimarySkuRow ? 'Público (1–2 u.)' : 'Público'}
+                                        <span className="mj-badge mj-badge-neutral">
+                                          Público
                                         </span>
                                       )}
                                     </div>
@@ -2072,7 +2295,7 @@ export function PosScreen({
                                     <span
                                       style={{ fontSize: 12.5, color: 'var(--mj-ink-muted)' }}
                                     >
-                                      {quoting ? 'Cotizando...' : '—'}
+                                      {quoting ? 'Calculando…' : '—'}
                                     </span>
                                   )}
                                 </td>
@@ -2089,14 +2312,16 @@ export function PosScreen({
                                     : '—'}
                                 </td>
 
-                                <td style={{ textAlign: 'right' }}>
+                                <td className="mj-cart-remove-cell">
                                   <button
                                     type="button"
-                                    className="mj-btn mj-btn-ghost mj-btn-sm"
+                                    className="mj-btn mj-btn-ghost mj-btn-sm mj-cart-remove"
+                                    title={`Quitar ${quoteLine?.name ?? row.name}`}
                                     onClick={() => updateRowQuantity(row.rowId, 0)}
                                     disabled={saleUncertain || selling || hasActiveQrLock}
                                   >
-                                    Quitar
+                                    <TrashIcon size={16} />
+                                    <span className="mj-cart-remove-label">Quitar</span>
                                   </button>
                                 </td>
                               </tr>
@@ -2111,17 +2336,17 @@ export function PosScreen({
             </div>
 
             {/* COLUMNA DERECHA: VISOR OSCURO #263746, MÉTODO DE PAGO Y COBRO EN EFECTIVO */}
-            <div className="mj-card mj-pos-checkout-panel" style={{ marginBottom: 0 }}>
+            <div className="mj-card mj-pos-checkout-panel" style={{ marginBottom: 0 }} ref={checkoutPanelRef}>
               <div className="mj-pos-total-box">
                 <div className="mj-pos-total-head">
                   <span className="mj-pos-total-label">Total a cobrar</span>
                   <span className="mj-pos-total-meta">
-                    {cart.length} {cart.length === 1 ? 'línea' : 'líneas'} · {totalQuotedUnits} u.
+                    {cart.length} {cart.length === 1 ? 'producto' : 'productos'} · {totalQuotedUnits} u.
                   </span>
                 </div>
                 <div className="mj-pos-total-amount">
                   {quoting && !quote
-                    ? 'Calculando...'
+                    ? 'Calculando…'
                     : quote
                       ? formatCentsToBolivianos(quote.total_cents)
                       : 'Bs. 0.00'}
@@ -2140,6 +2365,9 @@ export function PosScreen({
                     aria-pressed={!hasActiveQrLock}
                     disabled={hasActiveQrLock}
                   >
+                    <span className="mj-pay-method-icon">
+                      <CashIcon size={20} />
+                    </span>
                     <span className="mj-pay-method-title">Efectivo</span>
                     <span className="mj-pay-method-sub">Cobro inmediato en Bs.</span>
                   </button>
@@ -2162,6 +2390,9 @@ export function PosScreen({
                             stockShortageLines.length > 0))
                       }
                     >
+                      <span className="mj-pay-method-icon">
+                        <QrCodeIcon size={20} />
+                      </span>
                       <span className="mj-pay-method-title">
                         {hasActiveQrLock ? 'Ver cobro QR activo' : 'Cobro con QR'}
                       </span>
@@ -2178,8 +2409,11 @@ export function PosScreen({
                       disabled
                       title="Pago QR no disponible hasta completar la integración bancaria"
                     >
-                      <span className="mj-pay-method-title">Pago QR (No disponible)</span>
-                      <span className="mj-pay-method-sub">Pendiente integración</span>
+                      <span className="mj-pay-method-icon">
+                        <QrCodeIcon size={20} />
+                      </span>
+                      <span className="mj-pay-method-title">Pago QR</span>
+                      <span className="mj-pay-method-sub">Aún no disponible</span>
                     </button>
                   )}
                 </div>
@@ -2230,37 +2464,16 @@ export function PosScreen({
                   <h3>Resultado incierto por interrupción de conexión</h3>
                   <p>
                     {saleError ??
-                      'No se recibió confirmación del servidor. La venta no se ha marcado como fallida ni se envió un cobro nuevo.'}
+                      'No llegó la confirmación. No cobres de nuevo: reintenta el cobro seguro o revisa las ventas de la sesión.'}
                   </p>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      marginBottom: 8,
-                      padding: '7px 10px',
-                      borderRadius: 8,
-                      background: 'rgba(255,255,255,0.65)',
-                    }}
-                  >
-                    <strong>Operación guardada en este navegador:</strong> Sesión #
-                    {uncertainSale.slot.payload.session_id} · Recibido{' '}
-                    {formatCentsToBolivianos(uncertainSale.slot.payload.received_cents)} · Clave
-                    conservada <code>{uncertainSale.slot.key}</code>
+                  <div className="cb-uncertain-facts">
+                    <strong>Cobro guardado:</strong> Sesión #{uncertainSale.slot.payload.session_id} ·
+                    Recibido {formatCentsToBolivianos(uncertainSale.slot.payload.received_cents)}
                   </div>
-                  <div
-                    style={{
-                      fontSize: 11.5,
-                      marginBottom: 10,
-                      padding: '6px 10px',
-                      borderRadius: 8,
-                      background: '#FFF7ED',
-                      border: '1px solid #FDBA74',
-                      color: '#9A3412',
-                    }}
-                  >
-                    La clave y el contenido se guardaron en este navegador antes de enviar. Tras
-                    recargar, inicia sesión con la misma cuenta y reintenta con la misma clave.
-                    Si se borran los datos del navegador o cambias de equipo, verifica la sesión
-                    antes de cobrar; evita usar varias pestañas para la misma cajera.
+                  <div className="cb-uncertain-help">
+                    Los datos del cobro se guardaron en este navegador antes de enviar. Si recargas,
+                    entra con la misma cuenta y pulsa «Reintentar cobro seguro»: no se cobrará dos veces.
+                    Usa una sola pestaña para vender.
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <button
@@ -2270,8 +2483,8 @@ export function PosScreen({
                       disabled={selling}
                     >
                       {selling
-                        ? 'Verificando con la misma clave...'
-                        : 'Reintentar cobro seguro (misma Idempotency-Key)'}
+                        ? 'Verificando…'
+                        : 'Reintentar cobro seguro'}
                     </button>
                     <button
                       type="button"
@@ -2305,9 +2518,8 @@ export function PosScreen({
                         }}
                       >
                         <div style={{ marginBottom: 8 }}>
-                          Para impedir un cobro duplicado con clave nueva, al salir del modo
-                          protegido se vaciará el carrito actual. Si deseas completar esta misma
-                          venta, usa «Reintentar cobro seguro».
+                          Para no cobrar dos veces, al terminar la revisión se vaciará el carrito.
+                          Si quieres completar esta misma venta, usa «Reintentar cobro seguro».
                         </div>
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button
@@ -2347,23 +2559,16 @@ export function PosScreen({
                         <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
                           {recentSessionSalesCheck.map((s) => (
                             <li key={s.id}>
-                              Venta #{s.id} · Total {formatCentsToBolivianos(s.total_cents)} ·
-                              Recibido {formatNullableCents(s.received_cents)} (
+                              Venta #{s.id} · {formatServerTime(s.created_at)} · Total{' '}
+                              {formatCentsToBolivianos(s.total_cents)} · Recibido{' '}
+                              {formatNullableCents(s.received_cents)} ·{' '}
                               <button
                                 type="button"
-                                style={{
-                                  border: 0,
-                                  background: 'transparent',
-                                  color: 'var(--mj-purple)',
-                                  fontWeight: 800,
-                                  cursor: 'pointer',
-                                  padding: 0,
-                                }}
+                                className="cb-link-btn"
                                 onClick={() => void handleOpenSaleLines(s.id)}
                               >
-                                ver líneas
+                                Ver detalle
                               </button>
-                              )
                             </li>
                           ))}
                         </ul>
@@ -2382,25 +2587,30 @@ export function PosScreen({
               {!currentSession && !saleUncertain ? (
                 <div className="mj-banner mj-banner-warning" style={{ marginBottom: 0 }}>
                   <div className="mj-banner-body" style={{ flexDirection: 'column', gap: 8 }}>
-                    <span>
-                      Debes tener una sesión de caja abierta a tu nombre en{' '}
-                      <strong>{activeBranch?.name}</strong> para confirmar el cobro.
+                    <span className="mj-banner-text">
+                      Para cobrar necesitas tener tu caja abierta en <strong>{activeBranch?.name}</strong>.
                     </span>
                     <button
                       type="button"
                       className="mj-btn mj-btn-primary mj-btn-sm"
-                      onClick={() => onNavigate('workstation')}
+                      onClick={() => goOpenRegister()}
                     >
-                      Ir a abrir mi caja
+                      <RegisterIcon size={15} />
+                      <span>Abrir mi caja</span>
                     </button>
                   </div>
                 </div>
               ) : (
                 <form className="mj-form-grid" onSubmit={handleCheckoutSubmit} noValidate>
+                  <FeedbackBanner
+                    kind="warning"
+                    message={priceChangedNotice}
+                    onDismiss={() => setPriceChangedNotice(null)}
+                  />
                   <div className="mj-field">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <label className="mj-label" htmlFor="pos-received-bs">
-                        Efectivo recibido del cliente (Bs.) *
+                        Efectivo recibido
                       </label>
                       <span className="mj-kbd-hint" aria-hidden="true">
                         F4
@@ -2411,94 +2621,113 @@ export function PosScreen({
                       id="pos-received-bs"
                       type="text"
                       inputMode="decimal"
-                      className="mj-input mj-pos-cash-input"
-                      placeholder="0.00"
+                      autoComplete="off"
+                      maxLength={20}
+                      className={`mj-input mj-pos-cash-input ${receivedError ? 'has-error' : ''}`}
+                      placeholder="0,00"
                       value={receivedBs}
                       onChange={(e) => setReceivedBs(e.target.value)}
                       disabled={selling || saleUncertain || hasActiveQrLock || qrRecoveryBlocked || !quote}
                       required
+                      aria-invalid={receivedError ? true : undefined}
+                      aria-describedby={receivedDescribedBy}
                     />
+                    {receivedError && (
+                      <span id="pos-received-error" className="mj-field-error">
+                        {receivedError}
+                      </span>
+                    )}
 
                     {quote && (
-                      <div className="mj-quick-cash-row">
+                      <div className="mj-quick-cash-row" aria-label="Montos rápidos">
                         <button
                           type="button"
-                          className="mj-quick-cash-chip"
-                          disabled={selling || saleUncertain}
-                          onClick={() => setReceivedBs(centsToDecimalInput(quote.total_cents))}
+                          className="mj-quick-cash-chip is-exact"
+                          disabled={selling || saleUncertain || hasActiveQrLock}
+                          onClick={() => {
+                            setReceivedBs(centsToDecimalInput(quote.total_cents));
+                            window.setTimeout(() => confirmBtnRef.current?.focus(), 0);
+                          }}
                         >
-                          Exacto ({formatCentsToBolivianos(quote.total_cents)})
+                          Monto exacto
                         </button>
-                        {QUICK_BILL_CENTS.filter((b) => b >= quote.total_cents).map((bill) => (
+                        {quickCashOptions.map((amount) => (
                           <button
-                            key={bill}
+                            key={amount}
                             type="button"
                             className="mj-quick-cash-chip"
-                            disabled={selling || saleUncertain}
-                            onClick={() => setReceivedBs(centsToDecimalInput(bill))}
+                            disabled={selling || saleUncertain || hasActiveQrLock}
+                            onClick={() => {
+                              setReceivedBs(centsToDecimalInput(amount));
+                              window.setTimeout(() => confirmBtnRef.current?.focus(), 0);
+                            }}
                           >
-                            {formatCentsToBolivianos(bill)}
+                            {formatCentsToBolivianos(amount)}
                           </button>
                         ))}
                       </div>
                     )}
                   </div>
 
-                  {/* RESUMEN DE EFECTIVO RECIBIDO Y CAMBIO A ENTREGAR */}
-                  <div className="mj-pos-cash-summary">
-                    <div className="mj-pos-cash-summary-row">
-                      <span>Efectivo recibido</span>
-                      <strong>
-                        {parsedReceivedCents !== null
-                          ? formatCentsToBolivianos(parsedReceivedCents)
-                          : 'Bs. 0.00'}
-                      </strong>
-                    </div>
-                    <div
-                      className={`mj-pos-change-box ${
-                        estimatedChangeCents === null
-                          ? ''
-                          : estimatedChangeCents < 0
-                            ? 'is-short'
-                            : 'is-ready'
-                      }`}
-                    >
-                      <span className="mj-pos-change-label">Cambio a entregar</span>
-                      <span className="mj-pos-change-value">
-                        {estimatedChangeCents === null
-                          ? 'Bs. 0.00'
-                          : estimatedChangeCents < 0
-                            ? `Faltan ${formatCentsToBolivianos(Math.abs(estimatedChangeCents))}`
-                            : formatCentsToBolivianos(estimatedChangeCents)}
-                      </span>
-                    </div>
+                  {/* CAMBIO A ENTREGAR O MONTO QUE FALTA */}
+                  <div
+                    id="pos-change-status"
+                    aria-live="polite"
+                    className={`mj-pos-change-box ${
+                      estimatedChangeCents === null || receivedError
+                        ? ''
+                        : estimatedChangeCents < 0
+                          ? 'is-short'
+                          : 'is-ready'
+                    }`}
+                  >
+                    <span className="mj-pos-change-label">
+                      {estimatedChangeCents !== null && !receivedError && estimatedChangeCents < 0
+                        ? 'Faltan'
+                        : 'Cambio a entregar'}
+                    </span>
+                    <span className="mj-pos-change-value">
+                      {estimatedChangeCents === null || receivedError
+                        ? '—'
+                        : formatCentsToBolivianos(Math.abs(estimatedChangeCents))}
+                    </span>
                   </div>
 
                   <button
                     ref={confirmBtnRef}
                     type="submit"
-                    className="mj-btn mj-btn-primary mj-btn-block"
-                    style={{ minHeight: 46, fontSize: 15 }}
-                    disabled={
-                      selling ||
-                      saleUncertain ||
-                      hasActiveQrLock ||
-                      qrRecoveryBlocked ||
-                      quoting ||
-                      !quote ||
-                      cart.length === 0 ||
-                      stockShortageLines.length > 0
-                    }
+                    className="mj-btn mj-btn-primary mj-btn-block cb-charge-btn"
+                    disabled={chargeDisabled}
                   >
                     <CashIcon size={19} />
-                    <span>
-                      {selling ? 'Confirmando cobro en servidor...' : 'Confirmar venta en efectivo'}
-                    </span>
+                    <span>{chargeLabel}</span>
                   </button>
+                  {hasQtyErrors && !checkoutBlocked && (
+                    <span className="mj-field-hint">Termina de escribir la cantidad en el carrito para cobrar.</span>
+                  )}
                 </form>
               )}
             </div>
           </div>
+
+          {/* BARRA FIJA EN MÓVIL: TOTAL Y ACCESO AL COBRO */}
+          {cart.length > 0 && (
+            <div className="cb-pos-mobile-bar">
+              <div className="cb-pos-mobile-total">
+                <span>Total</span>
+                <strong>{quote ? formatCentsToBolivianos(quote.total_cents) : 'Calculando…'}</strong>
+              </div>
+              <button
+                type="button"
+                className="mj-btn mj-btn-primary"
+                onClick={focusCheckout}
+                disabled={!quote || saleUncertain}
+              >
+                <CashIcon size={18} />
+                <span>Cobrar</span>
+              </button>
+            </div>
+          )}
         </>
       )}
 
@@ -2558,47 +2787,34 @@ export function PosScreen({
       )}
 
       {previewImage && (
-        <div
-          className="mj-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Vista previa de ${previewImage.name}`}
-          onClick={() => {
-            setPreviewImage(null);
-            skuInputRef.current?.focus();
-          }}
+        <CashierModal
+          label={`Foto de ${previewImage.name}`}
+          onClose={() => setPreviewImage(null)}
+          closeOnBackdrop
         >
-          <div className="mj-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="mj-modal-header">
-              <div>
-                <h2 className="mj-modal-title" style={{ fontSize: 17 }}>
-                  {previewImage.name}
-                </h2>
-                <span className="mj-sku-pill" style={{ marginTop: 4 }}>
-                  {previewImage.sku}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="mj-btn mj-btn-ghost mj-btn-sm"
-                onClick={() => {
-                  setPreviewImage(null);
-                  skuInputRef.current?.focus();
-                }}
-              >
-                Cerrar
-              </button>
+          <div className="mj-modal-header">
+            <div>
+              <h2 className="mj-modal-title" style={{ fontSize: 17 }}>
+                {previewImage.name}
+              </h2>
+              <span className="mj-sku-pill" style={{ marginTop: 4 }}>
+                {previewImage.sku}
+              </span>
             </div>
-
-            <div className="mj-pos-img-preview-stage">
-              <img
-                src={previewImage.url}
-                alt={previewImage.name}
-                referrerPolicy="no-referrer"
-              />
-            </div>
+            <button
+              type="button"
+              className="mj-banner-close cb-modal-close"
+              onClick={() => setPreviewImage(null)}
+              aria-label="Cerrar foto"
+            >
+              <XIcon size={18} />
+            </button>
           </div>
-        </div>
+
+          <div className="mj-pos-img-preview-stage">
+            <img src={previewImage.url} alt={previewImage.name} referrerPolicy="no-referrer" />
+          </div>
+        </CashierModal>
       )}
     </div>
   );

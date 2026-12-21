@@ -1078,3 +1078,66 @@ export function retryAdminQrIncident(
 export function getPosCapabilities(): Promise<{ qr_checkout_enabled: boolean; qr_simulated?: boolean }> {
   return apiRequest('/api/pos-capabilities');
 }
+
+// ============================================================================
+// Administración — contraseñas y cierre forzado de caja (contrato QA §4 y §5)
+// ============================================================================
+
+export function resetAdminUserPassword(userId: number, password: string): Promise<void> {
+  return apiRequest<void>(`/api/admin/users/${userId}/password`, {
+    method: 'PUT',
+    body: { password },
+  });
+}
+
+export function forceCloseRegisterSession(
+  sessionId: number,
+  countedCents: number,
+  reason: string,
+  idempotencyKey: string,
+): Promise<IdempotentResult<CloseRegisterSessionResponse>> {
+  return apiRequestWithMeta<CloseRegisterSessionResponse>(
+    `/api/admin/register-sessions/${sessionId}/force-close`,
+    {
+      method: 'POST',
+      idempotencyKey,
+      body: { counted_cents: countedCents, reason },
+    },
+  );
+}
+
+/** Movimiento de inventario con Idempotency-Key (contrato §6): misma clave al reintentar el mismo envío. */
+export function createProductInventoryMovementIdempotent(
+  branchId: number,
+  productId: number,
+  payload: CreateInventoryMovementPayload,
+  idempotencyKey: string,
+): Promise<ProductBranchStock> {
+  return apiRequest<ProductBranchStock>(
+    `/api/branches/${branchId}/stocks/${productId}/movements`,
+    {
+      method: 'POST',
+      body: payload,
+      idempotencyKey,
+    },
+  );
+}
+
+// ============================================================================
+// Caja — cierre con justificación de diferencia (contrato §3)
+// ============================================================================
+
+/** Cierre de caja con `difference_note` (obligatoria cuando lo contado ≠ esperado). */
+export function closeRegisterSessionWithNote(
+  sessionId: number,
+  countedCents: number,
+  differenceNote: string | null,
+  idempotencyKey: string,
+): Promise<IdempotentResult<CloseRegisterSessionResponse>> {
+  const body: { counted_cents: number; difference_note?: string } = { counted_cents: countedCents };
+  if (differenceNote) body.difference_note = differenceNote;
+  return apiRequestWithMeta<CloseRegisterSessionResponse>(
+    `/api/register-sessions/${sessionId}/close`,
+    { method: 'POST', idempotencyKey, body },
+  );
+}

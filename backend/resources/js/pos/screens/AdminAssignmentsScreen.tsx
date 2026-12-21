@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assignUserBranches, listAdminBranches, listAdminUsers } from '../api/client';
 import { ApiError } from '../api/errors';
 import { FeedbackBanner } from '../components/FeedbackBanner';
-import { BranchIcon, RefreshIcon } from '../components/Icons';
+import { BranchIcon, ChevronLeftIcon, RefreshIcon } from '../components/Icons';
+import { confirmDiscard } from '../hooks/useDialog';
 import type { AdminUser, Branch } from '../types/api';
+import { setNavigationGuard } from '../utils/navigationGuard';
 
 interface AdminAssignmentsScreenProps {
   initialUserId: number | null;
+  /** Vuelve a Usuarios, desde donde se abre esta pantalla. */
+  onBack?: () => void;
 }
 
-export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreenProps) {
+export function AdminAssignmentsScreen({ initialUserId, onBack }: AdminAssignmentsScreenProps) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(initialUserId);
@@ -25,15 +29,12 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [usersList, branchesList] = await Promise.all([
-        listAdminUsers(),
-        listAdminBranches(),
-      ]);
+      const [usersList, branchesList] = await Promise.all([listAdminUsers(), listAdminBranches()]);
       setUsers(usersList);
       setBranches(branchesList);
 
       setSelectedUserId((prevId) => {
-        const targetId = initialUserId ?? prevId ?? usersList[0]?.id ?? null;
+        const targetId = prevId ?? initialUserId ?? usersList[0]?.id ?? null;
         const found = usersList.find((u) => u.id === targetId) ?? usersList[0] ?? null;
         setDraftBranchIds(found ? [...found.branch_ids] : []);
         return found ? found.id : null;
@@ -53,13 +54,16 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
     void loadData();
   }, [loadData]);
 
+  // Aplica la persona pedida desde Usuarios una sola vez por cambio de initialUserId, no tras cada guardado.
+  const appliedInitialRef = useRef<number | null>(null);
   useEffect(() => {
-    if (initialUserId !== null && users.length > 0) {
-      const target = users.find((u) => u.id === initialUserId);
-      if (target) {
-        setSelectedUserId(target.id);
-        setDraftBranchIds([...target.branch_ids]);
-      }
+    if (initialUserId === null || users.length === 0 || appliedInitialRef.current === initialUserId)
+      return;
+    const target = users.find((u) => u.id === initialUserId);
+    if (target) {
+      appliedInitialRef.current = initialUserId;
+      setSelectedUserId(target.id);
+      setDraftBranchIds([...target.branch_ids]);
     }
   }, [initialUserId, users]);
 
@@ -84,7 +88,26 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
     return orig.some((val, idx) => val !== curr[idx]);
   }, [selectedUser, draftBranchIds]);
 
+  useEffect(() => {
+    setNavigationGuard(
+      'admin-assignments',
+      hasChanges ? 'Tienes cambios de sucursales sin guardar. ¿Salir y descartarlos?' : null,
+    );
+    return () => setNavigationGuard('admin-assignments', null);
+  }, [hasChanges]);
+
   function handleSelectUser(u: AdminUser) {
+    if (u.id === selectedUserId) return;
+    if (
+      hasChanges &&
+      selectedUser &&
+      !confirmDiscard(
+        true,
+        `No guardaste los cambios de ${selectedUser.name}. ¿Descartarlos y pasar a ${u.name}?`,
+      )
+    ) {
+      return;
+    }
     setSelectedUserId(u.id);
     setDraftBranchIds([...u.branch_ids]);
     setErrorMsg(null);
@@ -106,6 +129,14 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
   }
 
   function clearAllBranches() {
+    if (
+      selectedUser &&
+      !window.confirm(
+        `¿Quitar todas las sucursales a ${selectedUser.name}? No podrá abrir caja hasta que le asignes una. El cambio se aplica al guardar.`,
+      )
+    ) {
+      return;
+    }
     setSuccessMsg(null);
     setErrorMsg(null);
     setDraftBranchIds([]);
@@ -122,8 +153,11 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
       const updated = await assignUserBranches(selectedUser.id, sortedUnique);
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
       setDraftBranchIds([...updated.branch_ids]);
+      const n = updated.branch_ids.length;
       setSuccessMsg(
-        `Sucursales actualizadas para ${updated.name} (${updated.branch_ids.length} asignadas).`,
+        n === 0
+          ? `${updated.name} ya no tiene sucursales asignadas.`
+          : `Sucursales de ${updated.name} guardadas: ${n} ${n === 1 ? 'asignada' : 'asignadas'}.`,
       );
     } catch (err) {
       if (err instanceof ApiError) {
@@ -140,11 +174,16 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
     <div>
       <div className="mj-page-header">
         <div>
-          <div className="mj-page-eyebrow">Administración · Accesos por tienda</div>
-          <h1 className="mj-page-title">Asignación de sucursales a usuarios</h1>
+          {onBack && (
+            <button type="button" className="mj-back-link" onClick={onBack}>
+              <ChevronLeftIcon size={16} />
+              <span>Usuarios</span>
+            </button>
+          )}
+          <h1 className="mj-page-title">Asignación de sucursales</h1>
           <p className="mj-page-subtitle">
-            Selecciona un usuario y define en qué sucursales está autorizado para consultar y abrir
-            cajas. Incluso los administradores requieren asignación explícita para operar caja.
+            Elige una persona y marca sus sucursales. Las cajeras venden en ellas; administración ve
+            sus ventas, cajas e inventario.
           </p>
         </div>
 
@@ -152,7 +191,10 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm"
-            onClick={() => void loadData()}
+            onClick={() => {
+              if (!confirmDiscard(hasChanges)) return;
+              void loadData();
+            }}
             disabled={loading}
           >
             <RefreshIcon />
@@ -173,13 +215,14 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
         <div className="mj-assignment-layout">
           <div className="mj-card">
             <h2 className="mj-card-title" style={{ marginBottom: 12 }}>
-              1. Elegir persona
+              Persona
             </h2>
             <input
               type="search"
               className="mj-input"
               style={{ marginBottom: 12 }}
-              placeholder="Filtrar por nombre o correo..."
+              placeholder="Buscar por nombre o correo"
+              maxLength={255}
               aria-label="Filtrar usuario"
               value={userSearch}
               onChange={(e) => setUserSearch(e.target.value)}
@@ -210,19 +253,36 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
                       >
                         {u.name}
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                        {u.role === 'admin' ? 'Admin' : 'Cajera'} ·{' '}
-                        {u.active ? 'Activo' : 'Inactivo'}
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--mj-ink-muted)',
+                        }}
+                      >
+                        {u.role === 'admin' ? 'Administrador' : 'Cajera'}
+                        {!u.active && ' · Inactivo'}
                       </div>
                     </div>
-                    <span className="mj-badge mj-badge-purple">{u.branch_ids.length}</span>
+                    <span
+                      className={`mj-badge ${u.branch_ids.length === 0 ? 'mj-badge-warning' : 'mj-badge-neutral'}`}
+                      title={`${u.branch_ids.length} ${u.branch_ids.length === 1 ? 'sucursal' : 'sucursales'}`}
+                    >
+                      <BranchIcon size={13} />
+                      {u.branch_ids.length}
+                    </span>
                   </button>
                 );
               })}
 
               {filteredUsers.length === 0 && (
-                <p style={{ fontSize: 13, color: 'var(--mj-ink-muted)', textAlign: 'center' }}>
-                  Sin coincidencias.
+                <p
+                  style={{
+                    fontSize: 13,
+                    color: 'var(--mj-ink-muted)',
+                    textAlign: 'center',
+                  }}
+                >
+                  Nadie coincide con la búsqueda.
                 </p>
               )}
             </div>
@@ -238,23 +298,35 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
               <>
                 <div className="mj-card-header">
                   <div>
-                    <h2 className="mj-card-title">2. Sucursales de {selectedUser.name}</h2>
-                    <div style={{ fontSize: 13, color: 'var(--mj-ink-secondary)', marginTop: 2 }}>
+                    <h2 className="mj-card-title">Sucursales de {selectedUser.name}</h2>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: 'var(--mj-ink-secondary)',
+                        marginTop: 2,
+                      }}
+                    >
                       {selectedUser.email} ·{' '}
                       <span
                         className={`mj-badge ${
-                          selectedUser.role === 'admin' ? 'mj-badge-purple' : 'mj-badge-pink'
+                          selectedUser.role === 'admin' ? 'mj-badge-info' : 'mj-badge-neutral'
                         }`}
                       >
                         {selectedUser.role === 'admin' ? 'Administrador' : 'Cajera'}
                       </span>{' '}
                       {!selectedUser.active && (
-                        <span className="mj-badge mj-badge-red">Cuenta inactiva</span>
+                        <span className="mj-badge mj-badge-danger">Cuenta inactiva</span>
                       )}
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                    }}
+                  >
                     <button
                       type="button"
                       className="mj-btn mj-btn-ghost mj-btn-sm"
@@ -278,7 +350,9 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
                   <div className="mj-empty-state">
                     <BranchIcon size={28} />
                     <h3>Aún no hay sucursales registradas</h3>
-                    <p>Crea primero una sucursal en el módulo de Sucursales para poder asignarla.</p>
+                    <p>
+                      Crea primero una sucursal en el módulo de Sucursales para poder asignarla.
+                    </p>
                   </div>
                 ) : (
                   <div className="mj-branch-check-grid">
@@ -296,11 +370,25 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
                             disabled={saving}
                           />
                           <div>
-                            <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
+                            <div
+                              style={{
+                                fontWeight: 800,
+                                color: 'var(--mj-ink)',
+                              }}
+                            >
                               {branch.name}
                             </div>
-                            <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                              ID #{branch.id} · {checked ? 'Autorizada' : 'Sin acceso'}
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: 'var(--mj-ink-muted)',
+                              }}
+                            >
+                              {checked
+                                ? selectedUser?.role === 'admin'
+                                  ? 'Ve ventas, cajas e inventario'
+                                  : 'Puede vender aquí'
+                                : 'Sin acceso'}
                             </div>
                           </div>
                         </label>
@@ -320,15 +408,23 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
                     borderTop: '1px solid var(--mj-border)',
                   }}
                 >
-                  <div style={{ fontSize: 13, color: 'var(--mj-ink-secondary)' }}>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: 'var(--mj-ink-secondary)',
+                    }}
+                  >
                     {hasChanges ? (
-                      <strong style={{ color: 'var(--mj-purple)' }}>
-                        ● Tienes cambios pendientes por guardar ({draftBranchIds.length}{' '}
-                        seleccionadas)
+                      <strong className="mj-status-line mj-people-pending">
+                        <span className="mj-dot" aria-hidden="true" />
+                        Cambios sin guardar · {draftBranchIds.length}{' '}
+                        {draftBranchIds.length === 1 ? 'seleccionada' : 'seleccionadas'}
                       </strong>
                     ) : (
                       <span>
-                        Asignación al día ({selectedUser.branch_ids.length} sucursales activas)
+                        {selectedUser.branch_ids.length === 0
+                          ? 'Sin sucursales asignadas'
+                          : `${selectedUser.branch_ids.length} ${selectedUser.branch_ids.length === 1 ? 'sucursal asignada' : 'sucursales asignadas'}`}
                       </span>
                     )}
                   </div>
@@ -356,8 +452,7 @@ export function AdminAssignmentsScreen({ initialUserId }: AdminAssignmentsScreen
                 </div>
 
                 <p className="mj-field-hint" style={{ marginTop: 12, marginBottom: 0 }}>
-                  Regla de integridad: el backend impide retirar una sucursal en la que el usuario
-                  mantenga una sesión de caja abierta.
+                  No se puede quitar una sucursal donde la persona tiene una caja abierta.
                 </p>
               </>
             )}

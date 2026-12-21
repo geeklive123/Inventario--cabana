@@ -1,0 +1,23 @@
+@startuml c1-contexto
+!include <C4/C4_Context>
+!include _estilo.puml
+
+title Nivel 1 · Contexto del sistema — Importadora Cabana
+
+Person(cajera, "Cajera", "Abre su caja, vende por SKU, cobra en efectivo o QR y cierra su turno")
+Person(admin, "Administrador", "Supervisa ventas y cajas, gestiona productos, inventario, usuarios y sucursales")
+
+System(cabana, "Sistema POS e inventario Cabana", "Ventas mayoristas y minoristas de juguetes, cajas, stock por sucursal y reportes")
+
+System_Ext(banco, "Banco Económico", "Genera y confirma pagos QR", $tags="pendiente")
+System_Ext(impresora, "Impresoras térmicas", "Una por computadora de caja; ticket de cliente", $tags="pendiente")
+System_Ext(legado, "Catálogo actual (Apps Script)", "Planilla de Google con productos, precios y stock por sucursal")
+
+Rel(cajera, cabana, "Vende y gestiona su turno", "Navegador")
+Rel(admin, cabana, "Administra y revisa reportes", "Navegador")
+Rel(cabana, banco, "Emite y consulta QR", "HTTPS · bloqueado fuera de pruebas", $tags="pendiente")
+Rel(cabana, impresora, "Imprime ticket por venta", "Agente local · solo piloto", $tags="pendiente")
+Rel(legado, cabana, "Exporta catálogo (Excel)", "Importación revisada, sin confirmar")
+
+SHOW_LEGEND()
+@enduml

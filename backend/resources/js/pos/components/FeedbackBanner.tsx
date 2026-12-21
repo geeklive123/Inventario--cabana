@@ -1,3 +1,4 @@
+import { XIcon } from './CashierIcons';
 import { AlertIcon, CheckCircleIcon } from './Icons';
 
 export interface FeedbackBannerProps {
@@ -17,7 +18,7 @@ export function FeedbackBanner({ kind, message, onDismiss }: FeedbackBannerProps
     >
       <div className="mj-banner-body">
         {kind === 'success' ? <CheckCircleIcon /> : <AlertIcon />}
-        <span>{message}</span>
+        <span className="mj-banner-text">{message}</span>
       </div>
       {onDismiss && (
         <button
@@ -26,7 +27,7 @@ export function FeedbackBanner({ kind, message, onDismiss }: FeedbackBannerProps
           onClick={onDismiss}
           aria-label="Cerrar aviso"
         >
-          ✕
+          <XIcon size={16} />
         </button>
       )}
     </div>

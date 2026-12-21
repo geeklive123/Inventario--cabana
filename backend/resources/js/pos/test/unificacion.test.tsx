@@ -39,6 +39,6 @@ describe('Sucursal y caja en Laravel integrado', () => {
   it('sin asignaciones solicita intervención del administrador', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json([])));
     render(<WorkstationScreen user={user} workstation={null} onSelectWorkstation={vi.fn()} onNavigate={vi.fn()} />);
-    expect(await screen.findByText('Sin sucursales asignadas para operar caja')).toBeInTheDocument();
+    expect(await screen.findByText('No tienes una sucursal asignada')).toBeInTheDocument();
   });
 });

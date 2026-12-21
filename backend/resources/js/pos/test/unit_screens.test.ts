@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import type { AppScreen } from '../types/api';
+import { navOwner, normalizeScreen } from '../utils/screens';
+
+describe('normalizeScreen — qué pantalla ve cada rol', () => {
+  it('«Mi caja» ya no existe: siempre lleva a Vender (o al Panel para administración)', () => {
+    expect(normalizeScreen('workstation', 'cashier')).toBe('pos');
+    expect(normalizeScreen('workstation', 'admin')).toBe('dashboard');
+  });
+
+  it('la cajera empieza en Vender y no tiene Panel ni Reportes', () => {
+    expect(normalizeScreen('dashboard', 'cashier')).toBe('pos');
+    expect(normalizeScreen('admin-reports', 'cashier')).toBe('catalog-products');
+  });
+
+  it('la cajera conserva sus pantallas de trabajo', () => {
+    const own: AppScreen[] = ['pos', 'cash-sessions', 'catalog-products', 'inventory'];
+    for (const screen of own) expect(normalizeScreen(screen, 'cashier')).toBe(screen);
+  });
+
+  it('administración no vende ni tiene turno de caja', () => {
+    expect(normalizeScreen('pos', 'admin')).toBe('dashboard');
+    expect(normalizeScreen('cash-sessions', 'admin')).toBe('admin-reports');
+  });
+
+  it('administración puede llegar a Vender solo para resolver un cobro pendiente', () => {
+    expect(normalizeScreen('pos', 'admin', true)).toBe('pos');
+    expect(normalizeScreen('workstation', 'admin', true)).toBe('pos');
+  });
+
+  it('administración conserva sus pantallas propias', () => {
+    const own: AppScreen[] = [
+      'dashboard',
+      'inventory',
+      'admin-reports',
+      'admin-products',
+      'admin-users',
+      'admin-assignments',
+      'admin-branches',
+      'admin-registers',
+      'catalog-products',
+    ];
+    for (const screen of own) expect(normalizeScreen(screen, 'admin')).toBe(screen);
+  });
+});
+
+describe('navOwner — qué entrada del menú se marca', () => {
+  it('las pantallas que se abren desde otra marcan la de origen', () => {
+    expect(navOwner('admin-registers', true)).toBe('admin-branches');
+    expect(navOwner('admin-assignments', true)).toBe('admin-users');
+    expect(navOwner('workstation', false)).toBe('pos');
+  });
+
+  it('el stock de un producto pertenece a Productos para la cajera y a Inventario para administración', () => {
+    expect(navOwner('inventory', false)).toBe('catalog-products');
+    expect(navOwner('inventory', true)).toBe('inventory');
+  });
+
+  it('«Precios y stock por sucursal» se abre desde Productos en administración', () => {
+    expect(navOwner('catalog-products', true)).toBe('admin-products');
+    expect(navOwner('catalog-products', false)).toBe('catalog-products');
+  });
+
+  it('el resto de pantallas se marcan a sí mismas', () => {
+    expect(navOwner('dashboard', true)).toBe('dashboard');
+    expect(navOwner('cash-sessions', false)).toBe('cash-sessions');
+  });
+});

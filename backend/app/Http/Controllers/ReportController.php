@@ -20,9 +20,11 @@ class ReportController extends Controller
 
     private function params(Request $request, array $extra = []): array
     {
+        // Primero el tipo: after_or_equal compara con "from" y fallaría (500) si llega una lista.
+        $request->validate(['from'=>'bail|required|string|date_format:Y-m-d', 'to'=>'bail|required|string|date_format:Y-m-d']);
         $data = $request->validate(array_merge([
-            'from'=>'required|date_format:Y-m-d', 'to'=>'required|date_format:Y-m-d|after_or_equal:from',
-            'page'=>'sometimes|integer|min:1', 'per_page'=>'sometimes|integer|min:1|max:100',
+            'from'=>'bail|required|string|date_format:Y-m-d', 'to'=>'bail|required|string|date_format:Y-m-d|after_or_equal:from',
+            'page'=>'sometimes|integer|min:1|max:10000', 'per_page'=>'sometimes|integer|min:1|max:100',
         ], $extra));
         $calendarStart = CarbonImmutable::createFromFormat('!Y-m-d', $data['from'], 'UTC');
         $calendarEnd = CarbonImmutable::createFromFormat('!Y-m-d', $data['to'], 'UTC')->addDay();

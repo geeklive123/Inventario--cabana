@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   getCatalogImportPreview,
   getCatalogImportRowDetail,
@@ -41,6 +41,112 @@ import type {
 } from '../types/api';
 import { isDevelopmentEnvironment } from '../utils/env';
 import { formatCentsToBolivianos } from '../utils/money';
+import { formatServerDateTime } from '../utils/datetime';
+import { confirmDiscard, useDialog } from '../hooks/useDialog';
+
+function CloseIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
+function CheckIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+function ClassificationBadge({ classification }: { classification: ImportRowClassification }) {
+  if (classification === 'new') {
+    return (
+      <span className="mj-badge mj-badge-info">
+        <span className="mj-dot" aria-hidden="true" />
+        Nuevo
+      </span>
+    );
+  }
+  if (classification === 'exact_match') {
+    return (
+      <span className="mj-badge mj-badge-success">
+        <CheckIcon />
+        Coincidencia exacta
+      </span>
+    );
+  }
+  return (
+    <span className="mj-badge mj-badge-danger">
+      <AlertIcon size={13} />
+      Conflicto
+    </span>
+  );
+}
+
+function IssueLine({ tone, children }: { tone: 'danger' | 'warning' | 'muted'; children: ReactNode }) {
+  return (
+    <div className={`mj-import-issue is-${tone}`}>
+      {tone === 'warning' ? (
+        <AlertIcon size={13} />
+      ) : (
+        <span className="mj-dot" aria-hidden="true" />
+      )}
+      <span>{children}</span>
+    </div>
+  );
+}
+
+interface ImportRowDialogProps {
+  labelledBy: string;
+  dirty: boolean;
+  busy: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+function ImportRowDialog({ labelledBy, dirty, busy, onClose, children }: ImportRowDialogProps) {
+  const ref = useDialog<HTMLDivElement>({
+    onClose,
+    busy,
+    dirty,
+    dirtyMessage: 'Escribiste una nota sin registrar la propuesta. ¿Cerrar y descartarla?',
+  });
+  return (
+    <div className="mj-modal-overlay">
+      <div
+        className="mj-modal mj-modal-xl"
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelledBy}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 interface AdminCatalogImportScreenProps {
   user: MeResponse;
@@ -49,10 +155,10 @@ interface AdminCatalogImportScreenProps {
 }
 
 const ISSUE_LABELS: Record<string, string> = {
-  colision_colacion_catalogo: 'Colisión de colación con SKU del catálogo',
+  colision_colacion_catalogo: 'SKU igual a otro del catálogo salvo mayúsculas o acentos',
   posible_conflicto_espacios_catalogo: 'Posible diferencia de espacios con catálogo',
   sku_duplicado_origen: 'SKU duplicado en el archivo origen',
-  colision_colacion_origen: 'Colisión de colación dentro del archivo origen',
+  colision_colacion_origen: 'SKU repetido en el Excel salvo mayúsculas o acentos',
   posible_conflicto_espacios_origen: 'Conflicto de espacios dentro del origen',
   sku_no_texto_o_formula: 'SKU numérico o con fórmula (riesgo de ceros)',
   sku_no_texto_o_formula_revisar_ceros: 'SKU no almacenado como texto (revisar ceros)',
@@ -116,7 +222,7 @@ function formatIssueCode(code: string): string {
 
 function formatRelationLabel(relation: ImportMatchRelation): string {
   if (relation === 'exact') return 'SKU idéntico';
-  if (relation === 'collation') return 'Equivalente por colación';
+  if (relation === 'collation') return 'Igual salvo mayúsculas o acentos';
   return 'Posible diferencia de espacios';
 }
 
@@ -124,20 +230,6 @@ function shortHash(hash: string | null | undefined): string {
   if (!hash) return 'sin-hash';
   if (hash.length <= 18) return hash;
   return `${hash.slice(0, 12)}…${hash.slice(-6)}`;
-}
-
-function formatDateTime(value: string): string {
-  if (!value) return '—';
-  const normalized = value.includes('T') ? value : value.replace(' ', 'T');
-  const d = new Date(normalized);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('es-BO', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 }
 
 function hasEdgeSpaces(sku: string): boolean {
@@ -158,7 +250,7 @@ export function AdminCatalogImportScreen({
   );
   const [simulationReason, setSimulationReason] = useState<string | null>(
     effectiveForceSimulation
-      ? 'Vista previa de desarrollo abierta sin conexión al servidor.'
+      ? 'No hay conexión con el servidor.'
       : null,
   );
 
@@ -348,11 +440,8 @@ export function AdminCatalogImportScreen({
         return;
       }
 
-      // Solo en entorno de desarrollo: activar simulación claramente identificada si el backend temporal está detenido
-      const reason =
-        err instanceof ApiError
-          ? `Backend temporal no disponible (${err.status || 'sin conexión'}): se cargaron datos simulados identificados (solo desarrollo).`
-          : 'No se pudo contactar al backend temporal: se cargaron datos simulados identificados (solo desarrollo).';
+      // Solo en entorno de desarrollo: mostrar datos de ejemplo identificados si el servidor no responde.
+      const reason = 'No se pudo conectar con el servidor.';
       loadSimulatedView('', '', '', 1, 25, simProposalsByRow, reason);
     }
   }, [effectiveForceSimulation, fetchLivePreview, loadSimulatedView, simProposalsByRow]);
@@ -396,8 +485,8 @@ export function AdminCatalogImportScreen({
       const staged = await stageCatalogImport();
       setSuccessMsg(
         staged.reused
-          ? `Lote #${staged.id} verificado y reutilizado (${staged.rows} filas comprobadas sin modificar productos ni stock).`
-          : `Lote #${staged.id} preparado con ${staged.rows} filas para revisión.`,
+          ? `El lote ya estaba verificado: ${staged.rows} ${staged.rows === 1 ? 'fila' : 'filas'}, sin cambios en productos ni stock.`
+          : `Lote preparado con ${staged.rows} ${staged.rows === 1 ? 'fila' : 'filas'} para revisar.`,
       );
       await initializeScreen();
     } catch (err) {
@@ -465,14 +554,12 @@ export function AdminCatalogImportScreen({
     if (propQuantityMode === 'known') {
       const trimmedQty = propQuantityInput.trim();
       if (!/^\d+$/.test(trimmedQty)) {
-        setPropError(
-          'Ingresa una cantidad entera no negativa (0 o más) o marca «Cantidad desconocida».',
-        );
+        setPropError('Escribe una cantidad en números enteros (0 o más) o elige «Desconocida».');
         return;
       }
       const parsed = Number.parseInt(trimmedQty, 10);
       if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 4_294_967_295) {
-        setPropError('La cantidad propuesta está fuera del rango permitido (0 a 4,294,967,295).');
+        setPropError('La cantidad es demasiado grande.');
         return;
       }
       quantityUnits = parsed;
@@ -487,7 +574,7 @@ export function AdminCatalogImportScreen({
           branch_id: propBranchId,
           user_id: user.id,
           quantity_units: quantityUnits,
-          note: `${trimmedNote} [SIMULADO]`,
+          note: `${trimmedNote} (ejemplo)`,
           created_at: new Date().toISOString(),
         };
         const updatedMap = {
@@ -506,9 +593,7 @@ export function AdminCatalogImportScreen({
           updatedMap,
         );
         setPropNote('');
-        setPropSuccess(
-          'Propuesta simulada registrada en memoria local (estado: pending_review, sin tocar base de datos).',
-        );
+        setPropSuccess('Propuesta de ejemplo registrada. No se guarda en el sistema.');
       } else if (selectedImportId !== null) {
         const res = await saveCatalogImportStockProposal(
           selectedImportId,
@@ -522,8 +607,8 @@ export function AdminCatalogImportScreen({
         setPropNote('');
         setPropSuccess(
           res.reused
-            ? `Propuesta #${res.id} idéntica reutilizada (estado: pendiente de revisión).`
-            : `Propuesta #${res.id} registrada como pendiente de revisión (no modifica stocks).`,
+            ? 'Esa misma propuesta ya estaba registrada. Sigue pendiente de revisión.'
+            : 'Propuesta registrada. Queda pendiente de revisión y no cambia el stock.',
         );
         const detail = await getCatalogImportRowDetail(selectedImportId, inspectedRow.id);
         setInspectedRow(detail.row);
@@ -564,9 +649,7 @@ export function AdminCatalogImportScreen({
       setReports(res.data);
     } catch (err) {
       if (err instanceof ApiError && err.status === 503) {
-        setReportsNote503(
-          `${err.message} (Pendiente en MySQL local hasta recuperar la instancia; no ejecutar migraciones mientras tanto).`,
-        );
+        setReportsNote503(err.message);
       } else if (err instanceof ApiError) {
         setErrorMsg(err.message);
       }
@@ -594,13 +677,13 @@ export function AdminCatalogImportScreen({
         setSimReports(nextList);
         setReports(nextList);
         setReportsOpen(true);
-        setSuccessMsg('Reporte simulado de vista previa generado en memoria local.');
+        setSuccessMsg('Reporte de ejemplo generado. No se guarda en el sistema.');
       } else if (selectedImportId !== null) {
         const saved = await saveCatalogImportReport(selectedImportId);
         setSuccessMsg(
           saved.reused
-            ? `Reporte de vista previa #${saved.id} reutilizado (mismas huellas SHA-256).`
-            : `Reporte de vista previa #${saved.id} registrado (no aprueba ni importa productos).`,
+            ? 'Este reporte ya estaba guardado: los datos no cambiaron.'
+            : 'Reporte guardado. No aprueba ni importa productos.',
         );
         const res = await listCatalogImportReports(selectedImportId, 1, 15);
         setReports(res.data);
@@ -609,15 +692,26 @@ export function AdminCatalogImportScreen({
     } catch (err) {
       if (err instanceof ApiError && err.status === 503) {
         setReportsOpen(true);
-        setReportsNote503(
-          `${err.message} Las rutas de reportes permanecerán en 503 hasta aplicar la migración aditiva tras la recuperación.`,
-        );
+        setReportsNote503(err.message);
       } else if (err instanceof ApiError) {
         setErrorMsg(err.message);
       }
     } finally {
       setSavingReport(false);
     }
+  }
+
+  function closeRowDetail() {
+    if (propSaving) return;
+    if (!confirmDiscard(propNote.trim() !== '', 'Escribiste una nota sin registrar la propuesta. ¿Cerrar y descartarla?')) {
+      return;
+    }
+    closeRowDetailNow();
+  }
+
+  function closeRowDetailNow() {
+    setPropNote('');
+    setInspectedRow(null);
   }
 
   // Última propuesta vigente por sucursal para la fila inspeccionada
@@ -633,14 +727,13 @@ export function AdminCatalogImportScreen({
   }, [inspectedRow]);
 
   return (
-    <div>
+    <div className="mj-import-page">
       <div className="mj-page-header">
         <div>
-          <div className="mj-page-eyebrow">Administración · Sprint 05</div>
-          <h1 className="mj-page-title">Vista previa y conciliación de migración</h1>
+          <h1 className="mj-page-title">Migración de catálogo</h1>
           <p className="mj-page-subtitle">
-            Revisa productos nuevos, coincidencias exactas, conflictos de SKU/colación, precios,
-            presentaciones e incidencias de stock por sucursal sin alterar el catálogo activo.
+            Compara el Excel con el catálogo antes de importar. Nada de esta pantalla cambia
+            productos ni stock.
           </p>
         </div>
 
@@ -651,7 +744,7 @@ export function AdminCatalogImportScreen({
               className="mj-btn mj-btn-ghost mj-btn-sm"
               onClick={onExitOfflinePreview}
             >
-              Volver a Inicio de sesión
+              Volver al inicio de sesión
             </button>
           )}
 
@@ -668,16 +761,14 @@ export function AdminCatalogImportScreen({
                     1,
                     perPage,
                     simProposalsByRow,
-                    'Modo simulado de desarrollo activado manualmente para inspeccionar ejemplos de coincidencias y conflictos.',
+                    '',
                   );
                 } else {
                   void initializeScreen();
                 }
               }}
             >
-              {dataSource === 'live'
-                ? 'Ver lote simulado (solo dev)'
-                : 'Intentar conectar con API local'}
+              {dataSource === 'live' ? 'Ver datos de ejemplo' : 'Volver a datos reales'}
             </button>
           )}
 
@@ -700,14 +791,11 @@ export function AdminCatalogImportScreen({
         <div className="mj-sim-banner" role="status" aria-label="Aviso de datos simulados">
           <div className="mj-sim-banner-title">
             <AlertIcon size={20} />
-            <span>MODO DE DATOS SIMULADOS CLARAMENTE IDENTIFICADO (SOLO DESARROLLO)</span>
+            <span>Estás viendo datos de ejemplo</span>
           </div>
           <div style={{ fontSize: 13.5 }}>
             {simulationReason ? `${simulationReason} ` : ''}
-            Esta vista muestra filas ficticias representativas del contrato del Sprint 05 (nuevos,
-            coincidencias, conflictos de colación/precios/presentaciones e incidencias de stock)
-            exclusivamente para desarrollo local, sin conectar con MariaDB/XAMPP ni escribir en
-            disco. No se habilita en compilaciones de producción.
+            Las filas son ficticias y nada de lo que hagas aquí se guarda.
           </div>
         </div>
       )}
@@ -715,7 +803,7 @@ export function AdminCatalogImportScreen({
       {/* BLOQUEO PERMANENTE DE CONFIRMACIÓN DE LOS 814 PRODUCTOS */}
       <div className="mj-lock-banner" role="region" aria-label="Estado de confirmación bloqueada">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className="mj-badge mj-badge-red">
+          <span className="mj-badge mj-badge-danger">
             <LockIcon size={14} /> Confirmación bloqueada
           </span>
           <span>
@@ -729,10 +817,10 @@ export function AdminCatalogImportScreen({
           className="mj-btn mj-btn-primary mj-btn-sm"
           disabled
           aria-disabled="true"
-          title="La confirmación de carga al catálogo está deshabilitada (409 en backend)"
+          title="Disponible cuando el stock por sucursal esté conciliado"
         >
           <LockIcon size={15} />
-          <span>Confirmar importación de 814 productos (Deshabilitado)</span>
+          <span>Confirmar importación de 814 productos</span>
         </button>
       </div>
 
@@ -748,10 +836,7 @@ export function AdminCatalogImportScreen({
         <div className="mj-card mj-empty-state">
           <ImportReviewIcon size={30} />
           <h3>No hay lotes verificados disponibles</h3>
-          <p>
-            Prepara el lote desde la fuente configurada en el servidor o utiliza el lote simulado
-            demostrativo para revisar la interfaz de conciliación.
-          </p>
+          <p>Toca «Verificar lote fuente» para preparar el Excel y revisarlo aquí.</p>
         </div>
       ) : (
         <>
@@ -768,30 +853,20 @@ export function AdminCatalogImportScreen({
             >
               <div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                  <span className="mj-badge mj-badge-purple">Lote #{preview.batch.id}</span>
                   <strong style={{ fontSize: 14.5 }}>{preview.batch.source_name}</strong>
-                  <span
-                    className={`mj-badge ${
-                      preview.collation.verified ? 'mj-badge-teal' : 'mj-badge-gold'
-                    }`}
-                  >
-                    Colación: {preview.collation.name} (
-                    {preview.collation.verified
-                      ? 'verificada en motor real'
-                      : 'no verificada para aprobar'}
-                    )
-                  </span>
+                  {!preview.collation.verified && (
+                    <span className="mj-badge mj-badge-warning">
+                      <AlertIcon size={13} />
+                      Comparación de SKU sin verificar
+                    </span>
+                  )}
                 </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: 12,
-                    marginTop: 8,
-                    fontSize: 12,
-                    color: 'var(--mj-ink-secondary)',
-                  }}
-                >
+                <details className="mj-import-tech">
+                  <summary>Datos técnicos del lote</summary>
+                  <div className="mj-import-tech-body">
+                  <span>
+                    Comparación de texto: <code className="mj-hash-code">{preview.collation.name}</code>
+                  </span>
                   <span title={preview.batch.source_sha256 ?? ''}>
                     Excel SHA-256:{' '}
                     <code className="mj-hash-code">{shortHash(preview.batch.source_sha256)}</code>
@@ -808,7 +883,8 @@ export function AdminCatalogImportScreen({
                     Resultado SHA-256:{' '}
                     <code className="mj-hash-code">{shortHash(preview.result_sha256)}</code>
                   </span>
-                </div>
+                  </div>
+                </details>
               </div>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -837,7 +913,7 @@ export function AdminCatalogImportScreen({
                         value={b.id}
                         disabled={!b.source_sha256 || !b.staging_sha256}
                       >
-                        Lote #{b.id} — {b.source_name}
+                        {b.source_name} · {formatServerDateTime(b.created_at)}
                       </option>
                     ))}
                   </select>
@@ -870,7 +946,7 @@ export function AdminCatalogImportScreen({
                 }}
               >
                 <h3 className="mj-card-title" style={{ fontSize: 15.5, marginBottom: 8 }}>
-                  Reportes inmutables de resumen y huellas (no equivalen a aprobación)
+                  Reportes guardados
                 </h3>
                 {reportsNote503 ? (
                   <FeedbackBanner kind="warning" message={reportsNote503} />
@@ -880,33 +956,33 @@ export function AdminCatalogImportScreen({
                   </p>
                 ) : (
                   <div className="mj-table-wrap">
-                    <table className="mj-table">
+                    <table className="mj-table mj-stack-table">
                       <thead>
                         <tr>
-                          <th>Reporte / Fecha</th>
-                          <th>Colación</th>
-                          <th>Resumen (Nuevos / Exactos / Conflictos)</th>
-                          <th>Huellas SHA-256</th>
+                          <th>Fecha</th>
+                          <th>Resumen</th>
+                          <th>Huellas</th>
                         </tr>
                       </thead>
                       <tbody>
                         {reports.map((rep) => (
                           <tr key={rep.id}>
-                            <td style={{ fontSize: 12.5 }}>
-                              <strong>#{rep.id}</strong> · {formatDateTime(rep.created_at)}
+                            <td className="is-stack-title" style={{ fontSize: 12.5 }}>
+                              {formatServerDateTime(rep.created_at)}
                             </td>
-                            <td style={{ fontSize: 12.5 }}>
-                              {rep.collation_name} ({rep.collation_verified ? 'verificada' : 'aprox.'})
-                            </td>
-                            <td style={{ fontSize: 12.5 }}>
+                            <td data-label="Resumen" style={{ fontSize: 12.5 }}>
+                              <span>
                               Total {rep.summary.rows}: <strong>{rep.summary.new}</strong> nuevos ·{' '}
                               <strong>{rep.summary.exact_match}</strong> exactos ·{' '}
                               <strong>{rep.summary.conflict}</strong> conflictos
+                              </span>
                             </td>
-                            <td style={{ fontSize: 12 }}>
-                              Cat: <code className="mj-hash-code">{shortHash(rep.catalog_sha256)}</code>{' '}
-                              · Res:{' '}
+                            <td data-label="Huellas" style={{ fontSize: 12 }}>
+                              <span>
+                              Catálogo: <code className="mj-hash-code">{shortHash(rep.catalog_sha256)}</code>{' '}
+                              · Resultado:{' '}
                               <code className="mj-hash-code">{shortHash(rep.result_sha256)}</code>
+                              </span>
                             </td>
                           </tr>
                         ))}
@@ -949,10 +1025,10 @@ export function AdminCatalogImportScreen({
                 )
               }
             >
-              <div className="mj-stat-label" style={{ color: 'var(--mj-teal-ink)' }}>
+              <div className="mj-stat-label" style={{ color: 'var(--cb-primary)' }}>
                 Productos nuevos
               </div>
-              <div className="mj-stat-value" style={{ fontSize: 24, color: 'var(--mj-teal-ink)' }}>
+              <div className="mj-stat-value" style={{ fontSize: 24, color: 'var(--cb-primary)' }}>
                 {preview.summary.new}
               </div>
               <div className="mj-stat-note">Sin SKU previo en catálogo</div>
@@ -973,10 +1049,10 @@ export function AdminCatalogImportScreen({
                 )
               }
             >
-              <div className="mj-stat-label" style={{ color: 'var(--mj-purple)' }}>
+              <div className="mj-stat-label" style={{ color: 'var(--cb-success-ink)' }}>
                 Coincidencias exactas
               </div>
-              <div className="mj-stat-value" style={{ fontSize: 24, color: 'var(--mj-purple)' }}>
+              <div className="mj-stat-value" style={{ fontSize: 24, color: 'var(--cb-success-ink)' }}>
                 {preview.summary.exact_match}
               </div>
               <div className="mj-stat-note">SKU y datos compatibles</div>
@@ -997,13 +1073,13 @@ export function AdminCatalogImportScreen({
                 )
               }
             >
-              <div className="mj-stat-label" style={{ color: 'var(--mj-red-ink)' }}>
+              <div className="mj-stat-label" style={{ color: 'var(--cb-danger-ink)' }}>
                 Conflictos
               </div>
-              <div className="mj-stat-value" style={{ fontSize: 24, color: 'var(--mj-red-ink)' }}>
+              <div className="mj-stat-value" style={{ fontSize: 24, color: 'var(--cb-danger-ink)' }}>
                 {preview.summary.conflict}
               </div>
-              <div className="mj-stat-note">Colación, diferencias o errores</div>
+              <div className="mj-stat-note">SKU repetido, diferencias o errores</div>
             </button>
 
             <button
@@ -1019,11 +1095,11 @@ export function AdminCatalogImportScreen({
                 )
               }
             >
-              <div className="mj-stat-label">Revisión precios/costos</div>
+              <div className="mj-stat-label">Revisar precios y costos</div>
               <div className="mj-stat-value" style={{ fontSize: 22 }}>
                 {preview.summary.price_review}
               </div>
-              <div className="mj-stat-note">Conteo solapable</div>
+              <div className="mj-stat-note">Una fila puede contar en varias</div>
             </button>
 
             <button
@@ -1041,7 +1117,7 @@ export function AdminCatalogImportScreen({
                 )
               }
             >
-              <div className="mj-stat-label">Revisión presentaciones</div>
+              <div className="mj-stat-label">Revisar presentaciones</div>
               <div className="mj-stat-value" style={{ fontSize: 22 }}>
                 {preview.summary.presentation_review}
               </div>
@@ -1061,10 +1137,10 @@ export function AdminCatalogImportScreen({
                 )
               }
             >
-              <div className="mj-stat-label" style={{ color: 'var(--mj-gold-ink)' }}>
+              <div className="mj-stat-label" style={{ color: '#92400e' }}>
                 Stock por conciliar
               </div>
-              <div className="mj-stat-value" style={{ fontSize: 22, color: 'var(--mj-gold-ink)' }}>
+              <div className="mj-stat-value" style={{ fontSize: 22, color: '#92400e' }}>
                 {preview.summary.stock_pending}
               </div>
               <div className="mj-stat-note">Incidencias por sucursal</div>
@@ -1078,7 +1154,7 @@ export function AdminCatalogImportScreen({
                 <input
                   type="search"
                   className="mj-input"
-                  placeholder="Buscar por SKU o nombre del producto en el Excel..."
+                  placeholder="Buscar por SKU o nombre"
                   aria-label="Buscar fila por SKU o nombre"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
@@ -1124,13 +1200,13 @@ export function AdminCatalogImportScreen({
                 }
               >
                 <option value="">Todas las áreas de revisión</option>
-                <option value="code">Código fábrica ({preview.summary.code_review})</option>
+                <option value="code">Código de fábrica ({preview.summary.code_review})</option>
                 <option value="price">Precios y costos ({preview.summary.price_review})</option>
                 <option value="presentation">
                   Presentaciones ({preview.summary.presentation_review})
                 </option>
                 <option value="image">Imágenes ({preview.summary.image_review})</option>
-                <option value="stock">Stock sucursal ({preview.summary.stock_pending})</option>
+                <option value="stock">Stock por sucursal ({preview.summary.stock_pending})</option>
               </select>
 
               <button type="submit" className="mj-btn mj-btn-primary">
@@ -1160,13 +1236,13 @@ export function AdminCatalogImportScreen({
             ) : (
               <>
                 <div className="mj-table-wrap">
-                  <table className="mj-table">
+                  <table className="mj-table mj-stack-table mj-import-table">
                     <thead>
                       <tr>
-                        <th>Fila / SKU</th>
-                        <th>Producto en origen</th>
-                        <th>Clasificación / Conflictos</th>
-                        <th>Precios (Bs.)</th>
+                        <th>Fila y SKU</th>
+                        <th>Producto en el Excel</th>
+                        <th>Resultado</th>
+                        <th>Precios</th>
                         <th>Presentaciones</th>
                         <th>Stock por sucursal</th>
                         <th style={{ textAlign: 'right' }}>Conciliación</th>
@@ -1182,17 +1258,16 @@ export function AdminCatalogImportScreen({
 
                         return (
                           <tr key={row.id}>
-                            <td>
-                              <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)' }}>
-                                Fila Excel #{row.source_row}
-                              </div>
-                              <span className="mj-sku-pill" title="SKU íntegro sin recortar">
+                            <td data-label="SKU">
+                              <div>
+                              <div className="mj-import-rownum">Fila {row.source_row}</div>
+                              <span className="mj-sku-pill" title={row.sku}>
                                 {row.sku}
                               </span>
                               {hasEdgeSpaces(row.sku) && (
                                 <div style={{ marginTop: 3 }}>
-                                  <span className="mj-badge mj-badge-gold">
-                                    Contiene espacios
+                                  <span className="mj-badge mj-badge-warning">
+                                    Tiene espacios al inicio o al final
                                   </span>
                                 </div>
                               )}
@@ -1204,31 +1279,27 @@ export function AdminCatalogImportScreen({
                                     marginTop: 3,
                                   }}
                                 >
-                                  Fáb: {rawFactory}
+                                  Fábrica: {rawFactory}
                                 </div>
                               )}
+                              </div>
                             </td>
 
-                            <td>
+                            <td className="is-stack-title">
+                              <div>
                               <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
                                 {rawName}
                               </div>
                               <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
                                 {[rawCategory, rawBrand].filter(Boolean).join(' · ') ||
-                                  'Sin categoría / marca'}
+                                  'Sin categoría ni marca'}
+                              </div>
                               </div>
                             </td>
 
-                            <td>
-                              {row.classification === 'new' ? (
-                                <span className="mj-badge mj-badge-teal">● Nuevo</span>
-                              ) : row.classification === 'exact_match' ? (
-                                <span className="mj-badge mj-badge-purple">
-                                  ✓ Coincidencia exacta
-                                </span>
-                              ) : (
-                                <span className="mj-badge mj-badge-red">▲ Conflicto</span>
-                              )}
+                            <td data-label="">
+                              <div>
+                              <ClassificationBadge classification={row.classification} />
 
                               {row.matches.map((m) => (
                                 <div
@@ -1239,69 +1310,60 @@ export function AdminCatalogImportScreen({
                                     marginTop: 4,
                                   }}
                                 >
-                                  Catálogo #{m.id} (<code>{m.sku}</code> ·{' '}
-                                  {formatRelationLabel(m.relation)})
+                                  En catálogo: <code>{m.sku}</code> ·{' '}
+                                  {formatRelationLabel(m.relation)}
                                 </div>
                               ))}
 
                               {row.conflicts.slice(0, 2).map((c) => (
-                                <div
-                                  key={c}
-                                  style={{
-                                    fontSize: 11.5,
-                                    color: 'var(--mj-red-ink)',
-                                    fontWeight: 700,
-                                    marginTop: 3,
-                                  }}
-                                >
-                                  • {formatIssueCode(c)}
-                                </div>
+                                <IssueLine key={c} tone="danger">
+                                  {formatIssueCode(c)}
+                                </IssueLine>
                               ))}
                               {row.conflicts.length > 2 && (
-                                <div style={{ fontSize: 11, color: 'var(--mj-red-ink)' }}>
-                                  +{row.conflicts.length - 2} conflictos más
+                                <div style={{ fontSize: 11.5, color: 'var(--cb-danger-ink)' }}>
+                                  {row.conflicts.length - 2 === 1
+                                    ? 'Y 1 conflicto más'
+                                    : `Y ${row.conflicts.length - 2} conflictos más`}
                                 </div>
                               )}
 
                               {row.code_warnings.map((w) => (
-                                <div
-                                  key={w}
-                                  style={{
-                                    fontSize: 11.5,
-                                    color: 'var(--mj-gold-ink)',
-                                    marginTop: 2,
-                                  }}
-                                >
-                                  ⚠ {formatIssueCode(w)}
-                                </div>
+                                <IssueLine key={w} tone="warning">
+                                  {formatIssueCode(w)}
+                                </IssueLine>
                               ))}
+                              </div>
                             </td>
 
-                            <td style={{ fontSize: 12.5 }}>
+                            <td data-label="Precios" style={{ fontSize: 12.5 }}>
                               <div>
-                                Púb: <strong>Bs. {String(row.review.prices.public ?? '—')}</strong>
+                              <div>
+                                Público:{' '}
+                                <strong className="mj-nowrap">Bs. {String(row.review.prices.public ?? '—')}</strong>
                               </div>
                               <div>
-                                May:{' '}
-                                <strong>Bs. {String(row.review.prices.wholesale ?? '—')}</strong>
+                                Mayorista:{' '}
+                                <strong className="mj-nowrap">Bs. {String(row.review.prices.wholesale ?? '—')}</strong>
                               </div>
-                              <div style={{ color: 'var(--mj-gold-ink)' }}>
+                              <div style={{ color: 'var(--cb-text-secondary)' }}>
                                 Costo:{' '}
                                 {row.review.prices.cost !== null && row.review.prices.cost !== ''
                                   ? `Bs. ${String(row.review.prices.cost)}`
                                   : '—'}
                               </div>
                               {row.review.prices.issues.length > 0 && (
-                                <span
-                                  className="mj-badge mj-badge-neutral"
-                                  style={{ marginTop: 4 }}
-                                >
-                                  {row.review.prices.issues.length} obs. precio
-                                </span>
+                                <IssueLine tone="muted">
+                                  {row.review.prices.issues.length === 1
+                                    ? '1 observación de precio'
+                                    : `${row.review.prices.issues.length} observaciones de precio`}
+                                </IssueLine>
                               )}
+                              </div>
                             </td>
 
-                            <td style={{ fontSize: 12.5 }}>
+                            <td data-label="Presentaciones" style={{ fontSize: 12.5 }}>
+                              <div>
                               <div className="mj-chip-list">
                                 {pres.unit && (
                                   <span className="mj-badge mj-badge-neutral">Unidad</span>
@@ -1316,56 +1378,44 @@ export function AdminCatalogImportScreen({
                                 )}
                               </div>
                               {pres.issues.map((iss) => (
-                                <div
+                                <IssueLine
                                   key={iss}
-                                  style={{
-                                    fontSize: 11.5,
-                                    color:
-                                      iss === 'precio_presentacion_por_confirmar'
-                                        ? 'var(--mj-ink-muted)'
-                                        : 'var(--mj-red-ink)',
-                                    marginTop: 3,
-                                  }}
+                                  tone={iss === 'precio_presentacion_por_confirmar' ? 'muted' : 'danger'}
                                 >
-                                  • {formatIssueCode(iss)}
-                                </div>
+                                  {formatIssueCode(iss)}
+                                </IssueLine>
                               ))}
+                              </div>
                             </td>
 
-                            <td style={{ fontSize: 12.5 }}>
+                            <td data-label="Stock" style={{ fontSize: 12.5 }}>
+                              <div>
                               <div style={{ fontWeight: 700, color: 'var(--mj-ink)' }}>
                                 {row.review.stock.raw || 'Sin texto de stock'}
                               </div>
                               <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)' }}>
-                                Total libro: {String(row.review.stock.total ?? '—')}
+                                Total en el Excel: {String(row.review.stock.total ?? '—')}
                               </div>
                               {row.review.stock.issues
                                 .filter((i) => i !== 'stock_sucursal_pendiente')
                                 .map((iss) => (
-                                  <div
-                                    key={iss}
-                                    style={{
-                                      fontSize: 11.5,
-                                      color: 'var(--mj-gold-ink)',
-                                      fontWeight: 700,
-                                      marginTop: 2,
-                                    }}
-                                  >
-                                    ⚠ {formatIssueCode(iss)}
-                                  </div>
+                                  <IssueLine key={iss} tone="warning">
+                                    {formatIssueCode(iss)}
+                                  </IssueLine>
                                 ))}
                               {(row.proposal_events ?? 0) > 0 && (
                                 <span
-                                  className="mj-badge mj-badge-purple"
+                                  className="mj-badge mj-badge-info"
                                   style={{ marginTop: 4 }}
                                 >
                                   {row.proposal_events}{' '}
                                   {row.proposal_events === 1 ? 'propuesta' : 'propuestas'}
                                 </span>
                               )}
+                              </div>
                             </td>
 
-                            <td style={{ textAlign: 'right' }}>
+                            <td className="is-stack-actions" style={{ textAlign: 'right' }}>
                               <button
                                 type="button"
                                 className="mj-btn mj-btn-secondary mj-btn-sm"
@@ -1385,8 +1435,8 @@ export function AdminCatalogImportScreen({
                 <div className="mj-pagination">
                   <div>
                     Página <strong>{preview.current_page}</strong> de{' '}
-                    <strong>{preview.last_page}</strong> ({preview.total_filtered}{' '}
-                    {preview.total_filtered === 1 ? 'fila filtrada' : 'filas filtradas'})
+                    <strong>{preview.last_page}</strong> · {preview.total_filtered}{' '}
+                    {preview.total_filtered === 1 ? 'fila' : 'filas'}
                   </div>
                   <div className="mj-pagination-controls">
                     <button
@@ -1431,29 +1481,24 @@ export function AdminCatalogImportScreen({
 
       {/* MODAL DE REVISIÓN DETALLADA Y PROPUESTAS DE STOCK POR SUCURSAL */}
       {inspectedRow && (
-        <div
-          className="mj-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-import-row-title"
+        <ImportRowDialog
+          labelledBy="modal-import-row-title"
+          dirty={propNote.trim() !== ''}
+          busy={propSaving}
+          onClose={closeRowDetailNow}
         >
-          <div className="mj-modal mj-modal-xl">
             <div className="mj-modal-header">
               <div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                   <span className="mj-badge mj-badge-neutral">
-                    Fila Excel #{inspectedRow.source_row}
+                    Fila {inspectedRow.source_row} del Excel
                   </span>
-                  <span className="mj-sku-pill">SKU: {inspectedRow.sku}</span>
-                  {inspectedRow.classification === 'new' ? (
-                    <span className="mj-badge mj-badge-teal">● Nuevo</span>
-                  ) : inspectedRow.classification === 'exact_match' ? (
-                    <span className="mj-badge mj-badge-purple">✓ Coincidencia exacta</span>
-                  ) : (
-                    <span className="mj-badge mj-badge-red">▲ Conflicto</span>
-                  )}
+                  <span className="mj-sku-pill" title={inspectedRow.sku}>
+                    {inspectedRow.sku}
+                  </span>
+                  <ClassificationBadge classification={inspectedRow.classification} />
                   {dataSource === 'simulated' && (
-                    <span className="mj-badge mj-badge-gold">DATO SIMULADO</span>
+                    <span className="mj-badge mj-badge-warning">Dato de ejemplo</span>
                   )}
                 </div>
                 <h2
@@ -1468,10 +1513,10 @@ export function AdminCatalogImportScreen({
               <button
                 type="button"
                 className="mj-banner-close"
-                onClick={() => setInspectedRow(null)}
+                onClick={closeRowDetail}
                 aria-label="Cerrar detalle de fila"
               >
-                ✕
+                <CloseIcon />
               </button>
             </div>
 
@@ -1482,7 +1527,7 @@ export function AdminCatalogImportScreen({
                   Coincidencias detectadas en catálogo local ({inspectedRow.matches.length})
                 </h3>
                 <div className="mj-table-wrap">
-                  <table className="mj-table">
+                  <table className="mj-table mj-stack-table">
                     <thead>
                       <tr>
                         <th>Producto local</th>
@@ -1494,19 +1539,21 @@ export function AdminCatalogImportScreen({
                     <tbody>
                       {inspectedRow.matches.map((m) => (
                         <tr key={m.id}>
-                          <td style={{ fontWeight: 700 }}>
-                            #{m.id} · {m.name}
+                          <td className="is-stack-title" style={{ fontWeight: 700 }}>
+                            {m.name}
                           </td>
-                          <td>
-                            <span className="mj-sku-pill">{m.sku}</span>
+                          <td data-label="SKU local">
+                            <span className="mj-sku-pill" title={m.sku}>
+                              {m.sku}
+                            </span>
                           </td>
-                          <td>
-                            <span className="mj-badge mj-badge-purple">
+                          <td data-label="Relación">
+                            <span className="mj-badge mj-badge-info">
                               {formatRelationLabel(m.relation)}
                             </span>
                           </td>
-                          <td style={{ fontSize: 13 }}>
-                            Púb: {formatCentsToBolivianos(m.retail_cents)} · May:{' '}
+                          <td data-label="Precios" style={{ fontSize: 13 }}>
+                            Público: {formatCentsToBolivianos(m.retail_cents)} · Mayorista:{' '}
                             {formatCentsToBolivianos(m.wholesale_cents)}
                           </td>
                         </tr>
@@ -1531,7 +1578,7 @@ export function AdminCatalogImportScreen({
                     {String(inspectedRow.review.prices.wholesale ?? '—')}
                   </div>
                   <div>
-                    <strong>Costo compra (Admin):</strong>{' '}
+                    <strong>Costo:</strong>{' '}
                     {inspectedRow.review.prices.cost
                       ? `Bs. ${String(inspectedRow.review.prices.cost)}`
                       : 'No especificado'}
@@ -1539,7 +1586,7 @@ export function AdminCatalogImportScreen({
                   {(Boolean(inspectedRow.review.prices.vip) ||
                     Boolean(inspectedRow.review.prices.offer)) && (
                     <div>
-                      <strong>VIP / Oferta (sin destino aún):</strong> VIP:{' '}
+                      <strong>VIP y oferta, no se importan:</strong> VIP:{' '}
                       {String(inspectedRow.review.prices.vip || '—')} · Oferta:{' '}
                       {String(inspectedRow.review.prices.offer || '—')}
                     </div>
@@ -1584,7 +1631,7 @@ export function AdminCatalogImportScreen({
                 <h3 className="mj-form-section-title">Conflictos, códigos e imágenes</h3>
                 {inspectedRow.conflicts.length === 0 &&
                 inspectedRow.code_warnings.length === 0 ? (
-                  <p style={{ fontSize: 13, color: 'var(--mj-teal-ink)', margin: '0 0 8px' }}>
+                  <p style={{ fontSize: 13, color: 'var(--cb-success-ink)', margin: '0 0 8px' }}>
                     Sin conflictos de SKU ni advertencias de código de fábrica.
                   </p>
                 ) : (
@@ -1593,7 +1640,7 @@ export function AdminCatalogImportScreen({
                       margin: '0 0 10px',
                       paddingLeft: 18,
                       fontSize: 12.5,
-                      color: 'var(--mj-red-ink)',
+                      color: 'var(--cb-danger-ink)',
                     }}
                   >
                     {inspectedRow.conflicts.map((c) => (
@@ -1602,7 +1649,7 @@ export function AdminCatalogImportScreen({
                       </li>
                     ))}
                     {inspectedRow.code_warnings.map((w) => (
-                      <li key={w} style={{ color: 'var(--mj-gold-ink)' }}>
+                      <li key={w} style={{ color: '#92400e' }}>
                         {formatIssueCode(w)}
                       </li>
                     ))}
@@ -1612,17 +1659,17 @@ export function AdminCatalogImportScreen({
                 {inspectedRow.source_conflict_rows.length > 0 && (
                   <div style={{ fontSize: 12, marginBottom: 6 }}>
                     Filas en conflicto dentro del Excel:{' '}
-                    {inspectedRow.source_conflict_rows.map((r) => `#${r}`).join(', ')}
+                    {inspectedRow.source_conflict_rows.join(', ')}
                   </div>
                 )}
 
                 <div style={{ fontSize: 12.5 }}>
                   <strong>Imágenes en origen:</strong>{' '}
-                  {inspectedRow.review.images.raw || 'Sin URLs'}
+                  {inspectedRow.review.images.raw || 'Sin imágenes'}
                   {inspectedRow.review.images.issues.map((iss) => (
-                    <div key={iss} style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                      • {formatIssueCode(iss)}
-                    </div>
+                    <IssueLine key={iss} tone="muted">
+                      {formatIssueCode(iss)}
+                    </IssueLine>
                   ))}
                 </div>
               </div>
@@ -1631,29 +1678,29 @@ export function AdminCatalogImportScreen({
             {/* SECCIÓN DE CONCILIACIÓN DE STOCK POR SUCURSAL */}
             <div className="mj-form-section" style={{ marginBottom: 14 }}>
               <h3 className="mj-form-section-title">
-                Incidencias de stock y propuestas revisables por sucursal
+                Stock por sucursal
               </h3>
 
               <div className="mj-detail-grid" style={{ marginTop: 0 }}>
                 <div className="mj-detail-box" style={{ background: '#fff' }}>
-                  <div className="mj-detail-box-label">Texto STOCK_POR_SUCURSAL (Excel)</div>
+                  <div className="mj-detail-box-label">Stock por sucursal en el Excel</div>
                   <div className="mj-detail-box-value" style={{ fontSize: 14 }}>
                     {inspectedRow.review.stock.raw || 'Vacío'}
                   </div>
                 </div>
 
                 <div className="mj-detail-box" style={{ background: '#fff' }}>
-                  <div className="mj-detail-box-label">STOCK_TOTAL_UNIDADES</div>
+                  <div className="mj-detail-box-label">Stock total en el Excel</div>
                   <div className="mj-detail-box-value" style={{ fontSize: 14 }}>
                     {String(inspectedRow.review.stock.total ?? '—')}
                   </div>
                 </div>
 
                 <div className="mj-detail-box" style={{ background: '#fff' }}>
-                  <div className="mj-detail-box-label">Candidatos detectados (no vinculados)</div>
+                  <div className="mj-detail-box-label">Sucursales detectadas en el texto</div>
                   <div className="mj-detail-box-value" style={{ fontSize: 13.5 }}>
                     {inspectedRow.review.stock.candidates.length === 0
-                      ? 'Ninguna sucursal identificada en texto'
+                      ? 'Ninguna'
                       : inspectedRow.review.stock.candidates
                           .map((c) => `${c.source_branch}: ${c.quantity_text} u.`)
                           .join(', ')}
@@ -1663,8 +1710,9 @@ export function AdminCatalogImportScreen({
 
               <div className="mj-chip-list" style={{ marginBottom: 12 }}>
                 {inspectedRow.review.stock.issues.map((iss) => (
-                  <span key={iss} className="mj-badge mj-badge-gold">
-                    ⚠ {formatIssueCode(iss)}
+                  <span key={iss} className="mj-badge mj-badge-warning">
+                    <AlertIcon size={13} />
+                    {formatIssueCode(iss)}
                   </span>
                 ))}
               </div>
@@ -1684,7 +1732,7 @@ export function AdminCatalogImportScreen({
                 <div className="mj-form-row-3">
                   <div className="mj-field">
                     <label className="mj-label" htmlFor="prop-branch-select">
-                      Sucursal existente *
+                      Sucursal *
                     </label>
                     <select
                       id="prop-branch-select"
@@ -1696,7 +1744,7 @@ export function AdminCatalogImportScreen({
                       <option value="">Selecciona una sucursal</option>
                       {branches.map((b) => (
                         <option key={b.id} value={b.id}>
-                          {b.name} (#{b.id})
+                          {b.name}
                         </option>
                       ))}
                     </select>
@@ -1704,7 +1752,7 @@ export function AdminCatalogImportScreen({
 
                   <div className="mj-field">
                     <label className="mj-label" htmlFor="prop-qty-mode">
-                      Tipo de cantidad propuesta *
+                      Cantidad *
                     </label>
                     <select
                       id="prop-qty-mode"
@@ -1715,8 +1763,8 @@ export function AdminCatalogImportScreen({
                       }
                       disabled={propSaving}
                     >
-                      <option value="known">Cantidad entera conocida (0 o más)</option>
-                      <option value="unknown">Desconocida (null · requiere conteo)</option>
+                      <option value="known">Conocida</option>
+                      <option value="unknown">Desconocida, requiere conteo</option>
                     </select>
                   </div>
 
@@ -1727,9 +1775,9 @@ export function AdminCatalogImportScreen({
                       </label>
                       <input
                         id="prop-qty-input"
-                        type="number"
-                        min={0}
-                        step={1}
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={10}
                         className="mj-input"
                         value={propQuantityInput}
                         onChange={(e) => setPropQuantityInput(e.target.value)}
@@ -1742,21 +1790,21 @@ export function AdminCatalogImportScreen({
 
                 <div className="mj-field">
                   <label className="mj-label" htmlFor="prop-note-input">
-                    Nota obligatoria de conciliación *
+                    Nota de conciliación *
                   </label>
                   <input
                     id="prop-note-input"
                     type="text"
                     className="mj-input"
-                    placeholder="Ej. Candidato tomado del texto; verificar conteo físico antes de importar"
+                    placeholder="Ej. Tomado del texto del Excel; contar antes de importar"
                     value={propNote}
+                    maxLength={255}
                     onChange={(e) => setPropNote(e.target.value)}
                     disabled={propSaving}
                     required
                   />
                   <span className="mj-field-hint">
-                    0 representa cero unidades y Desconocida envía null; ninguna propuesta infiere
-                    inventario ilimitado ni modifica la tabla stocks.
+                    La propuesta queda para revisión y no cambia el stock.
                   </span>
                 </div>
 
@@ -1766,9 +1814,7 @@ export function AdminCatalogImportScreen({
                     className="mj-btn mj-btn-primary mj-btn-sm"
                     disabled={propSaving || branches.length === 0}
                   >
-                    {propSaving
-                      ? 'Guardando propuesta...'
-                      : 'Registrar propuesta (pendiente de revisión)'}
+                    {propSaving ? 'Guardando propuesta...' : 'Registrar propuesta'}
                   </button>
                 </div>
               </form>
@@ -1777,10 +1823,10 @@ export function AdminCatalogImportScreen({
               {inspectedRow.proposals.length > 0 && (
                 <div style={{ marginTop: 16 }}>
                   <div style={{ fontSize: 12.5, fontWeight: 800, marginBottom: 6 }}>
-                    Propuestas registradas para esta fila ({inspectedRow.proposals.length})
+                    Propuestas registradas: {inspectedRow.proposals.length}
                   </div>
                   <div className="mj-table-wrap">
-                    <table className="mj-table">
+                    <table className="mj-table mj-stack-table">
                       <thead>
                         <tr>
                           <th>Sucursal</th>
@@ -1795,24 +1841,26 @@ export function AdminCatalogImportScreen({
                             latestProposalByBranch.get(p.branch_id)?.id === p.id;
                           return (
                             <tr key={p.id}>
-                              <td style={{ fontWeight: 700 }}>
-                                {branchNameById.get(p.branch_id) ?? `Sucursal #${p.branch_id}`}
+                              <td className="is-stack-title" style={{ fontWeight: 700 }}>
+                                {branchNameById.get(p.branch_id) ?? 'Sucursal sin nombre'}
                               </td>
-                              <td style={{ fontWeight: 800 }}>
+                              <td data-label="Cantidad" style={{ fontWeight: 800 }}>
                                 {p.quantity_units === null
-                                  ? 'Desconocida (null)'
+                                  ? 'Desconocida'
                                   : `${p.quantity_units} u.`}
                               </td>
-                              <td>{p.note}</td>
-                              <td style={{ fontSize: 12 }}>
-                                <div>{formatDateTime(p.created_at)}</div>
+                              <td data-label="Nota">{p.note}</td>
+                              <td data-label="Fecha" style={{ fontSize: 12 }}>
+                                <div>
+                                <div>{formatServerDateTime(p.created_at)}</div>
                                 {isLatestForBranch ? (
-                                  <span className="mj-badge mj-badge-purple">
-                                    Vigente · pending_review
+                                  <span className="mj-badge mj-badge-info">
+                                    Vigente, pendiente de revisión
                                   </span>
                                 ) : (
                                   <span className="mj-badge mj-badge-neutral">Versión previa</span>
                                 )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1832,13 +1880,13 @@ export function AdminCatalogImportScreen({
                 onClick={() => setShowRawColumns((v) => !v)}
               >
                 {showRawColumns
-                  ? 'Ocultar columnas originales del Excel (raw)'
-                  : 'Ver todas las columnas originales del Excel (raw)'}
+                  ? 'Ocultar columnas originales del Excel'
+                  : 'Ver columnas originales del Excel'}
               </button>
 
               {showRawColumns && (
                 <div className="mj-table-wrap" style={{ marginTop: 10 }}>
-                  <table className="mj-table">
+                  <table className="mj-table mj-stack-table">
                     <thead>
                       <tr>
                         <th>Columna original</th>
@@ -1848,8 +1896,8 @@ export function AdminCatalogImportScreen({
                     <tbody>
                       {Object.entries(inspectedRow.raw).map(([col, val]) => (
                         <tr key={col}>
-                          <td style={{ fontWeight: 700, fontSize: 12.5 }}>{col}</td>
-                          <td style={{ fontSize: 12.5, whiteSpace: 'pre-wrap' }}>
+                          <td className="is-stack-title" style={{ fontWeight: 700, fontSize: 12.5 }}>{col}</td>
+                          <td data-label="" style={{ fontSize: 12.5, whiteSpace: 'pre-wrap' }}>
                             {val === null || val === undefined || val === ''
                               ? '—'
                               : String(val)}
@@ -1862,17 +1910,17 @@ export function AdminCatalogImportScreen({
               )}
             </div>
 
-            <div className="mj-modal-footer">
+            <div className="mj-modal-footer is-sticky">
               <button
                 type="button"
                 className="mj-btn mj-btn-primary"
-                onClick={() => setInspectedRow(null)}
+                onClick={closeRowDetail}
+                disabled={propSaving}
               >
-                Cerrar revisión de fila
+                Cerrar
               </button>
             </div>
-          </div>
-        </div>
+        </ImportRowDialog>
       )}
     </div>
   );

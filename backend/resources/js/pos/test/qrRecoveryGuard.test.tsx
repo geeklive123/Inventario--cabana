@@ -23,14 +23,14 @@ it('bloquea un QR nuevo durante la recuperación y ante creación incierta', asy
   fireEvent.change(screen.getByLabelText('Código SKU exacto'),{target:{value:'FICT-001'}});
   fireEvent.click(screen.getByRole('button',{name:'Agregar al carrito'}));
   await screen.findByText('Prueba');
-  fireEvent.change(screen.getByLabelText(/Efectivo recibido del cliente/i),{target:{value:'20.00'}});
+  fireEvent.change(screen.getByLabelText(/Efectivo recibido/i),{target:{value:'20.00'}});
   expect(screen.getByRole('button',{name:/Cobro con QR/i})).toBeDisabled();
-  expect(screen.getByRole('button',{name:/Confirmar venta en efectivo/i})).toBeDisabled();
+  expect(screen.getByRole('button',{name:/Cobrar Bs\./i})).toBeDisabled();
   resolveRecovery(json({data:[],current_page:1,per_page:25,total:0,last_page:1}));
   await waitFor(()=>expect(screen.getByRole('button',{name:/Cobro con QR/i})).toBeEnabled());
-  expect(screen.getByRole('button',{name:/Confirmar venta en efectivo/i})).toBeEnabled();
+  expect(screen.getByRole('button',{name:/Cobrar Bs\./i})).toBeEnabled();
   fireEvent.click(screen.getByRole('button',{name:/Cobro con QR/i}));
   expect(await screen.findByText(/No se confirmó la creación del intento/i)).toBeInTheDocument();
-  expect(screen.getByRole('button',{name:/Confirmar venta en efectivo/i})).toBeDisabled();
+  expect(screen.getByRole('button',{name:/Cobrar Bs\./i})).toBeDisabled();
   expect(screen.getByRole('button',{name:/Cobro con QR/i})).toBeDisabled();
 });

@@ -50,14 +50,14 @@ class InventoryMovementsTest extends TestCase {
         $this->actingAs($admin)->putJson("$url/configure",['mode'=>'unlimited','reason'=>'Sin control'])->assertCreated()->assertJsonPath('units',null)->assertJsonPath('label','Ilimitado');
         $this->postJson("$url/movements",['type'=>'entry','quantity'=>1,'reason'=>'No aplica'])->assertUnprocessable();
         $session=$this->postJson('/api/register-sessions',['register_id'=>$register,'opening_cents'=>0])->assertCreated()->json('session_id');
-        $sale=$this->postJson('/api/sales',['session_id'=>$session,'payment_method'=>'cash','received_cents'=>10000000,'items'=>[['sku'=>'001A','presentation'=>'unit','quantity'=>4]]])->assertCreated()->json('sale_id');
+        $sale=$this->postJson('/api/sales',['session_id'=>$session,'payment_method'=>'cash','received_cents'=>200000,'items'=>[['sku'=>'001A','presentation'=>'unit','quantity'=>4]]])->assertCreated()->json('sale_id');
         $this->assertDatabaseHas('inventory_movements',['sale_id'=>$sale,'user_id'=>$admin->id,'type'=>'sale','quantity_units'=>4,'units_before'=>null,'units_after'=>null,'delta_units'=>null]);
         $this->putJson("$url/mode",['mode'=>'controlled'])->assertUnprocessable();
         $this->putJson("$url/mode",['mode'=>'controlled','physical_units'=>7,'reason'=>'Conteo en sucursal'])->assertNoContent();
         $this->assertDatabaseHas('stock_mode_changes',['product_id'=>$product,'user_id'=>$admin->id,'physical_units'=>7]);
         $this->getJson("$url/mode-changes")->assertOk()->assertJsonPath('total',1)->assertJsonPath('data.0.physical_units',7);
         $this->assertDatabaseHas('inventory_movements',['product_id'=>$product,'type'=>'mode_change','mode_before'=>'unlimited','mode_after'=>'controlled','units_before'=>null,'units_after'=>7,'quantity_units'=>7]);
-        $this->postJson('/api/sales',['session_id'=>$session,'payment_method'=>'cash','received_cents'=>10000000,'items'=>[['sku'=>'001A','presentation'=>'unit','quantity'=>3]]])->assertCreated();
+        $this->postJson('/api/sales',['session_id'=>$session,'payment_method'=>'cash','received_cents'=>200000,'items'=>[['sku'=>'001A','presentation'=>'unit','quantity'=>3]]])->assertCreated();
         $this->assertDatabaseHas('inventory_movements',['product_id'=>$product,'type'=>'sale','units_before'=>7,'units_after'=>4,'delta_units'=>-3]);
         $this->assertDatabaseHas('sale_lines',['sale_id'=>$sale,'units'=>4]);
         $this->putJson("$url/mode",['mode'=>'unlimited','reason'=>'Modo libre'])->assertNoContent();
@@ -70,7 +70,7 @@ class InventoryMovementsTest extends TestCase {
         DB::table('stocks')->insert([['branch_id'=>$branch,'product_id'=>$product,'units'=>2],['branch_id'=>$branch,'product_id'=>$second,'units'=>1]]);
         $session=$this->actingAs($admin)->postJson('/api/register-sessions',['register_id'=>$register,'opening_cents'=>0])->assertCreated()->json('session_id');
         $items=[['sku'=>'001A','presentation'=>'unit','quantity'=>1],['sku'=>'002B','presentation'=>'unit','quantity'=>2]];
-        $this->postJson('/api/sales',['session_id'=>$session,'payment_method'=>'cash','received_cents'=>10000000,'items'=>$items])->assertUnprocessable();
+        $this->postJson('/api/sales',['session_id'=>$session,'payment_method'=>'cash','received_cents'=>200000,'items'=>$items])->assertUnprocessable();
         $this->assertDatabaseHas('stocks',['branch_id'=>$branch,'product_id'=>$product,'units'=>2]);
         $this->assertDatabaseCount('sales',0); $this->assertDatabaseCount('inventory_movements',0);
     }
@@ -104,7 +104,7 @@ class InventoryMovementsTest extends TestCase {
         $this->actingAs($admin);
         $session=$this->postJson('/api/register-sessions',['register_id'=>$register,'opening_cents'=>0])->assertCreated()->json('session_id');
         DB::unprepared("CREATE TRIGGER fail_inventory_audit BEFORE INSERT ON inventory_movements BEGIN SELECT RAISE(ABORT, 'audit failure'); END");
-        $this->postJson('/api/sales',['session_id'=>$session,'payment_method'=>'cash','received_cents'=>10000000,'items'=>[['sku'=>'001A','presentation'=>'unit','quantity'=>1]]])->assertStatus(500);
+        $this->postJson('/api/sales',['session_id'=>$session,'payment_method'=>'cash','received_cents'=>200000,'items'=>[['sku'=>'001A','presentation'=>'unit','quantity'=>1]]])->assertStatus(500);
         $this->assertDatabaseHas('stocks',['branch_id'=>$branch,'product_id'=>$product,'units'=>3]);
         $this->assertDatabaseCount('sales',0); $this->assertDatabaseCount('sale_lines',0); $this->assertDatabaseCount('inventory_movements',0);
     }

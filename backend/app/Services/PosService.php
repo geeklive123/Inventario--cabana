@@ -7,7 +7,12 @@ use Illuminate\Validation\ValidationException;
 class PosService {
     public const MAX_CENTS = 100000000000000;
     private const MAX_JSON_INTEGER = 9007199254740991;
-    private function fail(string $message): never { throw ValidationException::withMessages(['pos' => $message]); }
+    private function fail(string $message, string $field='pos'): never { throw ValidationException::withMessages([$field => $message]); }
+    /** Texto corto y seguro para mensajes (sin caracteres de control). */
+    private static function label(?string $value): string {
+        $clean=preg_replace('/[\p{Cc}\p{Cf}]/u','',(string)$value) ?? '';
+        return '«'.mb_strimwidth($clean,0,80,'…','UTF-8').'»';
+    }
     private function authorized(int $user, int $branch): void {
         if (!DB::table('branch_user')->where('user_id',$user)->where('branch_id',$branch)->exists()) $this->fail('Sucursal no autorizada.');
     }
@@ -27,11 +32,13 @@ class PosService {
     }
     public function quote(int $branch, array $items, bool $lockProducts=false): array {
         if (!$items) $this->fail('La venta está vacía.');
+        if (count($items) > (int)config('pos.max_sale_items',100)) $this->fail('La venta supera el máximo de '.(int)config('pos.max_sale_items',100).' líneas.');
+        $maxQuantity=(int)config('pos.max_line_quantity',100000);
         $group=[];
         foreach ($items as $item) {
             if (!is_array($item)) $this->fail('Línea inválida.');
             $sku=$item['sku'] ?? null; $quantity=$item['quantity'] ?? null; $presentation=$item['presentation'] ?? null;
-            if (!is_string($sku) || $sku === '' || !is_int($quantity) || $quantity < 1 || $quantity > 100000 || !in_array($presentation,['unit','dozen','box'],true)) $this->fail('Línea inválida.');
+            if (!is_string($sku) || $sku === '' || !is_int($quantity) || $quantity < 1 || $quantity > $maxQuantity || !in_array($presentation,['unit','dozen','box'],true)) $this->fail('Línea inválida.');
         }
         // Orden estable para bloquear productos antes de sus existencias al confirmar.
         if ($lockProducts) usort($items, fn($a,$b)=>strcmp($a['sku'],$b['sku']));
@@ -40,11 +47,13 @@ class PosService {
             $query=DB::table('products')->where('sku',$sku);
             if ($lockProducts) $query->lockForUpdate();
             $p=$query->first();
-            if (!$p || $p->sku !== $sku || !$p->active) $this->fail('SKU no disponible.');
+            if (!$p || $p->sku !== $sku) $this->fail('SKU no disponible: '.self::label($sku).'.');
+            if (!$p->active) $this->fail('SKU no disponible: '.self::label($sku).' ('.self::label($p->name).' está inactivo).');
             $factor=match($presentation) { 'unit'=>$p->sell_unit ? 1 : 0, 'dozen'=>$p->sell_dozen ? 12 : 0, 'box'=>$p->sell_box ? (int)$p->units_per_box : 0 };
-            if ($factor < 1) $this->fail('Presentación no disponible o sin equivalencia.');
-            $id=$p->id; $group[$id] ??= ['product'=>$p,'units'=>0]; $group[$id]['units'] += $quantity*$factor;
-            if ($group[$id]['units'] > 1000000) $this->fail('Cantidad excedida.');
+            if ($factor < 1) $this->fail('Presentación no disponible o sin equivalencia para '.self::label($p->name).' (SKU '.self::label($p->sku).').');
+            $id=$p->id; $group[$id] ??= ['product'=>$p,'units'=>0,'presentations'=>[]]; $group[$id]['units'] += $quantity*$factor;
+            $group[$id]['presentations'][$presentation]=($group[$id]['presentations'][$presentation] ?? 0)+$quantity;
+            if ($group[$id]['units'] > 1000000) $this->fail('Cantidad excedida para '.self::label($p->name).'.');
         }
         ksort($group); $lines=[]; $total=0;
         foreach ($group as $id=>$entry) {
@@ -55,19 +64,25 @@ class PosService {
             $total += $subtotal;
             $stock=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$id)->first();
             $mode=$stock->mode ?? 'controlled';
-            $lines[]=['product_id'=>$id,'sku'=>$p->sku,'name'=>$p->name,'units'=>$units,'unit_price_cents'=>$price,'subtotal_cents'=>$subtotal,'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : ($stock->units ?? 0),'stock_label'=>$mode === 'unlimited' ? 'Ilimitado' : (string)($stock->units ?? 0)];
+            // Si la misma línea mezcla presentaciones, se registra en unidades.
+            [$presentation,$presentationQuantity]=count($entry['presentations']) === 1 ? [array_key_first($entry['presentations']),reset($entry['presentations'])] : ['unit',$units];
+            $lines[]=['product_id'=>$id,'sku'=>$p->sku,'name'=>$p->name,'units'=>$units,'presentation'=>$presentation,'presentation_quantity'=>$presentationQuantity,'unit_price_cents'=>$price,'subtotal_cents'=>$subtotal,'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : ($stock->units ?? 0),'stock_label'=>$mode === 'unlimited' ? 'Ilimitado' : (string)($stock->units ?? 0)];
         }
         return ['lines'=>$lines,'total_cents'=>$total];
     }
-    public function sell(int $user, int $session, array $items, int $received): int {
+    public function sell(int $user, int $session, array $items, int $received, ?int $expectedTotal=null): int {
         if ($received < 0 || $received > self::MAX_CENTS) $this->fail('Monto recibido inválido.');
-        return DB::transaction(function () use ($user,$session,$items,$received) {
+        return DB::transaction(function () use ($user,$session,$items,$received,$expectedTotal) {
             $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) $this->fail('Sesión de caja no disponible.');
             if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->whereIn('status',['generating','pending','unknown','review'])->exists()) $this->fail('Hay un cobro QR sin resolver en esta caja.');
             $r=DB::table('registers')->where('id',$s->register_id)->first(); $this->authorized($user,$r->branch_id);
             $quote=$this->quote($r->branch_id,$items,true);
-            if ($received < $quote['total_cents']) $this->fail('El efectivo recibido es insuficiente.');
+            // La excepción revierte la transacción: no se registra la venta ni se reserva la clave idempotente.
+            if ($expectedTotal !== null && $expectedTotal !== $quote['total_cents']) throw new \App\Exceptions\PriceChangedException($quote);
+            if ($received < $quote['total_cents']) $this->fail('El efectivo recibido es insuficiente.','received_cents');
+            $margin=(int)config('pos.max_received_over_total_cents',200000);
+            if ($received > $quote['total_cents']+$margin) $this->fail('El efectivo recibido no puede superar el total en más de Bs '.number_format($margin/100,0,',','.').'. Revisa el monto ingresado.','received_cents');
             $totals=$this->totals($s);
             if ($quote['total_cents'] > self::MAX_CENTS-$totals['expected_cash_cents'] || $quote['total_cents'] > self::MAX_JSON_INTEGER-$totals['cash_sales_cents']) $this->fail('Total de caja excedido.');
             return $this->recordSale($user,$session,(int)$r->branch_id,$quote['lines'],$quote['total_cents'],'cash',$received);
@@ -88,11 +103,11 @@ class PosService {
             foreach ($lines as $line) {
                 // La actualización condicional impide vender existencias ya consumidas.
                 $stock=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$line['product_id'])->lockForUpdate()->first();
-                if (!$stock) $this->fail('Stock insuficiente.');
+                if (!$stock) $this->fail(self::label($line['name']).' (SKU '.self::label($line['sku']).') no está configurado en esta sucursal.');
                 if ($method==='qr' && $stock->mode !== $line['stock_mode']) $this->fail('La modalidad de inventario cambió.');
                 if ($stock->mode === 'controlled') {
                     $changed=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$line['product_id'])->where('mode','controlled')->where('units','>=',$line['units'])->decrement('units',$line['units']);
-                    if (!$changed) $this->fail('Stock insuficiente.');
+                    if (!$changed) $this->fail('Stock insuficiente para '.self::label($line['name']).' (SKU '.self::label($line['sku']).'): disponible '.(int)$stock->units.', solicitado '.(int)$line['units'].' unidades.');
                 } elseif ($stock->mode !== 'unlimited') $this->fail('Modalidad de inventario inválida.');
                 $before=$stock->mode === 'controlled' ? (int)$stock->units : null;
                 $movements[]=['branch_id'=>$branch,'product_id'=>$line['product_id'],'user_id'=>$user,'type'=>'sale',
@@ -101,7 +116,14 @@ class PosService {
                     'delta_units'=>$before === null ? null : -$line['units'],'quantity_units'=>$line['units'],'created_at'=>now()];
             }
             $sale=DB::table('sales')->insertGetId(['register_session_id'=>$session,'total_cents'=>$total,'received_cents'=>$received,'change_cents'=>$received===null ? null : $received-$total,'payment_method'=>$method,'qr_payment_attempt_id'=>$attemptId,'created_at'=>now(),'updated_at'=>now()]);
-            foreach ($lines as $line) { unset($line['stock_units'], $line['stock_mode'], $line['stock_label']); $line['sale_id']=$sale; DB::table('sale_lines')->insert($line); }
+            foreach ($lines as $line) {
+                // Las líneas QR guardadas antes de registrar la presentación quedan sin ella (null).
+                $presentation=in_array($line['presentation'] ?? null,['unit','dozen','box'],true) ? $line['presentation'] : null;
+                $presentationQuantity=$presentation !== null && is_int($line['presentation_quantity'] ?? null) && $line['presentation_quantity'] > 0 ? $line['presentation_quantity'] : null;
+                DB::table('sale_lines')->insert(['sale_id'=>$sale,'product_id'=>$line['product_id'],'sku'=>$line['sku'],'name'=>$line['name'],
+                    'units'=>$line['units'],'unit_price_cents'=>$line['unit_price_cents'],'subtotal_cents'=>$line['subtotal_cents'],
+                    'presentation'=>$presentation,'presentation_quantity'=>$presentation === null ? null : $presentationQuantity]);
+            }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }
             app(LocalPrintPilot::class)->enqueue((int)$sale);
             if ($method==='qr') DB::afterCommit(function () use ($sale) {
@@ -140,6 +162,8 @@ class PosService {
     }
     public function cashMovement(int $user, int $session, string $type, int $amount, string $reason): int {
         if (!in_array($type,['in','out'],true) || $amount<1 || $amount>self::MAX_CENTS || trim($reason)==='' || mb_strlen($reason)>255) $this->fail('Movimiento de efectivo inválido.');
+        $max=(int)config('pos.max_cash_movement_cents',10000000);
+        if ($amount>$max) $this->fail('El monto máximo por movimiento es Bs '.number_format($max/100,0,',','.').'.','amount_cents');
         return DB::transaction(function () use ($user,$session,$type,$amount,$reason) {
             $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) $this->fail('Sesión de caja no disponible.');
@@ -152,16 +176,35 @@ class PosService {
             return DB::table('cash_movements')->insertGetId(['register_session_id'=>$session,'user_id'=>$user,'type'=>$type,'amount_cents'=>$amount,'reason'=>$reason,'created_at'=>now()]);
         },3);
     }
-    public function close(int $user, int $session, int $counted): array {
+    public function close(int $user, int $session, int $counted, ?string $note=null): array {
         if ($counted < 0 || $counted > self::MAX_CENTS) $this->fail('Conteo inválido.');
-        return DB::transaction(function () use ($user,$session,$counted) {
+        return DB::transaction(function () use ($user,$session,$counted,$note) {
             $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) $this->fail('Sesión de caja no disponible.');
             $r=DB::table('registers')->where('id',$s->register_id)->first(); $this->authorized($user,$r->branch_id);
             if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->exists()) abort(409,'Hay un intento QR pendiente de resolución.');
             $totals=$this->totals($s); $difference=$counted-$totals['expected_cash_cents'];
-            DB::table('register_sessions')->where('id',$session)->update(['closed_at'=>now(),'counted_cents'=>$counted,'expected_cents'=>$totals['expected_cash_cents'],'difference_cents'=>$difference]);
-            return $totals+['counted_cents'=>$counted,'difference_cents'=>$difference];
+            if ($difference !== 0 && ($note === null || $note === '')) $this->fail('Explica la diferencia entre lo contado y lo esperado.','difference_note');
+            $audit=['difference_note'=>$note,'closed_by_user_id'=>$user,'close_reason'=>null,'forced_close'=>false];
+            DB::table('register_sessions')->where('id',$session)->update(['closed_at'=>now(),'counted_cents'=>$counted,'expected_cents'=>$totals['expected_cash_cents'],'difference_cents'=>$difference]+$audit);
+            return $totals+['counted_cents'=>$counted,'difference_cents'=>$difference]+$audit;
+        });
+    }
+    /** Cierre administrativo de una caja abierta por otra persona (cajera ausente, olvido). Queda auditado. */
+    public function forceClose(int $admin, int $session, int $counted, string $reason): array {
+        if ($counted < 0 || $counted > self::MAX_CENTS) $this->fail('Conteo inválido.');
+        return DB::transaction(function () use ($admin,$session,$counted,$reason) {
+            $actor=DB::table('users')->where('id',$admin)->lockForUpdate()->first();
+            if (!$actor || !$actor->active || $actor->role !== 'admin') abort(403);
+            $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
+            abort_unless($s,404);
+            $r=DB::table('registers')->where('id',$s->register_id)->first(); $this->authorized($admin,$r->branch_id);
+            if ($s->closed_at !== null) $this->fail('La caja ya está cerrada.');
+            if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->exists()) abort(409,'Hay un intento QR pendiente de resolución.');
+            $totals=$this->totals($s); $difference=$counted-$totals['expected_cash_cents'];
+            $audit=['difference_note'=>$difference !== 0 ? $reason : null,'closed_by_user_id'=>$admin,'close_reason'=>$reason,'forced_close'=>true];
+            DB::table('register_sessions')->where('id',$session)->update(['closed_at'=>now(),'counted_cents'=>$counted,'expected_cents'=>$totals['expected_cash_cents'],'difference_cents'=>$difference]+$audit);
+            return $totals+['counted_cents'=>$counted,'difference_cents'=>$difference]+$audit;
         });
     }
 }

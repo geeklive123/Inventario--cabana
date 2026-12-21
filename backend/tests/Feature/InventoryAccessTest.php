@@ -43,7 +43,7 @@ class InventoryAccessTest extends TestCase {
         $product=DB::table('products')->insertGetId(['sku'=>'000A','name'=>'Prueba','retail_cents'=>100,'wholesale_cents'=>80]);
         DB::table('stocks')->insert(['branch_id'=>$branch,'product_id'=>$product,'units'=>1]);
         $this->putJson("/api/branches/$branch/stocks/$product/mode",['mode'=>'unlimited'])->assertForbidden();
-        $this->postJson('/api/sales',['session_id'=>999,'payment_method'=>'cash','received_cents'=>10000000,'items'=>[['sku'=>'000A','quantity'=>1,'presentation'=>'unit']]])->assertUnprocessable();
+        $this->postJson('/api/sales',['session_id'=>999,'payment_method'=>'cash','received_cents'=>200000,'items'=>[['sku'=>'000A','quantity'=>1,'presentation'=>'unit']]])->assertUnprocessable();
         $this->assertDatabaseCount('sales',0);
     }
 }

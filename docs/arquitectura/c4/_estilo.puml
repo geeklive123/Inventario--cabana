@@ -1,0 +1,22 @@
+' Estilo compartido: paleta de Importadora Cabana
+!$AZUL = "#1F6AA3"
+!$AZUL_MARCA = "#2C87C8"
+!$RIEL = "#184F7D"
+!$TINTA = "#0F2A40"
+!$GRIS = "#8A99A8"
+!$PENDIENTE = "#FFFFFF"
+
+UpdateElementStyle("person", $bgColor=$RIEL, $borderColor=$RIEL)
+UpdateElementStyle("system", $bgColor=$AZUL, $borderColor=$AZUL)
+UpdateElementStyle("container", $bgColor=$AZUL_MARCA, $borderColor=$AZUL)
+UpdateElementStyle("component", $bgColor="#5FA8DC", $borderColor=$AZUL_MARCA)
+UpdateElementStyle("external_system", $bgColor=$GRIS, $borderColor=$GRIS)
+UpdateElementStyle("external_container", $bgColor=$GRIS, $borderColor=$GRIS)
+UpdateElementStyle("external_component", $bgColor=$GRIS, $borderColor=$GRIS)
+
+AddElementTag("pendiente", $bgColor=$PENDIENTE, $fontColor=$TINTA, $borderColor=$GRIS, $borderStyle=DashedLine, $legendText="Pendiente o bloqueado")
+AddRelTag("pendiente", $textColor=$GRIS, $lineColor=$GRIS, $lineStyle=DashedLine(), $legendText="Conexión pendiente o bloqueada")
+
+skinparam defaultFontName "Helvetica"
+skinparam wrapWidth 220
+skinparam maxMessageSize 160

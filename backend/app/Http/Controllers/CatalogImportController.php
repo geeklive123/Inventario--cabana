@@ -63,7 +63,7 @@ class CatalogImportController extends Controller {
     public function reports(Request $request,int $import) {
         $this->batch($import);
         abort_unless(Schema::hasTable('catalog_import_reports'),503,'La migración de reportes aún no está aplicada.');
-        $data=$request->validate(['page'=>'sometimes|integer|min:1','per_page'=>'sometimes|integer|min:1|max:100']);
+        $data=$request->validate(['page'=>'sometimes|integer|min:1|max:10000','per_page'=>'sometimes|integer|min:1|max:100']);
         $page=DB::table('catalog_import_reports')->where('catalog_import_id',$import)->orderByDesc('id')
             ->paginate((int)($data['per_page'] ?? 25),['id','catalog_import_id','user_id','catalog_sha256','result_sha256','collation_name','collation_verified','summary','created_at'],'page',(int)($data['page'] ?? 1));
         $page->appends($request->query());

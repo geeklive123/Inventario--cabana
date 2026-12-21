@@ -1,0 +1,35 @@
+@startuml c2-contenedores
+!include <C4/C4_Container>
+!include _estilo.puml
+
+title Nivel 2 · Contenedores — Importadora Cabana
+
+Person(cajera, "Cajera")
+Person(admin, "Administrador")
+
+System_Boundary(cabana, "Sistema POS e inventario Cabana") {
+  Container(spa, "Aplicación POS", "React 19 · TypeScript · Vite 6", "Pantallas de venta, turno, productos y administración. Navegación por rol. Envía Idempotency-Key en dinero y stock")
+  Container(api, "Aplicación web y API", "Laravel 13 · PHP 8.5", "Sirve la SPA y /api. Sesión web, CSRF, permisos por sucursal, precios en servidor, ventas, caja, inventario, reportes, QR")
+  ContainerDb(db, "Base de datos", "SQLite temporal hoy · MySQL/MariaDB InnoDB previsto", "Productos, stock, cajas, sesiones, ventas, movimientos, intentos QR, importaciones")
+  Container(files, "Almacenamiento de archivos", "Disco público de Laravel", "Fotos de productos")
+  Container(verificador, "Verificador de catálogo", "Python · openpyxl", "Relee y verifica el Excel fuente antes de la zona temporal de importación")
+  Container(agente, "Agente de impresión Cabana Print", "Por definir", "Uno por computadora de caja. Hoy solo existe un piloto local", $tags="pendiente")
+}
+
+System_Ext(banco, "Banco Económico", "API QR", $tags="pendiente")
+System_Ext(impresora, "Impresora térmica", "ESC/POS", $tags="pendiente")
+System_Ext(excel, "Excel exportado / planilla Apps Script", "814 productos")
+
+Rel(cajera, spa, "Usa", "Navegador")
+Rel(admin, spa, "Usa", "Navegador")
+Rel(spa, api, "Llama", "JSON/HTTPS · cookies de sesión")
+Rel(api, db, "Lee y escribe", "Eloquent / Query Builder · transacciones")
+Rel(api, files, "Guarda fotos")
+Rel(api, verificador, "Ejecuta", "Proceso local")
+Rel(verificador, excel, "Lee")
+Rel(api, banco, "Emite y consulta QR", "HTTPS", $tags="pendiente")
+Rel(api, agente, "Trabajos de impresión", "Cola", $tags="pendiente")
+Rel(agente, impresora, "Imprime y corta", "USB", $tags="pendiente")
+
+SHOW_LEGEND()
+@enduml

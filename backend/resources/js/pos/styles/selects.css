@@ -1,0 +1,244 @@
+/* ==================== DESPLEGABLES ====================
+   Un solo diseño para todos los <select> de la app.
+   1. Campo cerrado: funciona en todos los navegadores (flecha propia, hover, error, deshabilitado).
+   2. Lista abierta: Chrome y Edge recientes (appearance: base-select). Safari y Firefox
+      muestran la lista del sistema con el campo ya diseñado.
+*/
+
+.mj-select,
+.mj-bulk-select {
+  --mj-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f6aa3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --mj-select-chevron-muted: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 38px;
+  background-color: var(--cb-surface);
+  background-image: var(--mj-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px 16px;
+  color: var(--cb-text);
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.mj-select:hover:not(:disabled),
+.mj-bulk-select:hover:not(:disabled) {
+  border-color: var(--cb-brand-blue);
+  background-color: var(--cb-surface-subtle);
+}
+
+/* Las reglas de foco y error previas usan el atajo `background`, que borraba la flecha. */
+.mj-select:focus,
+.mj-bulk-select:focus {
+  outline: none;
+  border-color: var(--cb-brand-blue);
+  background-color: #ffffff;
+  background-image: var(--mj-select-chevron);
+  box-shadow: 0 0 0 3px var(--cb-blue-soft);
+}
+
+.mj-select.has-error,
+select.mj-input.has-error {
+  border-color: var(--cb-danger);
+  background-color: #fffafa;
+  background-image: var(--mj-select-chevron);
+}
+
+.mj-select.has-error:focus {
+  box-shadow: 0 0 0 3px var(--cb-danger-soft);
+}
+
+.mj-select:disabled,
+.mj-bulk-select:disabled {
+  cursor: not-allowed;
+  border-color: var(--cb-border);
+  background-color: var(--cb-bg);
+  background-image: var(--mj-select-chevron-muted);
+  color: var(--cb-text-secondary);
+  opacity: 1;
+}
+
+/* Tamaño chico: presentación dentro del carrito */
+.mj-select.mj-select-sm {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 32px 4px 10px;
+  background-position: right 9px center;
+  background-size: 14px 14px;
+  font-size: 13px;
+}
+
+/* Hoja de carga masiva: celdas densas */
+.mj-bulk-select {
+  padding-right: 30px;
+  background-position: right 8px center;
+  background-size: 14px 14px;
+}
+
+/* ==================== LISTA ABIERTA (Chrome / Edge) ==================== */
+@supports (appearance: base-select) {
+  .mj-select,
+  .mj-bulk-select {
+    appearance: base-select;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background-image: none;
+  }
+
+  .mj-select:focus,
+  .mj-select.has-error,
+  select.mj-input.has-error,
+  .mj-bulk-select:focus,
+  .mj-select:disabled,
+  .mj-bulk-select:disabled {
+    background-image: none;
+  }
+
+  .mj-select {
+    padding-right: 12px;
+  }
+
+  .mj-select.mj-select-sm {
+    padding-right: 8px;
+  }
+
+  .mj-bulk-select {
+    padding-right: 8px;
+  }
+
+  .mj-select::picker-icon,
+  .mj-bulk-select::picker-icon {
+    content: '';
+    width: 16px;
+    height: 16px;
+    margin-left: auto;
+    flex-shrink: 0;
+    background: var(--mj-select-chevron) center / 16px 16px no-repeat;
+    transition: rotate 0.18s ease;
+  }
+
+  .mj-select.mj-select-sm::picker-icon,
+  .mj-bulk-select::picker-icon {
+    width: 14px;
+    height: 14px;
+    background-size: 14px 14px;
+  }
+
+  .mj-select:disabled::picker-icon,
+  .mj-bulk-select:disabled::picker-icon {
+    background-image: var(--mj-select-chevron-muted);
+  }
+
+  .mj-select:open::picker-icon,
+  .mj-bulk-select:open::picker-icon {
+    rotate: 180deg;
+  }
+
+  .mj-select:open,
+  .mj-bulk-select:open {
+    border-color: var(--cb-brand-blue);
+    box-shadow: 0 0 0 3px var(--cb-blue-soft);
+  }
+
+  .mj-select::picker(select),
+  .mj-bulk-select::picker(select) {
+    appearance: base-select;
+    min-width: anchor-size(width);
+    max-height: min(320px, 60vh);
+    margin-block: 6px;
+    padding: 6px;
+    border: 1px solid var(--cb-border);
+    border-radius: 10px;
+    background: #ffffff;
+    box-shadow: 0 12px 32px rgba(15, 42, 64, 0.16), 0 2px 6px rgba(15, 42, 64, 0.08);
+    opacity: 1;
+    transition: opacity 0.14s ease, translate 0.14s ease, display 0.14s allow-discrete, overlay 0.14s allow-discrete;
+  }
+
+  .mj-select::picker(select):popover-open,
+  .mj-bulk-select::picker(select):popover-open {
+    opacity: 1;
+    translate: 0 0;
+  }
+
+  @starting-style {
+    .mj-select::picker(select):popover-open,
+    .mj-bulk-select::picker(select):popover-open {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+
+  .mj-select option,
+  .mj-bulk-select option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 38px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    color: var(--cb-text);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .mj-select.mj-select-sm option,
+  .mj-bulk-select option {
+    min-height: 34px;
+    font-size: 13px;
+  }
+
+  .mj-select option:hover,
+  .mj-select option:focus-visible,
+  .mj-bulk-select option:hover,
+  .mj-bulk-select option:focus-visible {
+    outline: none;
+    background: var(--cb-blue-soft);
+  }
+
+  .mj-select option:checked,
+  .mj-bulk-select option:checked {
+    background: var(--cb-blue-soft);
+    color: var(--cb-primary);
+    font-weight: 700;
+  }
+
+  .mj-select option:disabled,
+  .mj-bulk-select option:disabled {
+    color: #94a3b8;
+    cursor: not-allowed;
+    background: transparent;
+  }
+
+  /* Check propio a la derecha de la opción elegida */
+  .mj-select option::checkmark,
+  .mj-bulk-select option::checkmark {
+    order: 1;
+    content: '';
+    width: 16px;
+    height: 16px;
+    margin-left: auto;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f6aa3' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5 10 17l9-10'/%3E%3C/svg%3E")
+      center / 16px 16px no-repeat;
+  }
+
+  .mj-select option:not(:checked)::checkmark,
+  .mj-bulk-select option:not(:checked)::checkmark {
+    visibility: hidden;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mj-select::picker-icon,
+    .mj-bulk-select::picker-icon,
+    .mj-select::picker(select),
+    .mj-bulk-select::picker(select) {
+      transition: none;
+    }
+  }
+}

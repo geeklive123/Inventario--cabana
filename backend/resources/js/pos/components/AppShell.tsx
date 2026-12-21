@@ -1,22 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AppScreen, MeResponse, SelectedWorkstation } from '../types/api';
-import { BrandLogo } from './BrandLogo';
+import { BrandLogo, BrandMark } from './BrandLogo';
+import { confirmNavigation } from '../utils/navigationGuard';
+import { navOwner } from '../utils/screens';
+import { useAdminBranch } from '../hooks/adminBranch';
+import { BranchSwitcher } from './BranchSwitcher';
 import {
+  AlertIcon,
   BranchIcon,
   CartIcon,
   CashIcon,
+  ChevronRightIcon,
+  CloseIcon,
   ChartBarIcon,
   HomeIcon,
   ImportReviewIcon,
   InventoryIcon,
-  LinkBranchIcon,
   LogoutIcon,
-  MenuIcon,
+  MoreIcon,
   PackageIcon,
   QrCodeIcon,
   RegisterIcon,
   SidebarCollapseIcon,
-  TagIcon,
   UsersIcon,
 } from './Icons';
 
@@ -27,6 +32,7 @@ interface AppShellProps {
   onLogout: () => Promise<void>;
   workstation: SelectedWorkstation | null;
   hasUncertainPosSale?: boolean;
+  qrCheckoutEnabled?: boolean;
   children: React.ReactNode;
 }
 
@@ -37,6 +43,96 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined;
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, [query]);
+  return matches;
+}
+
+const SIDEBAR_PREF_KEY = 'cabana:sidebar-collapsed';
+
+function readSidebarPreference(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_PREF_KEY);
+    if (saved === '1') return true;
+    if (saved === '0') return false;
+  } catch {
+    // Sin acceso a localStorage: se usa el tamaño de pantalla.
+  }
+  return (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(min-width: 961px) and (max-width: 1180px)').matches
+  );
+}
+
+interface NavItem {
+  screen: AppScreen;
+  label: string;
+  icon: React.ReactNode;
+}
+
+/** Menú de la cajera: vender, cuidar su turno y consultar productos. */
+const CASHIER_ITEMS: NavItem[] = [
+  { screen: 'pos', label: 'Vender', icon: <CartIcon /> },
+  { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
+  { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
+];
+
+/** Administración supervisa: no vende ni tiene turno de caja propio. */
+const ADMIN_OPERATION_ITEMS: NavItem[] = [
+  { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
+  { screen: 'inventory', label: 'Inventario', icon: <InventoryIcon /> },
+  { screen: 'admin-reports', label: 'Reportes', icon: <ChartBarIcon /> },
+];
+
+/** Breve descripción de cada sección en la hoja "Más" del móvil. */
+const MORE_HINTS: Partial<Record<AppScreen, string>> = {
+  'admin-catalog-imports': 'Importar y revisar el catálogo',
+  'admin-qr-incidents': 'Cobros QR por revisar',
+  'admin-bank-settings': 'Conexión y activación de Banco Económico',
+  'admin-users': 'Cuentas del personal',
+  'admin-branches': 'Sucursales, cajas y asignaciones',
+};
+
+const ADMIN_ITEMS: NavItem[] = [
+  { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
+  {
+    screen: 'admin-catalog-imports',
+    label: 'Migración de catálogo',
+    icon: <ImportReviewIcon />,
+  },
+  {
+    screen: 'admin-qr-incidents',
+    label: 'Incidencias QR',
+    icon: <QrCodeIcon />,
+  },
+  { screen: 'admin-users', label: 'Usuarios', icon: <UsersIcon /> },
+  {
+    screen: 'admin-branches',
+    label: 'Sucursales y cajas',
+    icon: <BranchIcon />,
+  },
+];
+
+interface RailTip {
+  text: string;
+  top: number;
+  left: number;
+}
+
 export function AppShell({
   user,
   activeScreen,
@@ -44,17 +140,151 @@ export function AppShell({
   onLogout,
   workstation,
   hasUncertainPosSale = false,
+  qrCheckoutEnabled = false,
   children,
 }: AppShellProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const moreSheetRef = useRef<HTMLDivElement>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarPreference);
+  const [railTip, setRailTip] = useState<RailTip | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const branchScope = useAdminBranch();
+
+  const isNarrow = useMediaQuery('(max-width: 960px)');
+  // En pantallas angostas el menú lateral no se muestra: navegan la barra inferior y la hoja "Más".
+  const compact = sidebarCollapsed && !isNarrow;
 
   const isAdmin = user.role === 'admin';
 
+  const cashierNavItems: NavItem[] = qrCheckoutEnabled
+    ? [
+        { screen: 'pos', label: 'Vender', icon: <CartIcon /> },
+        { screen: 'qr-payments', label: 'Pagos QR de caja', icon: <QrCodeIcon /> },
+        { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
+        { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
+      ]
+    : CASHIER_ITEMS;
+
+  const adminOperationNavItems: NavItem[] = user.can_manage_bank_settings
+    ? [
+        { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
+        { screen: 'pos', label: 'Vender', icon: <CartIcon /> },
+        { screen: 'qr-payments', label: 'Pagos QR de caja', icon: <QrCodeIcon /> },
+        ...ADMIN_OPERATION_ITEMS.slice(1),
+      ]
+    : ADMIN_OPERATION_ITEMS;
+
+  const adminManageNavItems: NavItem[] = user.can_manage_bank_settings
+    ? [
+        ...ADMIN_ITEMS.slice(0, 3),
+        {
+          screen: 'admin-bank-settings',
+          label: 'Configuración · Pagos QR',
+          icon: <QrCodeIcon />,
+        },
+        ...ADMIN_ITEMS.slice(3),
+      ]
+    : ADMIN_ITEMS;
+
+  const currentNav = navOwner(activeScreen, isAdmin);
+
+  const quickItems: {
+    screen: AppScreen;
+    label: string;
+    icon: React.ReactNode;
+  }[] = isAdmin
+    ? [
+        { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
+        {
+          screen: 'inventory',
+          label: 'Inventario',
+          icon: <InventoryIcon />,
+        },
+        {
+          screen: 'admin-reports',
+          label: 'Reportes',
+          icon: <ChartBarIcon />,
+        },
+        {
+          screen: 'admin-products',
+          label: 'Productos',
+          icon: <PackageIcon />,
+        },
+      ]
+    : cashierNavItems.map(({ screen, label, icon }) => ({
+        screen,
+        label,
+        icon,
+      }));
+
+  // Secciones de administración que no caben en la barra inferior.
+  const moreItems = isAdmin
+    ? adminManageNavItems.filter((item) => !quickItems.some((quick) => quick.screen === item.screen))
+    : [];
+
+  useEffect(() => {
+    if (!moreOpen && !accountOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (moreOpen) moreButtonRef.current?.focus();
+        setMoreOpen(false);
+        setAccountOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moreOpen, accountOpen]);
+
+  useEffect(() => {
+    if (moreOpen) moreSheetRef.current?.focus();
+  }, [moreOpen]);
+
+  // Si la pantalla se agranda con la hoja abierta, se cierra sola.
+  useEffect(() => {
+    if (!isNarrow) setMoreOpen(false);
+  }, [isNarrow]);
+
   function handleSelect(screen: AppScreen) {
-    setMobileMenuOpen(false);
+    if (screen !== activeScreen && !confirmNavigation()) return;
+    setMoreOpen(false);
     onNavigate(screen);
+  }
+
+  function closeMore() {
+    setMoreOpen(false);
+    moreButtonRef.current?.focus();
+  }
+
+  function toggleSidebar() {
+    setRailTip(null);
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_PREF_KEY, next ? '1' : '0');
+      } catch {
+        // Preferencia no guardada; el menú igual cambia.
+      }
+      return next;
+    });
+  }
+
+  // Etiqueta flotante del riel compacto: se posiciona fuera del área con scroll para que no se recorte.
+  function showRailTip(event: React.SyntheticEvent<HTMLElement>) {
+    if (!compact) return;
+    const target = (event.target as HTMLElement).closest<HTMLElement>('[data-tip]');
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    setRailTip({
+      text: target.dataset.tip ?? '',
+      top: rect.top + rect.height / 2,
+      left: rect.right + 10,
+    });
+  }
+
+  function hideRailTip() {
+    setRailTip(null);
   }
 
   async function handleLogoutClick() {
@@ -67,60 +297,78 @@ export function AppShell({
   }
 
   const workstationTooltip = workstation
-    ? `${workstation.branchName} · ${workstation.registerName} (${
-        workstation.sessionId ? `Caja abierta · Sesión #${workstation.sessionId}` : 'Caja cerrada'
-      })`
-    : 'Sin caja activa';
+    ? `${workstation.branchName} · ${workstation.registerName} · ${
+        workstation.sessionId ? `Caja abierta, sesión #${workstation.sessionId}` : 'Caja cerrada'
+      }`
+    : 'Sin caja abierta';
+
+  const labelClass = compact ? 'mj-sr-only' : undefined;
+
+  function renderNavItem(item: NavItem) {
+    const isActive = currentNav === item.screen;
+    return (
+      <button
+        key={item.screen}
+        type="button"
+        className={`mj-nav-btn ${isActive ? 'is-active' : ''}`}
+        onClick={() => handleSelect(item.screen)}
+        aria-current={isActive ? 'page' : undefined}
+        data-tip={item.label}
+      >
+        {item.icon}
+        <span className={labelClass}>{item.label}</span>
+      </button>
+    );
+  }
 
   return (
-    <div className={`mj-shell ${sidebarCollapsed ? 'is-collapsed' : ''}`}>
-      <div
-        className={`mj-mobile-backdrop ${mobileMenuOpen ? 'is-open' : ''}`}
-        onClick={() => setMobileMenuOpen(false)}
-        aria-hidden="true"
-      />
-
+    <div className={`mj-shell ${compact ? 'is-collapsed' : ''}`}>
       <aside
-        className={`mj-sidebar ${mobileMenuOpen ? 'is-open' : ''} ${
-          sidebarCollapsed ? 'is-collapsed' : ''
-        }`}
+        className={`mj-sidebar ${compact ? 'is-collapsed' : ''}`}
         aria-label="Navegación principal"
+        onMouseOver={showRailTip}
+        onFocus={showRailTip}
+        onMouseLeave={hideRailTip}
+        onBlur={hideRailTip}
       >
         <div className="mj-sidebar-top">
-          {sidebarCollapsed ? (
-            <span className="mj-sidebar-monogram" title="Importadora Cabana">
-              IC
+          {compact ? (
+            <span className="mj-sidebar-monogram" data-tip="Importadora Cabana">
+              <BrandMark size={36} />
             </span>
           ) : (
             <div className="mj-sidebar-brand-wrap">
               <BrandLogo inverted />
-              <span className="mj-sidebar-role-badge">{isAdmin ? 'Admin' : 'Cajera'}</span>
             </div>
           )}
-
-          <button
-            type="button"
-            className="mj-sidebar-collapse-btn"
-            onClick={() => setSidebarCollapsed((v) => !v)}
-            aria-label={sidebarCollapsed ? 'Expandir menú lateral' : 'Plegar menú lateral'}
-            title={sidebarCollapsed ? 'Expandir menú lateral' : 'Plegar menú lateral'}
-          >
-            <SidebarCollapseIcon size={17} collapsed={sidebarCollapsed} />
-          </button>
         </div>
 
-        <div className="mj-workstation-pill" title={workstationTooltip}>
-          {sidebarCollapsed ? (
-            <div className="mj-workstation-pill-compact">
-              <RegisterIcon size={16} />
+        {/* Solo la cajera tiene caja propia: administración ve las cajas en el Panel. */}
+        {!isAdmin &&
+          (compact ? (
+            <button
+              type="button"
+              className="mj-workstation-pill mj-workstation-pill-compact"
+              onClick={() => handleSelect(workstation?.sessionId ? 'cash-sessions' : 'pos')}
+              aria-label={`Puesto actual: ${workstationTooltip}. ${
+                workstation?.sessionId ? 'Ver mi turno' : 'Elegir caja'
+              }`}
+              data-tip={workstationTooltip}
+            >
+              <RegisterIcon size={18} />
               <span
-                className={`mj-workstation-dot ${
-                  workstation?.sessionId ? 'is-open' : 'is-closed'
-                }`}
+                className={`mj-workstation-dot ${workstation?.sessionId ? 'is-open' : 'is-closed'}`}
               />
-            </div>
+            </button>
           ) : (
-            <>
+            <button
+              type="button"
+              className="mj-workstation-pill is-link"
+              onClick={() => handleSelect(workstation?.sessionId ? 'cash-sessions' : 'pos')}
+              aria-label={`Puesto actual: ${workstationTooltip}. ${
+                workstation?.sessionId ? 'Ver mi turno' : 'Elegir caja'
+              }`}
+            >
               <div className="mj-workstation-pill-label">
                 <RegisterIcon size={14} />
                 <span>Puesto y sesión</span>
@@ -130,278 +378,289 @@ export function AppShell({
                   {workstation.branchName} · {workstation.registerName}
                   {workstation.sessionId ? (
                     <div className="mj-workstation-pill-status is-open">
-                      ● Caja abierta · Sesión #{workstation.sessionId}
+                      <span className="mj-workstation-dot is-open" aria-hidden="true" />
+                      Caja abierta · Sesión #{workstation.sessionId}
                     </div>
                   ) : (
                     <div className="mj-workstation-pill-status">Caja cerrada</div>
                   )}
                 </div>
               ) : (
-                <div className="mj-workstation-pill-value is-empty">Sin caja activa</div>
-              )}
-            </>
-          )}
-
-          {hasUncertainPosSale && (
-            <button
-              type="button"
-              className="mj-sidebar-alert-btn"
-              onClick={() => handleSelect('pos')}
-              title="Cobro POS pendiente de verificar"
-            >
-              {sidebarCollapsed ? (
-                <>
-                  <span aria-hidden="true">⚠</span>
-                  <span className="mj-sr-only">Cobro POS pendiente de verificar</span>
-                </>
-              ) : (
-                '⚠ Cobro POS pendiente de verificar'
+                <div className="mj-workstation-pill-value is-empty">Sin caja abierta</div>
               )}
             </button>
-          )}
-        </div>
+          ))}
 
-        <nav className="mj-nav-scroll">
-          {!sidebarCollapsed && <div className="mj-nav-section-label">Operación</div>}
-          <div className="mj-nav-list">
-            <button
-              type="button"
-              className={`mj-nav-btn ${activeScreen === 'dashboard' ? 'is-active' : ''}`}
-              onClick={() => handleSelect('dashboard')}
-              title="Panel principal"
-            >
-              <HomeIcon />
-              <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Panel principal</span>
-            </button>
+        {hasUncertainPosSale && (
+          <button
+            type="button"
+            className="mj-sidebar-alert-btn"
+            onClick={() => handleSelect('pos')}
+            data-tip="Cobro pendiente de verificar"
+          >
+            <AlertIcon size={16} />
+            <span className={labelClass}>Cobro pendiente de verificar</span>
+          </button>
+        )}
 
-            <button
-              type="button"
-              className={`mj-nav-btn ${activeScreen === 'pos' ? 'is-active' : ''}`}
-              onClick={() => handleSelect('pos')}
-              title="Punto de venta"
-            >
-              <CartIcon />
-              <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Punto de venta</span>
-            </button>
-
-            <button
-              type="button"
-              className={`mj-nav-btn ${activeScreen === 'qr-payments' ? 'is-active' : ''}`}
-              onClick={() => handleSelect('qr-payments')}
-              title="Pagos QR de caja"
-            >
-              <QrCodeIcon />
-              <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Pagos QR de caja</span>
-            </button>
-
-            <button
-              type="button"
-              className={`mj-nav-btn ${activeScreen === 'workstation' ? 'is-active' : ''}`}
-              onClick={() => handleSelect('workstation')}
-              title="Sucursal y caja"
-            >
-              <RegisterIcon />
-              <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Sucursal y caja</span>
-            </button>
-
-            <button
-              type="button"
-              className={`mj-nav-btn ${activeScreen === 'cash-sessions' ? 'is-active' : ''}`}
-              onClick={() => handleSelect('cash-sessions')}
-              title="Movimientos y cierres"
-            >
-              <CashIcon />
-              <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>
-                Movimientos y cierres
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className={`mj-nav-btn ${activeScreen === 'catalog-products' ? 'is-active' : ''}`}
-              onClick={() => handleSelect('catalog-products')}
-              title="Productos por sucursal"
-            >
-              <TagIcon />
-              <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>
-                Productos por sucursal
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className={`mj-nav-btn ${activeScreen === 'inventory' ? 'is-active' : ''}`}
-              onClick={() => handleSelect('inventory')}
-              title="Inventario"
-            >
-              <InventoryIcon />
-              <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Inventario</span>
-            </button>
-
-            <button
-              type="button"
-              className={`mj-nav-btn ${activeScreen === 'admin-reports' ? 'is-active' : ''}`}
-              onClick={() => handleSelect('admin-reports')}
-              title="Reportes"
-            >
-              <ChartBarIcon />
-              <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Reportes</span>
-            </button>
-          </div>
-
-          {isAdmin && (
+        <nav className="mj-nav-scroll" onScroll={hideRailTip}>
+          {isAdmin ? (
             <>
-              {!sidebarCollapsed && <div className="mj-nav-section-label">Administración</div>}
-              {sidebarCollapsed && <div className="mj-nav-divider" aria-hidden="true" />}
-              <div className="mj-nav-list">
-                <button
-                  type="button"
-                  className={`mj-nav-btn ${activeScreen === 'admin-products' ? 'is-active' : ''}`}
-                  onClick={() => handleSelect('admin-products')}
-                  title="Productos"
-                >
-                  <PackageIcon />
-                  <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Productos</span>
-                </button>
-
-                <button
-                  type="button"
-                  className={`mj-nav-btn ${
-                    activeScreen === 'admin-catalog-imports' ? 'is-active' : ''
-                  }`}
-                  onClick={() => handleSelect('admin-catalog-imports')}
-                  title="Migración 814 productos"
-                >
-                  <ImportReviewIcon />
-                  <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>
-                    Migración 814 productos
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className={`mj-nav-btn ${
-                    activeScreen === 'admin-qr-incidents' ? 'is-active' : ''
-                  }`}
-                  onClick={() => handleSelect('admin-qr-incidents')}
-                  title="Incidencias QR"
-                >
-                  <QrCodeIcon />
-                  <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>
-                    Incidencias QR
-                  </span>
-                </button>
-
-                {user.can_manage_bank_settings && (
-                <button type="button" className={`mj-nav-btn ${activeScreen === 'admin-bank-settings' ? 'is-active' : ''}`}
-                  onClick={() => handleSelect('admin-bank-settings')} title="Configuración de pagos QR">
-                  <QrCodeIcon /><span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Configuración · Pagos QR</span>
-                </button>
-                )}
-                <button
-                  type="button"
-                  className={`mj-nav-btn ${activeScreen === 'admin-users' ? 'is-active' : ''}`}
-                  onClick={() => handleSelect('admin-users')}
-                  title="Usuarios"
-                >
-                  <UsersIcon />
-                  <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Usuarios</span>
-                </button>
-
-                <button
-                  type="button"
-                  className={`mj-nav-btn ${
-                    activeScreen === 'admin-assignments' ? 'is-active' : ''
-                  }`}
-                  onClick={() => handleSelect('admin-assignments')}
-                  title="Asignación de sucursales"
-                >
-                  <LinkBranchIcon />
-                  <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>
-                    Asignación de sucursales
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className={`mj-nav-btn ${
-                    activeScreen === 'admin-branches' ? 'is-active' : ''
-                  }`}
-                  onClick={() => handleSelect('admin-branches')}
-                  title="Sucursales"
-                >
-                  <BranchIcon />
-                  <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Sucursales</span>
-                </button>
-
-                <button
-                  type="button"
-                  className={`mj-nav-btn ${
-                    activeScreen === 'admin-registers' ? 'is-active' : ''
-                  }`}
-                  onClick={() => handleSelect('admin-registers')}
-                  title="Cajas por sucursal"
-                >
-                  <RegisterIcon />
-                  <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>
-                    Cajas por sucursal
-                  </span>
-                </button>
-              </div>
+              {!compact && <div className="mj-nav-section-label">Operación</div>}
+              <div className="mj-nav-list">{adminOperationNavItems.map(renderNavItem)}</div>
+              {compact ? (
+                <div className="mj-nav-divider" aria-hidden="true" />
+              ) : (
+                <div className="mj-nav-section-label">Administración</div>
+              )}
+              <div className="mj-nav-list">{adminManageNavItems.map(renderNavItem)}</div>
             </>
+          ) : (
+            <div className="mj-nav-list is-first">{cashierNavItems.map(renderNavItem)}</div>
           )}
         </nav>
 
         <div className="mj-sidebar-footer">
-          <div className="mj-user-summary" title={`${user.name} (${user.email})`}>
-            <div className={`mj-avatar ${!isAdmin ? 'is-cashier' : ''}`}>
+          <button
+            type="button"
+            className="mj-sidebar-toggle"
+            onClick={toggleSidebar}
+            aria-expanded={!compact}
+            data-tip="Expandir menú"
+          >
+            <SidebarCollapseIcon size={18} collapsed={compact} />
+            <span className={labelClass}>{compact ? 'Expandir menú' : 'Contraer menú'}</span>
+          </button>
+
+          <div
+            className="mj-user-summary"
+            data-tip={`${user.name} · ${isAdmin ? 'Administrador' : 'Cajera'}`}
+          >
+            <div className={`mj-avatar ${!isAdmin ? 'is-cashier' : ''}`} aria-hidden={!compact}>
               {getInitials(user.name)}
             </div>
-            {!sidebarCollapsed && (
+            {compact ? (
+              <span className="mj-sr-only">{user.name}</span>
+            ) : (
               <div className="mj-user-meta">
-                <div className="mj-user-name" title={user.name}>
+                <div className="mj-user-name" title={`${user.name} · ${user.email}`}>
                   {user.name}
                 </div>
                 <div className="mj-user-email" title={user.email}>
-                  {user.email}
+                  {isAdmin ? 'Administrador' : 'Cajera'}
                 </div>
               </div>
             )}
           </div>
+
+          {isAdmin &&
+            (compact ? (
+              <button
+                type="button"
+                className="mj-branch-rail"
+                onClick={toggleSidebar}
+                data-tip={`Sucursal: ${branchScope?.branch?.name ?? 'sin asignar'}`}
+                aria-label={`Sucursal activa: ${branchScope?.branch?.name ?? 'sin asignar'}. Expandir menú para cambiarla`}
+              >
+                <BranchIcon size={18} />
+              </button>
+            ) : (
+              <BranchSwitcher tone="dark" />
+            ))}
 
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm mj-btn-block"
             onClick={handleLogoutClick}
             disabled={loggingOut}
-            title="Cerrar sesión"
+            data-tip="Cerrar sesión"
           >
             <LogoutIcon />
-            <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>
+            <span className={labelClass}>
               {loggingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}
             </span>
           </button>
         </div>
       </aside>
 
+      {compact && railTip && (
+        <div
+          className="mj-rail-tip"
+          role="tooltip"
+          style={{ top: railTip.top, left: railTip.left }}
+        >
+          {railTip.text}
+        </div>
+      )}
+
       <div className="mj-main-wrapper">
-        <header className="mj-mobile-topbar">
-          <button
-            type="button"
-            className="mj-icon-btn"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Abrir menú de navegación"
-          >
-            <MenuIcon />
-          </button>
+        <header className={`mj-mobile-topbar ${accountOpen ? 'is-account-open' : ''}`}>
           <BrandLogo />
-          <span className={`mj-badge ${isAdmin ? 'mj-badge-purple' : 'mj-badge-pink'}`}>
-            {isAdmin ? 'Admin' : 'Cajera'}
-          </span>
+          {!isAdmin && (
+            <button
+              type="button"
+              className="mj-topbar-status"
+              data-label={workstation ? workstation.registerName : 'Sin caja'}
+              aria-label={`Puesto actual: ${workstationTooltip}`}
+              onClick={() => handleSelect(workstation?.sessionId ? 'cash-sessions' : 'pos')}
+            >
+              <span
+                className={`mj-workstation-dot ${workstation?.sessionId ? 'is-open' : 'is-closed'}`}
+              />
+            </button>
+          )}
+          <div className="mj-account">
+            <button
+              type="button"
+              className={`mj-account-btn ${!isAdmin ? 'is-cashier' : ''}`}
+              onClick={() => setAccountOpen((v) => !v)}
+              aria-expanded={accountOpen}
+              aria-haspopup="dialog"
+              aria-label={`Cuenta de ${user.name}`}
+            >
+              {getInitials(user.name)}
+            </button>
+            {accountOpen && (
+              <>
+                <div
+                  className="mj-account-backdrop"
+                  onClick={() => setAccountOpen(false)}
+                  aria-hidden="true"
+                />
+                <div className="mj-account-pop" role="dialog" aria-label="Tu cuenta">
+                  <div className="mj-account-head">
+                    <div className={`mj-avatar ${!isAdmin ? 'is-cashier' : ''}`} aria-hidden="true">
+                      {getInitials(user.name)}
+                    </div>
+                    <div className="mj-account-meta">
+                      <div className="mj-account-name">{user.name}</div>
+                      <div className="mj-account-role">
+                        {isAdmin ? 'Administrador' : 'Cajera'} · {user.email}
+                      </div>
+                    </div>
+                  </div>
+                  {isAdmin && <BranchSwitcher tone="light" />}
+                  <div className="mj-account-divider" aria-hidden="true" />
+                  <div className="mj-account-actions">
+                    <button
+                      type="button"
+                      className="mj-account-action is-danger"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        void handleLogoutClick();
+                      }}
+                      disabled={loggingOut}
+                    >
+                      <LogoutIcon />
+                      <span>{loggingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </header>
 
         <main className="mj-main">{children}</main>
       </div>
+
+      <nav className="mj-bottom-nav" aria-label="Acceso rápido">
+        {quickItems.map((item) => {
+          const isActive = !moreOpen && currentNav === item.screen;
+          const alert = item.screen === 'pos' && hasUncertainPosSale;
+          return (
+            <button
+              key={item.screen}
+              type="button"
+              className={`mj-bottom-nav-btn ${isActive ? 'is-active' : ''}`}
+              data-label={item.label}
+              aria-label={
+                alert ? `Ir a ${item.label}, hay un cobro sin verificar` : `Ir a ${item.label}`
+              }
+              aria-current={currentNav === item.screen ? 'page' : undefined}
+              onClick={() => handleSelect(item.screen)}
+            >
+              <span className="mj-bottom-nav-icon">
+                {item.icon}
+                {alert && <span className="mj-bottom-nav-alert" aria-hidden="true" />}
+              </span>
+            </button>
+          );
+        })}
+        {moreItems.length > 0 && (
+          <button
+            ref={moreButtonRef}
+            type="button"
+            className={`mj-bottom-nav-btn ${
+              moreOpen || moreItems.some((item) => item.screen === currentNav) ? 'is-active' : ''
+            }`}
+            data-label="Más"
+            aria-label="Más secciones"
+            aria-haspopup="dialog"
+            aria-expanded={moreOpen}
+            onClick={() => (moreOpen ? closeMore() : setMoreOpen(true))}
+          >
+            <span className="mj-bottom-nav-icon">
+              <MoreIcon />
+            </span>
+          </button>
+        )}
+      </nav>
+
+      {moreOpen && (
+        <>
+          <div className="mj-more-backdrop" onClick={closeMore} aria-hidden="true" />
+          <div
+            ref={moreSheetRef}
+            className="mj-more-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mj-more-title"
+            tabIndex={-1}
+          >
+            <div className="mj-more-grabber" aria-hidden="true" />
+            <div className="mj-more-head">
+              <h2 id="mj-more-title" className="mj-more-title">
+                Más secciones
+              </h2>
+              <button
+                type="button"
+                className="mj-more-close"
+                onClick={closeMore}
+                aria-label="Cerrar"
+              >
+                <CloseIcon size={18} />
+              </button>
+            </div>
+            <ul className="mj-more-list">
+              {moreItems.map((item) => {
+                const isActive = currentNav === item.screen;
+                return (
+                  <li key={item.screen}>
+                    <button
+                      type="button"
+                      className={`mj-more-item ${isActive ? 'is-active' : ''}`}
+                      aria-current={isActive ? 'page' : undefined}
+                      onClick={() => handleSelect(item.screen)}
+                    >
+                      <span className="mj-more-item-icon" aria-hidden="true">
+                        {item.icon}
+                      </span>
+                      <span className="mj-more-item-text">
+                        <span className="mj-more-item-label">{item.label}</span>
+                        {MORE_HINTS[item.screen] && (
+                          <span className="mj-more-item-hint">{MORE_HINTS[item.screen]}</span>
+                        )}
+                      </span>
+                      <ChevronRightIcon size={18} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </>
+      )}
     </div>
   );
 }

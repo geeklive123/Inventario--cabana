@@ -215,3 +215,40 @@ Verificación de esta preparación: 112 pruebas PHP aprobadas con SQLite en memo
 La configuración real permanece cifrada en la SQLite privada existente, con su APP_KEY original y QR deshabilitado. Se creó un respaldo coherente antes de los cambios y se verificó la integridad de ambas bases y la igualdad del contenido cifrado. La carpeta, los archivos existentes y los nuevos respaldos están restringidos al usuario Windows, Administradores y SYSTEM; los permisos anteriores se conservaron en la carpeta protegida. Se creó un administrador privado con permiso bancario y se retiró ese permiso de las cuentas demo. Laravel verificó localmente su contraseña y el descifrado sin revelar valores. El simulador tiene base y clave independientes.
 
 No se contactó al banco. La autenticación real continúa bloqueada: el botón solo admite producción con debug desactivado, MySQL dedicado y caché compartida con bloqueo; esta SQLite no cumple esas condiciones. El protocolo de autenticación envía datos sensibles en la consulta HTTPS del proveedor de cifrado: antes de autorizar tráfico se debe confirmar que cliente, proxy, observabilidad y banco no registren URL o parámetros, y preparar un entorno privado compatible sin tocar MariaDB original. No habilitar la opción de servidor ni los cobros antes de comprobarlo. La autenticación y la posterior prueba de cobro requieren autorizaciones separadas.
+
+## Rama local `consolidado/propuesta-rodrigo` — revisión de calidad, interfaz y navegación
+
+Propuesta sobre la rama consolidada, sin publicar ni fusionar. Se revisaron flujos, validaciones y robustez, y se corrigió lo encontrado:
+- **Backend:** el cobro rechaza con `409 PRICE_CHANGED` y la cotización nueva si el total cambió con el carrito abierto. También se agregaron:
+  - presentación guardada en `sale_lines`;
+  - nota de diferencia en el cierre y cierre forzado por administración con motivo;
+  - restablecimiento y cambio de contraseña;
+  - idempotencia en movimientos de inventario;
+  - topes de importes y cantidades;
+  - normalización de texto para evitar duplicados de SKU y correo;
+  - re-codificación de imágenes;
+  - límite de intentos de acceso;
+  - mensajes en español.
+
+  La migración aditiva `2026_12_21_000020_qa_hardening` se aplicó solo a `runtime/sqlite-temporal/catalogo.sqlite`.
+- **Frontend:**
+  - identidad Cabana sin degradados y diseño adaptable a celular;
+  - carrito que sobrevive a recargar;
+  - fechas en hora de Bolivia;
+  - montos con coma o punto;
+  - desplegables con diseño propio.
+- **Navegación:**
+  - la cajera tiene **Vender** (abrir caja + cobrar), **Mi turno** (efectivo, ingresos, retiros y cierre) y **Productos** (precios, stock e historial);
+  - administración supervisa y no vende: Panel con ventas del día y cajas en uso, Inventario, Reportes, Productos, Migración de catálogo, Incidencias QR, Usuarios (con asignación) y Sucursales y cajas.
+
+  El servidor sigue permitiendo que un administrador asignado venda: ocultarlo es una decisión de menú pendiente de validar con el negocio.
+
+Pruebas con datos ficticios y SQLite en memoria: **108 pruebas PHP (1 omitida) y 1279 aserciones**, y **133 pruebas React en 23 archivos**, todas aprobadas, más compilación Vite. Pruebas nuevas:
+- `QaHardeningTest` (16 de integración);
+- unitarias PHP de `TextInput` y `PriceChangedException`;
+- unitarias React de reglas de pantalla por rol, fechas de Bolivia, borrador de carrito, última pantalla, fotos y montos;
+- pruebas del Panel y de los formularios de administración.
+
+Las pruebas Python no se ejecutaron en esta revisión. Quedan pendientes de acordar con el negocio: anulación y devoluciones, arqueo ciego y descuentos. La concurrencia real sigue requiriendo una base InnoDB dedicada.
+
+Propuesta de migración: usar una copia de la base del sistema anterior como fuente principal y el Excel como validación. Detalle en [PROPUESTA_MIGRACION_BD_ANTERIOR.md](../docs/PROPUESTA_MIGRACION_BD_ANTERIOR.md). Pendiente de conversar; no se implementó nada. También queda pendiente definir si los precios se calculan a partir del dólar (tipo de cambio, márgenes, redondeo y aprobación); hoy son valores fijos en bolivianos.

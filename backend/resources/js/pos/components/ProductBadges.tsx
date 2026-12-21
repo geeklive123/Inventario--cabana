@@ -23,7 +23,10 @@ export function ProductAvailabilityBadge({ product, showHint = false }: Availabi
   if (!product.stock_configured) {
     return (
       <div>
-        <span className="mj-badge mj-badge-neutral">◌ Sin configurar</span>
+        <span className="mj-badge mj-badge-neutral" style={{ whiteSpace: 'nowrap' }}>
+          <span className="mj-dot is-hollow" aria-hidden="true" />
+          Sin configurar
+        </span>
         {showHint && (
           <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)', marginTop: 3 }}>
             Sin inventario en esta sucursal
@@ -36,9 +39,12 @@ export function ProductAvailabilityBadge({ product, showHint = false }: Availabi
   if (product.stock_mode === 'unlimited' || product.stock_label === 'Ilimitado') {
     return (
       <div>
-        <span className="mj-badge mj-badge-teal">∞ Ilimitado</span>
+        <span className="mj-badge mj-badge-info" style={{ whiteSpace: 'nowrap' }}>
+          <span className="mj-dot" aria-hidden="true" />
+          Ilimitado
+        </span>
         {showHint && (
-          <div style={{ fontSize: 11.5, color: 'var(--mj-teal-ink)', marginTop: 3 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)', marginTop: 3 }}>
             Venta habilitada sin tope físico
           </div>
         )}
@@ -52,7 +58,10 @@ export function ProductAvailabilityBadge({ product, showHint = false }: Availabi
   if (units <= 0) {
     return (
       <div>
-        <span className="mj-badge mj-badge-red">● {unitsText}</span>
+        <span className="mj-badge mj-badge-danger" style={{ whiteSpace: 'nowrap' }}>
+          <span className="mj-dot" aria-hidden="true" />
+          {unitsText}
+        </span>
         {showHint && (
           <div style={{ fontSize: 11.5, color: 'var(--mj-red-ink)', marginTop: 3 }}>
             Controlado · Sin existencias
@@ -64,7 +73,10 @@ export function ProductAvailabilityBadge({ product, showHint = false }: Availabi
 
   return (
     <div>
-      <span className="mj-badge mj-badge-purple">● {unitsText}</span>
+      <span className="mj-badge mj-badge-success" style={{ whiteSpace: 'nowrap' }}>
+        <span className="mj-dot" aria-hidden="true" />
+        {unitsText}
+      </span>
       {showHint && (
         <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)', marginTop: 3 }}>
           Stock controlado
@@ -81,10 +93,10 @@ interface PresentationsProps {
 export function ProductPresentationsBadges({ product }: PresentationsProps) {
   const items: string[] = [];
   if (product.sell_unit) items.push('Unidad');
-  if (product.sell_dozen) items.push('Docena (12)');
+  if (product.sell_dozen) items.push('Docena');
   if (product.sell_box) {
     items.push(
-      product.units_per_box ? `Caja (${product.units_per_box} u.)` : 'Caja',
+      product.units_per_box ? `Caja de ${product.units_per_box}` : 'Caja',
     );
   }
 
@@ -109,7 +121,7 @@ interface InventoryStockBadgeProps {
 }
 
 /**
- * Muestra el estado de inventario del Sprint 03 (/api/branches/{b}/inventory y /stocks/{p}):
+ * Estado de inventario (/api/branches/{b}/inventory y /stocks/{p}):
  * - Sin configurar: configured === false (mode: null, units: null)
  * - Ilimitado: configured === true && mode === 'unlimited' (units: null, sin mostrar números inventados)
  * - Controlado: configured === true && mode === 'controlled' (units entero >= 0)
@@ -118,7 +130,10 @@ export function InventoryStockBadge({ stock, showHint = false }: InventoryStockB
   if (!stock.configured || stock.mode === null) {
     return (
       <div>
-        <span className="mj-badge mj-badge-neutral">◌ Sin configurar</span>
+        <span className="mj-badge mj-badge-neutral" style={{ whiteSpace: 'nowrap' }}>
+          <span className="mj-dot is-hollow" aria-hidden="true" />
+          Sin configurar
+        </span>
         {showHint && (
           <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)', marginTop: 3 }}>
             Pendiente de configuración inicial
@@ -131,9 +146,12 @@ export function InventoryStockBadge({ stock, showHint = false }: InventoryStockB
   if (stock.mode === 'unlimited') {
     return (
       <div>
-        <span className="mj-badge mj-badge-teal">∞ Ilimitado</span>
+        <span className="mj-badge mj-badge-info" style={{ whiteSpace: 'nowrap' }}>
+          <span className="mj-dot" aria-hidden="true" />
+          Ilimitado
+        </span>
         {showHint && (
-          <div style={{ fontSize: 11.5, color: 'var(--mj-teal-ink)', marginTop: 3 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)', marginTop: 3 }}>
             Sin límite numérico de unidades
           </div>
         )}
@@ -147,7 +165,10 @@ export function InventoryStockBadge({ stock, showHint = false }: InventoryStockB
   if (units <= 0) {
     return (
       <div>
-        <span className="mj-badge mj-badge-red">● {text}</span>
+        <span className="mj-badge mj-badge-danger" style={{ whiteSpace: 'nowrap' }}>
+          <span className="mj-dot" aria-hidden="true" />
+          {text}
+        </span>
         {showHint && (
           <div style={{ fontSize: 11.5, color: 'var(--mj-red-ink)', marginTop: 3 }}>
             Controlado · Sin existencias
@@ -159,7 +180,10 @@ export function InventoryStockBadge({ stock, showHint = false }: InventoryStockB
 
   return (
     <div>
-      <span className="mj-badge mj-badge-purple">● {text}</span>
+      <span className="mj-badge mj-badge-success" style={{ whiteSpace: 'nowrap' }}>
+        <span className="mj-dot" aria-hidden="true" />
+        {text}
+      </span>
       {showHint && (
         <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)', marginTop: 3 }}>
           Controlado

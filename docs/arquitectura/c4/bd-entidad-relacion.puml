@@ -1,0 +1,276 @@
+@startuml bd-entidad-relacion
+title Base de datos · modelo entidad-relación
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 60
+skinparam ranksep 70
+skinparam arrowColor #184F7D
+skinparam packageBorderColor #8A99A8
+skinparam packageFontColor #0F2A40
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #2C87C8
+  HeaderBackgroundColor #EAF3FA
+}
+hide circle
+hide empty members
+
+' Convención: * obligatorio · <<PK>> clave primaria · <<FK>> clave foránea · <<UK>> único
+' Dinero en centavos enteros (_cents). Los campos de auditoría created_at/updated_at se omiten salvo cuando son parte del registro.
+
+package "Acceso y estructura" {
+  entity users {
+    * id <<PK>>
+    --
+    * name
+    * email <<UK>>
+    * password
+    * role : admin | cashier
+    * active
+  }
+  entity branches {
+    * id <<PK>>
+    --
+    * name
+  }
+  entity branch_user {
+    * branch_id <<PK,FK>>
+    * user_id <<PK,FK>>
+  }
+  entity registers {
+    * id <<PK>>
+    --
+    * branch_id <<FK>>
+    * name
+    (branch_id, name) <<UK>>
+  }
+}
+
+package "Catálogo e inventario" {
+  entity products {
+    * id <<PK>>
+    --
+    * sku <<UK>> : texto exacto
+    factory_code
+    * name
+    description, category, brand
+    units_per_box
+    * sell_unit, sell_dozen, sell_box
+    * retail_cents : público 1–2 u.
+    * wholesale_cents : mayorista 3+ u.
+    cost_cents
+    image_urls
+    * active
+  }
+  entity stocks {
+    * branch_id <<PK,FK>>
+    * product_id <<PK,FK>>
+    --
+    * units
+    * mode : controlled | unlimited
+  }
+  entity inventory_movements {
+    * id <<PK>>
+    --
+    * branch_id <<FK>>
+    * product_id <<FK>>
+    * user_id <<FK>>
+    sale_id <<FK>>
+    * type, reason
+    delta_units, units_before, units_after
+    mode_before, mode_after
+  }
+  entity stock_mode_changes {
+    * id <<PK>>
+    --
+    * branch_id <<FK>>
+    * product_id <<FK>>
+    * user_id <<FK>>
+    * previous_mode, new_mode
+    physical_units
+  }
+}
+
+package "Caja y ventas" {
+  entity register_sessions {
+    * id <<PK>>
+    --
+    * register_id <<FK>>
+    * user_id <<FK>> : responsable
+    * opening_cents
+    * opened_at
+    closed_at
+    expected_cents, counted_cents, difference_cents
+    difference_note
+    closed_by_user_id, close_reason
+    * forced_close
+  }
+  entity cash_movements {
+    * id <<PK>>
+    --
+    * register_session_id <<FK>>
+    * user_id <<FK>>
+    * type : ingreso | egreso
+    * amount_cents
+    * reason
+  }
+  entity sales {
+    * id <<PK>>
+    --
+    * register_session_id <<FK>>
+    * total_cents
+    * payment_method : cash | qr
+    received_cents, change_cents
+    qr_payment_attempt_id <<FK,UK>>
+  }
+  entity sale_lines {
+    * id <<PK>>
+    --
+    * sale_id <<FK>>
+    * product_id <<FK>>
+    * sku, name : copia histórica
+    * units
+    * unit_price_cents
+    * subtotal_cents
+    presentation, presentation_quantity
+  }
+  entity pos_requests {
+    * id <<PK>>
+    --
+    * user_id <<FK>>
+    * request_key : Idempotency-Key
+    * operation, payload_hash
+    * response, status
+    (user_id, request_key) <<UK>>
+  }
+}
+
+package "Pago QR" {
+  entity qr_payment_attempts {
+    * id <<PK>>
+    --
+    * public_id <<UK>>
+    * register_session_id <<FK>>
+    * register_id <<FK>>
+    * branch_id <<FK>>
+    * user_id <<FK>>
+    active_session_id <<FK,UK>> : un QR activo por sesión
+    * request_key, payload_hash
+    * cart_snapshot
+    * total_cents, currency
+    * commercial_reference <<UK>>
+    bank_qr_id <<UK>>
+    bank_payment_scope, bank_payment_id
+    * status, send_phase
+    issue_code, bank_evidence
+    qr_image, expires_at, last_checked_at
+  }
+  entity qr_attempt_events {
+    * id <<PK>>
+    --
+    * qr_payment_attempt_id <<FK>>
+    user_id <<FK>>
+    * event
+    * to_status
+    from_status
+    reason
+  }
+}
+
+package "Importación de catálogo (zona temporal)" {
+  entity catalog_imports {
+    * id <<PK>>
+    --
+    * source_name
+    source_sha256, staging_sha256 <<UK>>
+    created_by <<FK>>
+    * status
+  }
+  entity catalog_import_rows {
+    * id <<PK>>
+    --
+    * catalog_import_id <<FK>>
+    * source_row
+    * raw, issues
+    sku
+  }
+  entity catalog_import_stock_proposals {
+    * id <<PK>>
+    --
+    * catalog_import_row_id <<FK>>
+    * branch_id <<FK>>
+    * user_id <<FK>>
+    quantity_units
+    * note
+  }
+  entity catalog_import_reports {
+    * id <<PK>>
+    --
+    * catalog_import_id <<FK>>
+    user_id <<FK>>
+    * catalog_sha256, result_sha256
+    * collation_name, collation_verified
+    * summary
+  }
+}
+
+package "Impresión (solo piloto)" #F4F6F8 {
+  entity local_print_jobs {
+    * id <<PK>>
+    --
+    * sale_id <<FK>>
+    * copy_type : cliente
+    * status : pending | sending | spooled | failed
+    error_code
+    (sale_id, copy_type) <<UK>>
+  }
+}
+
+' Acceso
+users ||--o{ branch_user
+branches ||--o{ branch_user
+branches ||--o{ registers
+
+' Inventario
+branches ||--o{ stocks
+products ||--o{ stocks
+products ||--o{ inventory_movements
+branches ||--o{ inventory_movements
+products ||--o{ stock_mode_changes
+
+' Caja y ventas
+registers ||--o{ register_sessions
+users ||--o{ register_sessions
+register_sessions ||--o{ cash_movements
+register_sessions ||--o{ sales
+sales ||--|{ sale_lines
+products ||--o{ sale_lines
+sales |o--o{ inventory_movements
+users ||--o{ pos_requests
+
+' QR
+register_sessions ||--o{ qr_payment_attempts
+qr_payment_attempts ||--o{ qr_attempt_events
+qr_payment_attempts |o--o| sales : finaliza en
+
+' Importación
+catalog_imports ||--o{ catalog_import_rows
+catalog_imports ||--o{ catalog_import_reports
+catalog_import_rows ||--o{ catalog_import_stock_proposals
+branches ||--o{ catalog_import_stock_proposals
+
+' Impresión
+sales ||--o{ local_print_jobs
+
+legend right
+  Dinero en centavos enteros (_cents)
+  * campo obligatorio
+  Se omiten created_at / updated_at y las tablas
+  internas de Laravel (sesiones, caché, colas)
+  Las referencias a users de auditoría
+  (movimientos, eventos, importación) no se dibujan
+  para mantener el diagrama legible
+endlegend
+@enduml

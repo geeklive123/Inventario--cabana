@@ -7,6 +7,8 @@ import {
   uploadAdminProductImage,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { AdminDialog } from '../components/AdminDialog';
+import { CameraIcon, EditIcon, EyeOpenIcon, LinkIcon, TableIcon, WarningIcon } from '../components/AdminIcons';
 import { BulkProductSheet } from '../components/BulkProductSheet';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
@@ -16,16 +18,19 @@ import {
   PlusIcon,
   RefreshIcon,
   SearchIcon,
+  TrashIcon,
 } from '../components/Icons';
 import { ProductPresentationsBadges } from '../components/ProductBadges';
 import { ProductDetailModal } from '../components/ProductDetailModal';
 import type { AdminProduct, AdminProductPayload, AppScreen } from '../types/api';
+import { precheckImageFile, resolveImageUrl } from '../utils/imageUrl';
 import {
   centsToDecimalInput,
   formatCentsToBolivianos,
   getUtf8ByteLength,
-  parseBolivianosToCents,
+  parseMoneyInput,
 } from '../utils/money';
+import { setNavigationGuard } from '../utils/navigationGuard';
 
 interface AdminProductsScreenProps {
   initialEditProductId: number | null;
@@ -71,6 +76,29 @@ const EMPTY_FORM: ProductFormState = {
   active: true,
 };
 
+const TEXT_MAX = 255;
+const MAX_IMAGES = 10;
+
+/** Orden de los campos en el formulario: el foco va al primero con error. */
+const FIELD_ORDER: Array<[string, string]> = [
+  ['sku', 'prod-sku'],
+  ['factory_code', 'prod-factory-code'],
+  ['name', 'prod-name'],
+  ['category', 'prod-category'],
+  ['brand', 'prod-brand'],
+  ['active', 'prod-active'],
+  ['description', 'prod-description'],
+  ['retail_cents', 'prod-retail-bs'],
+  ['wholesale_cents', 'prod-wholesale-bs'],
+  ['cost_cents', 'prod-cost-bs'],
+  ['presentations', 'prod-sell-unit'],
+  ['sell_unit', 'prod-sell-unit'],
+  ['units_per_box', 'prod-units-per-box'],
+  ['image_urls', 'prod-photo-upload'],
+];
+
+const NAV_GUARD_KEY = 'admin-products-form';
+
 function productToFormState(p: AdminProduct): ProductFormState {
   return {
     sku: p.sku,
@@ -92,6 +120,43 @@ function productToFormState(p: AdminProduct): ProductFormState {
   };
 }
 
+function sameForm(a: ProductFormState, b: ProductFormState): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function focusFirstInvalid(errors: Record<string, string[]>) {
+  const target = FIELD_ORDER.find(([key]) => errors[key]?.length);
+  if (!target) return;
+  window.setTimeout(() => {
+    const el = document.getElementById(target[1]);
+    if (el) {
+      el.focus();
+      el.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    }
+  }, 0);
+}
+
+function FieldErrors({ messages }: { messages?: string[] }) {
+  if (!messages?.length) return null;
+  return (
+    <>
+      {messages.map((m, i) => (
+        <span key={i} className="mj-field-error" role="alert">
+          {m}
+        </span>
+      ))}
+    </>
+  );
+}
+
+function ProductThumb({ url, onError }: { url: string | null; onError: () => void }) {
+  return (
+    <div className="mj-row-thumb">
+      {url ? <img src={url} alt="" loading="lazy" onError={onError} /> : <ImageIcon size={18} />}
+    </div>
+  );
+}
+
 export function AdminProductsScreen({
   initialEditProductId,
   onConsumeInitialEdit,
@@ -111,19 +176,29 @@ export function AdminProductsScreen({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<number, boolean>>({});
 
-  // Modal de detalle administrativo (incluye costo)
   const [detailProduct, setDetailProduct] = useState<AdminProduct | null>(null);
 
-  // Modal de creación / edición (reemplazo completo PUT)
   const [viewMode, setViewMode] = useState<'catalog' | 'bulk-excel'>('catalog');
   const [formMode, setFormMode] = useState<'closed' | 'create' | 'edit'>('closed');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
+  const [initialForm, setInitialForm] = useState<ProductFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [uploadingModalPhoto, setUploadingModalPhoto] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const [brokenFormThumbs, setBrokenFormThumbs] = useState<Record<string, boolean>>({});
   const modalPhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const formDirty = formMode !== 'closed' && !sameForm(form, initialForm);
+
+  useEffect(() => {
+    setNavigationGuard(
+      NAV_GUARD_KEY,
+      formDirty ? 'Tienes un producto sin guardar. ¿Salir y descartarlo?' : null,
+    );
+    return () => setNavigationGuard(NAV_GUARD_KEY, null);
+  }, [formDirty]);
 
   const loadProducts = useCallback(
     async (q: string, targetPage: number, targetPerPage: number) => {
@@ -141,11 +216,7 @@ export function AdminProductsScreen({
         setLastPage(Math.max(1, res.last_page));
         setBrokenThumbs({});
       } catch (err) {
-        if (err instanceof ApiError) {
-          setPageError(err.message);
-        } else {
-          setPageError('No fue posible cargar el listado administrativo de productos.');
-        }
+        setPageError(err instanceof ApiError ? err.message : 'No se pudo cargar la lista de productos.');
       } finally {
         setLoading(false);
       }
@@ -162,17 +233,16 @@ export function AdminProductsScreen({
     setPageError(null);
     try {
       const fresh = await getAdminProduct(productId);
+      const state = productToFormState(fresh);
       setEditingId(fresh.id);
-      setForm(productToFormState(fresh));
+      setForm(state);
+      setInitialForm(state);
       setFormError(null);
       setFieldErrors({});
+      setBrokenFormThumbs({});
       setFormMode('edit');
     } catch (err) {
-      if (err instanceof ApiError) {
-        setPageError(err.message);
-      } else {
-        setPageError('No se pudo cargar el detalle actualizado del producto.');
-      }
+      setPageError(err instanceof ApiError ? err.message : 'No se pudo abrir el producto.');
     } finally {
       setLoadingModalProduct(false);
     }
@@ -193,11 +263,7 @@ export function AdminProductsScreen({
       const fresh = await getAdminProduct(productId);
       setDetailProduct(fresh);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setPageError(err.message);
-      } else {
-        setPageError('No se pudo obtener la ficha del producto.');
-      }
+      setPageError(err instanceof ApiError ? err.message : 'No se pudo abrir la ficha del producto.');
     } finally {
       setLoadingModalProduct(false);
     }
@@ -205,9 +271,10 @@ export function AdminProductsScreen({
 
   function handleSearchSubmit(event: React.FormEvent) {
     event.preventDefault();
-    setAppliedQuery(searchInput);
+    const q = searchInput.trim();
+    setAppliedQuery(q);
     setPage(1);
-    void loadProducts(searchInput, 1, perPage);
+    void loadProducts(q, 1, perPage);
   }
 
   function handleClearSearch() {
@@ -220,89 +287,80 @@ export function AdminProductsScreen({
   function openCreateModal() {
     setEditingId(null);
     setForm(EMPTY_FORM);
+    setInitialForm(EMPTY_FORM);
     setFormError(null);
     setFieldErrors({});
+    setBrokenFormThumbs({});
     setFormMode('create');
   }
 
+  /** Cierra sin preguntar (AdminDialog ya confirmó si había cambios). */
   function closeFormModal() {
     if (saving) return;
     setFormMode('closed');
     setEditingId(null);
   }
 
+  function clearFieldError(key: string) {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  function updateField<K extends keyof ProductFormState>(key: K, value: ProductFormState[K], errorKey?: string) {
+    setForm((f) => ({ ...f, [key]: value }));
+    if (errorKey) clearFieldError(errorKey);
+  }
+
   function handleAddImageUrl() {
     const candidate = form.newImageUrl.trim();
     if (!candidate) return;
+    clearFieldError('image_urls');
 
-    setFieldErrors((prev) => {
-      const next = { ...prev };
-      delete next.image_urls;
-      return next;
-    });
-
-    if (form.imageUrls.length >= 10) {
-      setFieldErrors((prev) => ({
-        ...prev,
-        image_urls: ['Se admiten hasta 10 referencias de imagen por producto.'],
-      }));
+    if (form.imageUrls.length >= MAX_IMAGES) {
+      setFieldErrors((prev) => ({ ...prev, image_urls: ['Puedes guardar hasta 10 fotos por producto.'] }));
       return;
     }
-
     if (!/^https?:\/\/\S+$/i.test(candidate)) {
       setFieldErrors((prev) => ({
         ...prev,
-        image_urls: ['La dirección debe iniciar con http:// o https:// y no contener espacios.'],
+        image_urls: ['El enlace debe empezar con http:// o https:// y no tener espacios.'],
       }));
       return;
     }
-
-    setForm((prev) => ({
-      ...prev,
-      imageUrls: [...prev.imageUrls, candidate],
-      newImageUrl: '',
-    }));
+    setForm((prev) => ({ ...prev, imageUrls: [...prev.imageUrls, candidate], newImageUrl: '' }));
   }
 
   function handleRemoveImageUrl(index: number) {
-    setForm((prev) => ({
-      ...prev,
-      imageUrls: prev.imageUrls.filter((_, idx) => idx !== index),
-    }));
+    setForm((prev) => ({ ...prev, imageUrls: prev.imageUrls.filter((_, idx) => idx !== index) }));
   }
 
   async function handleModalPhotoFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    clearFieldError('image_urls');
 
-    if (form.imageUrls.length >= 10) {
-      setFieldErrors((prev) => ({
-        ...prev,
-        image_urls: ['Se admiten hasta 10 fotos por producto.'],
-      }));
+    if (form.imageUrls.length >= MAX_IMAGES) {
+      setFieldErrors((prev) => ({ ...prev, image_urls: ['Puedes guardar hasta 10 fotos por producto.'] }));
+      return;
+    }
+    const precheck = precheckImageFile(file);
+    if (precheck) {
+      setFieldErrors((prev) => ({ ...prev, image_urls: [precheck] }));
       return;
     }
 
     setUploadingModalPhoto(true);
-    setFieldErrors((prev) => {
-      const next = { ...prev };
-      delete next.image_urls;
-      return next;
-    });
     try {
       const uploaded = await uploadAdminProductImage(file);
-      setForm((prev) => ({
-        ...prev,
-        imageUrls: [...prev.imageUrls, uploaded.url],
-      }));
+      setForm((prev) => ({ ...prev, imageUrls: [...prev.imageUrls, uploaded.url] }));
     } catch (err) {
-      const msg =
-        err instanceof ApiError ? err.message : 'No se pudo subir la foto desde tu computadora.';
-      setFieldErrors((prev) => ({
-        ...prev,
-        image_urls: [msg],
-      }));
+      const msg = err instanceof ApiError ? err.message : 'No se pudo subir la foto. Inténtalo de nuevo.';
+      setFieldErrors((prev) => ({ ...prev, image_urls: [msg] }));
     } finally {
       setUploadingModalPhoto(false);
     }
@@ -310,118 +368,118 @@ export function AdminProductsScreen({
 
   async function handleFormSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (saving) return;
     setFormError(null);
-    setFieldErrors({});
     setSuccessMsg(null);
 
     const localErrors: Record<string, string[]> = {};
 
-    // SKU: conservar exacto sin recortar ceros ni espacios
-    if (form.sku.length === 0) {
-      localErrors.sku = ['El SKU es obligatorio.'];
-    } else if (form.sku.length > 255) {
-      localErrors.sku = ['El SKU no debe superar los 255 caracteres.'];
+    const sku = form.sku.trim();
+    if (!sku) {
+      localErrors.sku = ['Escribe el SKU del producto.'];
+    } else if (sku.length > TEXT_MAX) {
+      localErrors.sku = ['El SKU no puede pasar de 255 caracteres.'];
     }
 
     const trimmedName = form.name.trim();
     if (!trimmedName) {
-      localErrors.name = ['El nombre del producto es obligatorio.'];
+      localErrors.name = ['Escribe el nombre del producto.'];
     }
 
     if (form.description && getUtf8ByteLength(form.description) > 65535) {
-      localErrors.description = ['La descripción supera el máximo de 65535 bytes.'];
+      localErrors.description = ['La descripción es demasiado larga.'];
     }
 
-    const retailCents = parseBolivianosToCents(form.retailBs);
-    if (retailCents === null) {
-      localErrors.retail_cents = [
-        'Ingresa un precio al público válido en bolivianos (ej. 25.00).',
-      ];
+    const retail = parseMoneyInput(form.retailBs);
+    if (retail.error) {
+      localErrors.retail_cents = [retail.error];
+    } else if (retail.cents === null) {
+      localErrors.retail_cents = ['Escribe el precio al público.'];
+    } else if (retail.cents <= 0) {
+      localErrors.retail_cents = ['El precio al público debe ser mayor a 0.'];
     }
 
-    const wholesaleCents = parseBolivianosToCents(form.wholesaleBs);
-    if (wholesaleCents === null) {
-      localErrors.wholesale_cents = [
-        'Ingresa un precio mayorista válido en bolivianos (ej. 20.00).',
-      ];
+    const wholesale = parseMoneyInput(form.wholesaleBs);
+    if (wholesale.error) {
+      localErrors.wholesale_cents = [wholesale.error];
+    } else if (wholesale.cents === null) {
+      localErrors.wholesale_cents = ['Escribe el precio mayorista.'];
+    } else if (wholesale.cents <= 0) {
+      localErrors.wholesale_cents = ['El precio mayorista debe ser mayor a 0.'];
+    } else if (retail.cents !== null && retail.cents > 0 && wholesale.cents > retail.cents) {
+      localErrors.wholesale_cents = ['El precio mayorista no puede ser mayor que el precio al público.'];
     }
 
-    let costCents: number | null = null;
-    if (form.costBs.trim() !== '') {
-      const parsedCost = parseBolivianosToCents(form.costBs);
-      if (parsedCost === null) {
-        localErrors.cost_cents = [
-          'Ingresa un costo válido en bolivianos o déjalo vacío si no se conoce.',
-        ];
-      } else {
-        costCents = parsedCost;
-      }
+    const cost = parseMoneyInput(form.costBs);
+    if (cost.error) {
+      localErrors.cost_cents = [cost.error];
     }
 
     if (form.active && !form.sellUnit && !form.sellDozen && !form.sellBox) {
-      localErrors.presentations = ['Un producto activo requiere al menos una presentación.'];
+      localErrors.presentations = ['Marca al menos una forma de venta.'];
     }
 
     let unitsPerBox: number | null = null;
-    if (form.sellBox) {
-      const trimmedUnits = form.unitsPerBox.trim();
-      if (!/^\d+$/.test(trimmedUnits)) {
+    const unitsText = form.unitsPerBox.trim();
+    if (form.sellBox || unitsText !== '') {
+      if (!/^\d+$/.test(unitsText)) {
         localErrors.units_per_box = [
-          'Indique las unidades por caja (entero entre 1 y 100000).',
+          unitsText === '' ? 'Indica cuántas unidades trae la caja.' : 'Usa solo números enteros, por ejemplo 24.',
         ];
       } else {
-        const parsedUnits = Number.parseInt(trimmedUnits, 10);
+        const parsedUnits = Number.parseInt(unitsText, 10);
         if (parsedUnits < 1 || parsedUnits > 100000) {
-          localErrors.units_per_box = ['Las unidades por caja deben estar entre 1 y 100000.'];
+          localErrors.units_per_box = ['La caja debe traer entre 1 y 100.000 unidades.'];
         } else {
           unitsPerBox = parsedUnits;
-        }
-      }
-    } else if (form.unitsPerBox.trim() !== '') {
-      if (!/^\d+$/.test(form.unitsPerBox.trim())) {
-        localErrors.units_per_box = ['Las unidades por caja deben ser un entero positivo.'];
-      } else {
-        const parsedUnits = Number.parseInt(form.unitsPerBox.trim(), 10);
-        if (parsedUnits >= 1 && parsedUnits <= 100000) {
-          unitsPerBox = parsedUnits;
-        } else {
-          localErrors.units_per_box = ['Las unidades por caja deben estar entre 1 y 100000.'];
         }
       }
     }
 
-    // Si dejó una URL escrita en el campo de nueva imagen sin pulsar "Agregar", incluirla si es válida
+    // Enlace escrito pero no agregado: incluirlo si es válido.
     const finalImageUrls = [...form.imageUrls];
     const pendingUrl = form.newImageUrl.trim();
     if (pendingUrl) {
-      if (finalImageUrls.length >= 10) {
-        localErrors.image_urls = ['Se admiten como máximo 10 URLs de imagen.'];
+      if (finalImageUrls.length >= MAX_IMAGES) {
+        localErrors.image_urls = ['Puedes guardar hasta 10 fotos por producto.'];
       } else if (!/^https?:\/\/\S+$/i.test(pendingUrl)) {
-        localErrors.image_urls = [
-          'La URL pendiente debe iniciar con http:// o https:// sin espacios.',
-        ];
+        localErrors.image_urls = ['El enlace debe empezar con http:// o https:// y no tener espacios.'];
       } else {
         finalImageUrls.push(pendingUrl);
       }
     }
 
-    if (Object.keys(localErrors).length > 0 || retailCents === null || wholesaleCents === null) {
+    if (Object.keys(localErrors).length > 0 || retail.cents === null || wholesale.cents === null) {
       setFieldErrors(localErrors);
-      setFormError('Revisa los campos marcados antes de guardar.');
+      focusFirstInvalid(localErrors);
       return;
     }
+    setFieldErrors({});
 
-    // Objeto completo exigido tanto en POST como en reemplazo PUT (CONTRATO_API.md)
+    const costCents = cost.cents;
+    if (costCents !== null && costCents > 0 && (costCents > retail.cents || costCents > wholesale.cents)) {
+      const which = costCents > wholesale.cents && costCents <= retail.cents ? 'mayorista' : 'al público';
+      const ok = window.confirm(
+        `El costo (${formatCentsToBolivianos(costCents)}) es mayor que el precio ${which}. Se venderá con pérdida. ¿Guardar de todos modos?`,
+      );
+      if (!ok) {
+        window.setTimeout(() => document.getElementById('prod-cost-bs')?.focus(), 0);
+        return;
+      }
+    }
+
+    const optional = (value: string) => (value.trim() ? value.trim() : null);
+
     const payload: AdminProductPayload = {
-      sku: form.sku,
-      factory_code: form.factoryCode.trim() ? form.factoryCode.trim() : null,
+      sku,
+      factory_code: optional(form.factoryCode),
       name: trimmedName,
-      description: form.description.trim() ? form.description.trim() : null,
-      category: form.category.trim() ? form.category.trim() : null,
-      brand: form.brand.trim() ? form.brand.trim() : null,
+      description: optional(form.description),
+      category: optional(form.category),
+      brand: optional(form.brand),
       cost_cents: costCents,
-      retail_cents: retailCents,
-      wholesale_cents: wholesaleCents,
+      retail_cents: retail.cents,
+      wholesale_cents: wholesale.cents,
       image_urls: finalImageUrls,
       sell_unit: form.sellUnit,
       sell_dozen: form.sellDozen,
@@ -435,23 +493,26 @@ export function AdminProductsScreen({
       if (formMode === 'create') {
         const created = await createAdminProduct(payload);
         setFormMode('closed');
-        setSuccessMsg(
-          `Producto «${created.name}» (SKU: ${created.sku}) creado. Recuerda que el alta no configura stock por sucursal.`,
-        );
+        setSuccessMsg(`Producto «${created.name}» creado. Configura su stock en Inventario.`);
         await loadProducts(appliedQuery, 1, perPage);
       } else if (formMode === 'edit' && editingId !== null) {
         const updated = await updateAdminProduct(editingId, payload);
         setFormMode('closed');
         setEditingId(null);
         setProducts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-        setSuccessMsg(`Producto «${updated.name}» actualizado correctamente.`);
+        setSuccessMsg(`Producto «${updated.name}» actualizado.`);
       }
     } catch (err) {
       if (err instanceof ApiError) {
-        setFormError(err.message);
+        const known = Object.keys(err.fieldErrors).some((key) => FIELD_ORDER.some(([k]) => k === key));
         setFieldErrors(err.fieldErrors);
+        if (known) {
+          focusFirstInvalid(err.fieldErrors);
+        } else {
+          setFormError(err.message);
+        }
       } else {
-        setFormError('No fue posible guardar el producto.');
+        setFormError('No se pudo guardar el producto. Inténtalo de nuevo.');
       }
     } finally {
       setSaving(false);
@@ -471,16 +532,15 @@ export function AdminProductsScreen({
     );
   }
 
+  const skuHasInnerSpace = /\S\s+\S/.test(form.sku.trim());
+  const busyForm = saving || uploadingModalPhoto;
+
   return (
-    <div>
+    <div className="mj-admin-products">
       <div className="mj-page-header">
         <div>
-          <div className="mj-page-eyebrow">Administración · Catálogo Maestro</div>
-          <h1 className="mj-page-title">Administración de productos</h1>
-          <p className="mj-page-subtitle">
-            Crea y edita productos, gestiona precios al público, mayorista y costo (exclusivo para
-            administradores), imágenes y presentaciones.
-          </p>
+          <h1 className="mj-page-title">Productos</h1>
+          <p className="mj-page-subtitle">Crea y edita productos, precios, fotos y formas de venta.</p>
         </div>
 
         <div className="mj-page-actions">
@@ -490,7 +550,7 @@ export function AdminProductsScreen({
             onClick={() => onNavigate('catalog-products')}
           >
             <BranchIcon size={16} />
-            <span>Ver disponibilidad por sucursal</span>
+            <span>Ver en sucursales</span>
           </button>
           <button
             type="button"
@@ -501,13 +561,9 @@ export function AdminProductsScreen({
             <RefreshIcon />
             <span>Actualizar</span>
           </button>
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary"
-            onClick={() => setViewMode('bulk-excel')}
-          >
-            <PackageIcon size={16} />
-            <span>Agregar varios (tipo Excel)</span>
+          <button type="button" className="mj-btn mj-btn-secondary" onClick={() => setViewMode('bulk-excel')}>
+            <TableIcon />
+            <span>Agregar varios</span>
           </button>
           <button type="button" className="mj-btn mj-btn-primary" onClick={openCreateModal}>
             <PlusIcon />
@@ -525,9 +581,10 @@ export function AdminProductsScreen({
             <input
               type="search"
               className="mj-input"
-              placeholder="Buscar en catálogo maestro por SKU, nombre, cód. fábrica, categoría o marca..."
-              aria-label="Buscar en productos administrativos"
+              placeholder="Buscar por SKU, nombre, código de fábrica, categoría o marca"
+              aria-label="Buscar productos"
               value={searchInput}
+              maxLength={TEXT_MAX}
               onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
@@ -538,12 +595,7 @@ export function AdminProductsScreen({
           </button>
 
           {appliedQuery !== '' && (
-            <button
-              type="button"
-              className="mj-btn mj-btn-ghost"
-              onClick={handleClearSearch}
-              disabled={loading}
-            >
+            <button type="button" className="mj-btn mj-btn-ghost" onClick={handleClearSearch} disabled={loading}>
               Limpiar
             </button>
           )}
@@ -569,7 +621,7 @@ export function AdminProductsScreen({
         {loading ? (
           <div className="mj-empty-state">
             <div className="mj-spinner" style={{ margin: '0 auto 12px' }} />
-            <p>Cargando productos registrados...</p>
+            <p>Cargando productos…</p>
           </div>
         ) : products.length === 0 ? (
           <div className="mj-empty-state">
@@ -578,144 +630,131 @@ export function AdminProductsScreen({
             <p>
               {appliedQuery
                 ? `Sin resultados para «${appliedQuery}».`
-                : 'Registra el primer producto con el botón «Nuevo producto».'}
+                : 'Registra el primer producto con «Nuevo producto».'}
             </p>
           </div>
         ) : (
           <>
             <div className="mj-table-wrap">
-              <table className="mj-table">
+              <table className="mj-table mj-stack-table mj-products-table">
                 <thead>
                   <tr>
                     <th>Producto</th>
-                    <th>SKU / Fábrica</th>
+                    <th>SKU</th>
                     <th>Estado</th>
-                    <th>Presentaciones</th>
-                    <th>Costo (Admin)</th>
-                    <th>Público / Mayorista</th>
+                    <th>Se vende por</th>
+                    <th>Costo</th>
+                    <th>Precios</th>
                     <th style={{ textAlign: 'right' }}>Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
                   {products.map((p) => {
-                    const thumbUrl = p.image_urls?.[0];
+                    const thumbUrl = brokenThumbs[p.id] ? null : resolveImageUrl(p.image_urls?.[0]);
+                    const zeroPrice = p.retail_cents <= 0 || p.wholesale_cents <= 0;
+                    const wholesaleAbove = p.wholesale_cents > p.retail_cents;
+                    const belowCost =
+                      p.cost_cents !== null &&
+                      p.cost_cents > 0 &&
+                      (p.cost_cents > p.wholesale_cents || p.cost_cents > p.retail_cents);
                     return (
                       <tr key={p.id}>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-                            <div className="mj-product-thumb">
-                              {thumbUrl && !brokenThumbs[p.id] ? (
-                                <img
-                                  src={thumbUrl}
-                                  alt=""
-                                  onError={() =>
-                                    setBrokenThumbs((prev) => ({ ...prev, [p.id]: true }))
-                                  }
-                                />
-                              ) : (
-                                <ImageIcon size={18} />
-                              )}
-                            </div>
-                            <div>
-                              <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
-                                {p.name}
-                              </div>
-                              <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                                {[p.category, p.brand].filter(Boolean).join(' · ') ||
-                                  'Sin categoría / marca'}
+                        <td className="is-stack-title">
+                          <div className="mj-product-cell">
+                            <ProductThumb
+                              url={thumbUrl}
+                              onError={() => setBrokenThumbs((prev) => ({ ...prev, [p.id]: true }))}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div className="mj-product-cell-name">{p.name}</div>
+                              <div className="mj-product-cell-meta">
+                                {[p.category, p.brand].filter(Boolean).join(' · ') || 'Sin categoría'}
                               </div>
                             </div>
                           </div>
                         </td>
 
-                        <td>
-                          <span className="mj-sku-pill">{p.sku}</span>
-                          {p.factory_code && (
-                            <div
-                              style={{
-                                fontSize: 12,
-                                color: 'var(--mj-ink-muted)',
-                                marginTop: 3,
-                              }}
-                            >
-                              Fáb: {p.factory_code}
-                            </div>
-                          )}
+                        <td data-label="SKU">
+                          <div>
+                            <span className="mj-sku-pill" title={p.sku}>
+                              {p.sku}
+                            </span>
+                            {p.factory_code && (
+                              <div className="mj-product-cell-meta" title={p.factory_code}>
+                                Fábrica: {p.factory_code}
+                              </div>
+                            )}
+                          </div>
                         </td>
 
-                        <td>
-                          <span
-                            className={`mj-badge ${p.active ? 'mj-badge-teal' : 'mj-badge-red'}`}
-                          >
-                            {p.active ? '● Activo' : '○ Inactivo'}
+                        <td data-label="Estado">
+                          <span className={`mj-badge ${p.active ? 'mj-badge-success' : 'mj-badge-neutral'}`}>
+                            <span className={`mj-dot ${p.active ? '' : 'is-hollow'}`} aria-hidden="true" />
+                            {p.active ? 'Activo' : 'Inactivo'}
                           </span>
                         </td>
 
-                        <td>
+                        <td data-label="Se vende por">
                           <ProductPresentationsBadges product={p} />
                         </td>
 
-                        <td>
+                        <td data-label="Costo">
                           {p.cost_cents !== null ? (
-                            <span style={{ fontWeight: 700, color: 'var(--mj-gold-ink)' }}>
-                              {formatCentsToBolivianos(p.cost_cents)}
-                            </span>
+                            <span style={{ fontWeight: 700 }}>{formatCentsToBolivianos(p.cost_cents)}</span>
                           ) : (
-                            <span style={{ fontSize: 12.5, color: 'var(--mj-ink-muted)' }}>
-                              No registrado
-                            </span>
+                            <span className="mj-product-cell-meta">Sin costo</span>
                           )}
                         </td>
 
-                        <td>
-                          <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
-                            {formatCentsToBolivianos(p.retail_cents)}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 12.5,
-                              color: 'var(--mj-teal-ink)',
-                              fontWeight: 700,
-                            }}
-                          >
-                            Mayorista: {formatCentsToBolivianos(p.wholesale_cents)}
-                          </div>
-                          {(p.retail_cents <= 0 || p.wholesale_cents <= 0) && (
-                            <span className="mj-badge mj-badge-red" style={{ marginTop: 4 }}>
-                              ⚠ Precio en Bs. 0.00
-                            </span>
-                          )}
-                          {p.wholesale_cents > p.retail_cents && (
-                            <span className="mj-badge mj-badge-red" style={{ marginTop: 4 }}>
-                              ⚠ Mayorista &gt; Público
-                            </span>
-                          )}
-                          {p.cost_cents !== null &&
-                            p.cost_cents > 0 &&
-                            (p.cost_cents > p.wholesale_cents || p.cost_cents > p.retail_cents) && (
-                              <span className="mj-badge mj-badge-gold" style={{ marginTop: 4 }}>
-                                ⚠ Menor al costo
+                        <td data-label="Precios">
+                          <div className="mj-price-cell">
+                            <div style={{ fontWeight: 800 }}>{formatCentsToBolivianos(p.retail_cents)}</div>
+                            <div className="mj-price-cell-wholesale">
+                              <span className="mj-badge mj-badge-wholesale">Mayorista</span>
+                              <span>{formatCentsToBolivianos(p.wholesale_cents)}</span>
+                            </div>
+                            {zeroPrice && (
+                              <span className="mj-badge mj-badge-danger">
+                                <WarningIcon />
+                                Precio en 0
                               </span>
                             )}
+                            {wholesaleAbove && (
+                              <span className="mj-badge mj-badge-danger">
+                                <WarningIcon />
+                                Mayorista mayor al público
+                              </span>
+                            )}
+                            {belowCost && (
+                              <span className="mj-badge mj-badge-warning">
+                                <WarningIcon />
+                                Precio menor al costo
+                              </span>
+                            )}
+                          </div>
                         </td>
 
-                        <td>
+                        <td className="is-stack-actions">
                           <div className="mj-row-actions">
                             <button
                               type="button"
                               className="mj-btn mj-btn-ghost mj-btn-sm"
                               onClick={() => void handleViewDetail(p.id)}
                               disabled={loadingModalProduct}
+                              aria-label={`Ver ficha de ${p.name}`}
                             >
-                              Ficha
+                              <EyeOpenIcon />
+                              <span>Ficha</span>
                             </button>
                             <button
                               type="button"
                               className="mj-btn mj-btn-secondary mj-btn-sm"
                               onClick={() => void openEditById(p.id)}
                               disabled={loadingModalProduct}
+                              aria-label={`Editar ${p.name}`}
                             >
-                              Editar
+                              <EditIcon />
+                              <span>Editar</span>
                             </button>
                           </div>
                         </td>
@@ -728,8 +767,8 @@ export function AdminProductsScreen({
 
             <div className="mj-pagination">
               <div>
-                Mostrando página <strong>{page}</strong> de <strong>{lastPage}</strong> ({total}{' '}
-                {total === 1 ? 'producto' : 'productos'} en total, incluidos inactivos)
+                Página <strong>{page}</strong> de <strong>{lastPage}</strong> · {total}{' '}
+                {total === 1 ? 'producto' : 'productos'}
               </div>
               <div className="mj-pagination-controls">
                 <button
@@ -754,7 +793,6 @@ export function AdminProductsScreen({
         )}
       </div>
 
-      {/* MODAL DETALLE ADMINISTRATIVO */}
       <ProductDetailModal
         product={detailProduct}
         isAdminView={true}
@@ -762,470 +800,409 @@ export function AdminProductsScreen({
         onEditProduct={(id) => void openEditById(id)}
       />
 
-      {/* MODAL CREAR / EDITAR PRODUCTO */}
       {formMode !== 'closed' && (
-        <div
-          className="mj-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-product-form-title"
+        <AdminDialog
+          titleId="modal-product-form-title"
+          title={formMode === 'create' ? 'Nuevo producto' : `Editar «${initialForm.name}»`}
+          onClose={closeFormModal}
+          busy={saving}
+          dirty={formDirty}
+          dirtyMessage="Tienes cambios sin guardar en este producto. ¿Cerrar y descartarlos?"
+          className="mj-modal-lg mj-product-form-modal"
         >
-          <div className="mj-modal mj-modal-lg">
-            <div className="mj-modal-header">
-              <h2 id="modal-product-form-title" className="mj-modal-title">
-                {formMode === 'create'
-                  ? 'Registrar nuevo producto'
-                  : `Editar producto #${editingId}`}
-              </h2>
-              <button
-                type="button"
-                className="mj-banner-close"
-                onClick={closeFormModal}
-                aria-label="Cerrar formulario"
-              >
-                ✕
-              </button>
-            </div>
+          <FeedbackBanner kind="error" message={formError} onDismiss={() => setFormError(null)} />
 
-            <FeedbackBanner
-              kind="error"
-              message={formError}
-              onDismiss={() => setFormError(null)}
-            />
-
-            <form className="mj-form-grid" onSubmit={handleFormSubmit} noValidate>
-              {/* SECCIÓN 1: IDENTIFICACIÓN */}
-              <div className="mj-form-section">
-                <h3 className="mj-form-section-title">1. Identificación y clasificación</h3>
-                <div className="mj-form-grid">
-                  <div className="mj-form-row-2">
-                    <div className="mj-field">
-                      <label className="mj-label" htmlFor="prod-sku">
-                        SKU (código exacto del lector) *
-                      </label>
-                      <input
-                        id="prod-sku"
-                        type="text"
-                        className={`mj-input ${fieldErrors.sku ? 'has-error' : ''}`}
-                        placeholder="Ej. 001A, DEMO-003"
-                        value={form.sku}
-                        onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))}
-                        disabled={saving}
-                        required
-                      />
-                      <span className="mj-field-hint">
-                        Se guarda como texto íntegro sin recortar ceros ni espacios.
-                      </span>
-                      {fieldErrors.sku?.map((m, i) => (
-                        <span key={i} className="mj-field-error">
-                          {m}
-                        </span>
-                      ))}
-                    </div>
-
-                    <div className="mj-field">
-                      <label className="mj-label" htmlFor="prod-factory-code">
-                        Código de fábrica (referencia interna)
-                      </label>
-                      <input
-                        id="prod-factory-code"
-                        type="text"
-                        className={`mj-input ${fieldErrors.factory_code ? 'has-error' : ''}`}
-                        placeholder="Ej. REF-09 (opcional)"
-                        value={form.factoryCode}
-                        onChange={(e) => setForm((f) => ({ ...f, factoryCode: e.target.value }))}
-                        disabled={saving}
-                      />
-                      {fieldErrors.factory_code?.map((m, i) => (
-                        <span key={i} className="mj-field-error">
-                          {m}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
+          <form className="mj-form-grid" onSubmit={handleFormSubmit} noValidate>
+            <div className="mj-form-section">
+              <h3 className="mj-form-section-title">Identificación</h3>
+              <div className="mj-form-grid">
+                <div className="mj-form-row-2">
                   <div className="mj-field">
-                    <label className="mj-label" htmlFor="prod-name">
-                      Nombre del juguete / producto *
+                    <label className="mj-label" htmlFor="prod-sku">
+                      SKU *
                     </label>
                     <input
-                      id="prod-name"
+                      id="prod-sku"
                       type="text"
-                      className={`mj-input ${fieldErrors.name ? 'has-error' : ''}`}
-                      placeholder="Ej. Auto a control remoto 4x4"
-                      value={form.name}
-                      onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                      className={`mj-input ${fieldErrors.sku ? 'has-error' : ''}`}
+                      placeholder="Ej. 001A"
+                      value={form.sku}
+                      maxLength={TEXT_MAX}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(e) => updateField('sku', e.target.value, 'sku')}
+                      onBlur={() => {
+                        const trimmed = form.sku.trim();
+                        if (trimmed !== form.sku) updateField('sku', trimmed);
+                      }}
                       disabled={saving}
+                      aria-invalid={Boolean(fieldErrors.sku)}
                       required
                     />
-                    {fieldErrors.name?.map((m, i) => (
-                      <span key={i} className="mj-field-error">
-                        {m}
+                    {skuHasInnerSpace && !fieldErrors.sku ? (
+                      <span className="mj-field-hint mj-field-warning">
+                        <WarningIcon /> El SKU tiene espacios en medio. Revisa que coincida con la etiqueta.
                       </span>
-                    ))}
-                  </div>
-
-                  <div className="mj-form-row-3">
-                    <div className="mj-field">
-                      <label className="mj-label" htmlFor="prod-category">
-                        Categoría
-                      </label>
-                      <input
-                        id="prod-category"
-                        type="text"
-                        className={`mj-input ${fieldErrors.category ? 'has-error' : ''}`}
-                        placeholder="Ej. Vehículos, Muñecas..."
-                        value={form.category}
-                        onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
-                        disabled={saving}
-                      />
-                      {fieldErrors.category?.map((m, i) => (
-                        <span key={i} className="mj-field-error">
-                          {m}
-                        </span>
-                      ))}
-                    </div>
-
-                    <div className="mj-field">
-                      <label className="mj-label" htmlFor="prod-brand">
-                        Marca
-                      </label>
-                      <input
-                        id="prod-brand"
-                        type="text"
-                        className={`mj-input ${fieldErrors.brand ? 'has-error' : ''}`}
-                        placeholder="Ej. Mattel, Lego..."
-                        value={form.brand}
-                        onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))}
-                        disabled={saving}
-                      />
-                      {fieldErrors.brand?.map((m, i) => (
-                        <span key={i} className="mj-field-error">
-                          {m}
-                        </span>
-                      ))}
-                    </div>
-
-                    <div className="mj-field">
-                      <label className="mj-label" htmlFor="prod-active">
-                        Estado en catálogo
-                      </label>
-                      <select
-                        id="prod-active"
-                        className={`mj-select ${fieldErrors.active ? 'has-error' : ''}`}
-                        value={form.active ? 'true' : 'false'}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, active: e.target.value === 'true' }))
-                        }
-                        disabled={saving}
-                      >
-                        <option value="true">Activo (visible en sucursales)</option>
-                        <option value="false">Inactivo (retirado de venta)</option>
-                      </select>
-                      {fieldErrors.active?.map((m, i) => (
-                        <span key={i} className="mj-field-error">
-                          {m}
-                        </span>
-                      ))}
-                    </div>
+                    ) : (
+                      <span className="mj-field-hint">El código que lee el escáner. Se respetan los ceros.</span>
+                    )}
+                    <FieldErrors messages={fieldErrors.sku} />
                   </div>
 
                   <div className="mj-field">
-                    <label className="mj-label" htmlFor="prod-description">
-                      Descripción
+                    <label className="mj-label" htmlFor="prod-factory-code">
+                      Código de fábrica
                     </label>
-                    <textarea
-                      id="prod-description"
-                      className={`mj-textarea ${fieldErrors.description ? 'has-error' : ''}`}
-                      placeholder="Detalles del producto, edad recomendada, baterías, contenido..."
-                      value={form.description}
-                      onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+                    <input
+                      id="prod-factory-code"
+                      type="text"
+                      className={`mj-input ${fieldErrors.factory_code ? 'has-error' : ''}`}
+                      placeholder="Ej. REF-09"
+                      value={form.factoryCode}
+                      maxLength={TEXT_MAX}
+                      onChange={(e) => updateField('factoryCode', e.target.value, 'factory_code')}
                       disabled={saving}
                     />
-                    {fieldErrors.description?.map((m, i) => (
-                      <span key={i} className="mj-field-error">
-                        {m}
-                      </span>
-                    ))}
+                    <FieldErrors messages={fieldErrors.factory_code} />
                   </div>
                 </div>
-              </div>
 
-              {/* SECCIÓN 2: PRECIOS Y COSTO */}
-              <div className="mj-form-section">
-                <h3 className="mj-form-section-title">
-                  2. Precios de venta y costo (en Bolivianos)
-                </h3>
+                <div className="mj-field">
+                  <label className="mj-label" htmlFor="prod-name">
+                    Nombre *
+                  </label>
+                  <input
+                    id="prod-name"
+                    type="text"
+                    className={`mj-input ${fieldErrors.name ? 'has-error' : ''}`}
+                    placeholder="Ej. Auto a control remoto 4x4"
+                    value={form.name}
+                    maxLength={TEXT_MAX}
+                    onChange={(e) => updateField('name', e.target.value, 'name')}
+                    disabled={saving}
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    required
+                  />
+                  <FieldErrors messages={fieldErrors.name} />
+                </div>
+
                 <div className="mj-form-row-3">
                   <div className="mj-field">
-                    <label className="mj-label" htmlFor="prod-retail-bs">
-                      Precio al público (Bs.) *
+                    <label className="mj-label" htmlFor="prod-category">
+                      Categoría
                     </label>
                     <input
-                      id="prod-retail-bs"
+                      id="prod-category"
                       type="text"
-                      inputMode="decimal"
-                      className={`mj-input ${fieldErrors.retail_cents ? 'has-error' : ''}`}
-                      placeholder="0.00"
-                      value={form.retailBs}
-                      onChange={(e) => setForm((f) => ({ ...f, retailBs: e.target.value }))}
+                      className={`mj-input ${fieldErrors.category ? 'has-error' : ''}`}
+                      placeholder="Ej. Vehículos"
+                      value={form.category}
+                      maxLength={TEXT_MAX}
+                      onChange={(e) => updateField('category', e.target.value, 'category')}
                       disabled={saving}
-                      required
                     />
-                    <span className="mj-field-hint">Aplica a 1 o 2 unidades.</span>
-                    {fieldErrors.retail_cents?.map((m, i) => (
-                      <span key={i} className="mj-field-error">
-                        {m}
-                      </span>
-                    ))}
+                    <FieldErrors messages={fieldErrors.category} />
                   </div>
 
                   <div className="mj-field">
-                    <label className="mj-label" htmlFor="prod-wholesale-bs">
-                      Precio mayorista (Bs.) *
+                    <label className="mj-label" htmlFor="prod-brand">
+                      Marca
                     </label>
                     <input
-                      id="prod-wholesale-bs"
+                      id="prod-brand"
                       type="text"
-                      inputMode="decimal"
-                      className={`mj-input ${fieldErrors.wholesale_cents ? 'has-error' : ''}`}
-                      placeholder="0.00"
-                      value={form.wholesaleBs}
-                      onChange={(e) => setForm((f) => ({ ...f, wholesaleBs: e.target.value }))}
+                      className={`mj-input ${fieldErrors.brand ? 'has-error' : ''}`}
+                      placeholder="Ej. Mattel"
+                      value={form.brand}
+                      maxLength={TEXT_MAX}
+                      onChange={(e) => updateField('brand', e.target.value, 'brand')}
                       disabled={saving}
-                      required
                     />
-                    <span className="mj-field-hint">Aplica desde 3 unidades del mismo SKU.</span>
-                    {fieldErrors.wholesale_cents?.map((m, i) => (
-                      <span key={i} className="mj-field-error">
-                        {m}
-                      </span>
-                    ))}
+                    <FieldErrors messages={fieldErrors.brand} />
                   </div>
 
                   <div className="mj-field">
-                    <label className="mj-label" htmlFor="prod-cost-bs">
-                      Costo (Bs. · Solo Admin)
+                    <label className="mj-label" htmlFor="prod-active">
+                      Estado
                     </label>
-                    <input
-                      id="prod-cost-bs"
-                      type="text"
-                      inputMode="decimal"
-                      className={`mj-input ${fieldErrors.cost_cents ? 'has-error' : ''}`}
-                      placeholder="Opcional (ej. 15.50)"
-                      value={form.costBs}
-                      onChange={(e) => setForm((f) => ({ ...f, costBs: e.target.value }))}
+                    <select
+                      id="prod-active"
+                      className={`mj-select ${fieldErrors.active ? 'has-error' : ''}`}
+                      value={form.active ? 'true' : 'false'}
+                      onChange={(e) => updateField('active', e.target.value === 'true', 'active')}
                       disabled={saving}
-                    />
-                    <span className="mj-field-hint">
-                      Oculto a cajeras. Vacío si se desconoce.
-                    </span>
-                    {fieldErrors.cost_cents?.map((m, i) => (
-                      <span key={i} className="mj-field-error">
-                        {m}
-                      </span>
-                    ))}
+                    >
+                      <option value="true">Activo, se puede vender</option>
+                      <option value="false">Inactivo, retirado de venta</option>
+                    </select>
+                    <FieldErrors messages={fieldErrors.active} />
                   </div>
                 </div>
+
+                <div className="mj-field">
+                  <label className="mj-label" htmlFor="prod-description">
+                    Descripción
+                  </label>
+                  <textarea
+                    id="prod-description"
+                    className={`mj-textarea ${fieldErrors.description ? 'has-error' : ''}`}
+                    placeholder="Edad recomendada, baterías, contenido…"
+                    value={form.description}
+                    maxLength={5000}
+                    onChange={(e) => updateField('description', e.target.value, 'description')}
+                    disabled={saving}
+                  />
+                  <FieldErrors messages={fieldErrors.description} />
+                </div>
+              </div>
+            </div>
+
+            <div className="mj-form-section">
+              <h3 className="mj-form-section-title">Precios en bolivianos</h3>
+              <div className="mj-form-row-3">
+                <div className="mj-field">
+                  <label className="mj-label" htmlFor="prod-retail-bs">
+                    Precio al público *
+                  </label>
+                  <input
+                    id="prod-retail-bs"
+                    type="text"
+                    inputMode="decimal"
+                    className={`mj-input ${fieldErrors.retail_cents ? 'has-error' : ''}`}
+                    placeholder="0,00"
+                    value={form.retailBs}
+                    maxLength={20}
+                    onChange={(e) => updateField('retailBs', e.target.value, 'retail_cents')}
+                    disabled={saving}
+                    aria-invalid={Boolean(fieldErrors.retail_cents)}
+                    required
+                  />
+                  <span className="mj-field-hint">Para 1 o 2 unidades.</span>
+                  <FieldErrors messages={fieldErrors.retail_cents} />
+                </div>
+
+                <div className="mj-field">
+                  <label className="mj-label" htmlFor="prod-wholesale-bs">
+                    Precio mayorista *
+                  </label>
+                  <input
+                    id="prod-wholesale-bs"
+                    type="text"
+                    inputMode="decimal"
+                    className={`mj-input ${fieldErrors.wholesale_cents ? 'has-error' : ''}`}
+                    placeholder="0,00"
+                    value={form.wholesaleBs}
+                    maxLength={20}
+                    onChange={(e) => updateField('wholesaleBs', e.target.value, 'wholesale_cents')}
+                    disabled={saving}
+                    aria-invalid={Boolean(fieldErrors.wholesale_cents)}
+                    required
+                  />
+                  <span className="mj-field-hint">Desde 3 unidades del mismo producto.</span>
+                  <FieldErrors messages={fieldErrors.wholesale_cents} />
+                </div>
+
+                <div className="mj-field">
+                  <label className="mj-label" htmlFor="prod-cost-bs">
+                    Costo
+                  </label>
+                  <input
+                    id="prod-cost-bs"
+                    type="text"
+                    inputMode="decimal"
+                    className={`mj-input ${fieldErrors.cost_cents ? 'has-error' : ''}`}
+                    placeholder="0,00"
+                    value={form.costBs}
+                    maxLength={20}
+                    onChange={(e) => updateField('costBs', e.target.value, 'cost_cents')}
+                    disabled={saving}
+                    aria-invalid={Boolean(fieldErrors.cost_cents)}
+                  />
+                  <span className="mj-field-hint">Solo lo ve administración. Déjalo vacío si no lo sabes.</span>
+                  <FieldErrors messages={fieldErrors.cost_cents} />
+                </div>
+              </div>
+            </div>
+
+            <div className="mj-form-section">
+              <h3 className="mj-form-section-title">Formas de venta</h3>
+              <div className="mj-form-row-3" style={{ marginBottom: 12 }}>
+                <label className={`mj-branch-check-card ${form.sellUnit ? 'is-checked' : ''}`}>
+                  <input
+                    id="prod-sell-unit"
+                    type="checkbox"
+                    checked={form.sellUnit}
+                    onChange={(e) => updateField('sellUnit', e.target.checked, 'presentations')}
+                    disabled={saving}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 800 }}>Por unidad</div>
+                    <div className="mj-product-cell-meta">1 unidad</div>
+                  </div>
+                </label>
+
+                <label className={`mj-branch-check-card ${form.sellDozen ? 'is-checked' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={form.sellDozen}
+                    onChange={(e) => updateField('sellDozen', e.target.checked, 'presentations')}
+                    disabled={saving}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 800 }}>Por docena</div>
+                    <div className="mj-product-cell-meta">12 unidades</div>
+                  </div>
+                </label>
+
+                <label className={`mj-branch-check-card ${form.sellBox ? 'is-checked' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={form.sellBox}
+                    onChange={(e) => updateField('sellBox', e.target.checked, 'presentations')}
+                    disabled={saving}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 800 }}>Por caja</div>
+                    <div className="mj-product-cell-meta">Caja cerrada de fábrica</div>
+                  </div>
+                </label>
               </div>
 
-              {/* SECCIÓN 3: PRESENTACIONES */}
-              <div className="mj-form-section">
-                <h3 className="mj-form-section-title">3. Presentaciones de venta</h3>
-                <div className="mj-form-row-3" style={{ marginBottom: 12 }}>
-                  <label className={`mj-branch-check-card ${form.sellUnit ? 'is-checked' : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={form.sellUnit}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, sellUnit: e.target.checked }))
-                      }
-                      disabled={saving}
-                    />
-                    <div>
-                      <div style={{ fontWeight: 800 }}>Por unidad</div>
-                      <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>1 unidad</div>
-                    </div>
-                  </label>
+              <FieldErrors messages={fieldErrors.presentations ?? fieldErrors.sell_unit} />
 
-                  <label className={`mj-branch-check-card ${form.sellDozen ? 'is-checked' : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={form.sellDozen}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, sellDozen: e.target.checked }))
-                      }
-                      disabled={saving}
-                    />
-                    <div>
-                      <div style={{ fontWeight: 800 }}>Por docena</div>
-                      <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>12 unidades</div>
-                    </div>
+              {form.sellBox && (
+                <div className="mj-field" style={{ maxWidth: 280 }}>
+                  <label className="mj-label" htmlFor="prod-units-per-box">
+                    Unidades por caja *
                   </label>
+                  <input
+                    id="prod-units-per-box"
+                    type="text"
+                    inputMode="numeric"
+                    className={`mj-input ${fieldErrors.units_per_box ? 'has-error' : ''}`}
+                    placeholder="Ej. 24"
+                    value={form.unitsPerBox}
+                    maxLength={6}
+                    onChange={(e) => updateField('unitsPerBox', e.target.value, 'units_per_box')}
+                    disabled={saving}
+                    aria-invalid={Boolean(fieldErrors.units_per_box)}
+                    required={form.sellBox}
+                  />
+                  <FieldErrors messages={fieldErrors.units_per_box} />
+                </div>
+              )}
+            </div>
 
-                  <label className={`mj-branch-check-card ${form.sellBox ? 'is-checked' : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={form.sellBox}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, sellBox: e.target.checked }))
-                      }
-                      disabled={saving}
-                    />
-                    <div>
-                      <div style={{ fontWeight: 800 }}>Por caja cerrada</div>
-                      <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                        Según equivalencia
+            <div className="mj-form-section">
+              <h3 className="mj-form-section-title">
+                Fotos{form.imageUrls.length > 0 ? ` (${form.imageUrls.length} de 10)` : ''}
+              </h3>
+              <input
+                ref={modalPhotoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                style={{ display: 'none' }}
+                aria-label="Subir foto desde la computadora"
+                data-dialog-skip-focus
+                tabIndex={-1}
+                onChange={(e) => void handleModalPhotoFileChange(e)}
+              />
+
+              {form.imageUrls.length > 0 && (
+                <div className="mj-photo-grid">
+                  {form.imageUrls.map((url, idx) => {
+                    const src = resolveImageUrl(url);
+                    return (
+                      <div key={`${url}-${idx}`} className="mj-photo-tile">
+                        <div className="mj-photo-tile-img">
+                          {src && !brokenFormThumbs[url] ? (
+                            <img
+                              src={src}
+                              alt={`Foto ${idx + 1}`}
+                              onError={() => setBrokenFormThumbs((prev) => ({ ...prev, [url]: true }))}
+                            />
+                          ) : (
+                            <ImageIcon size={22} />
+                          )}
+                        </div>
+                        <div className="mj-photo-tile-foot">
+                          <span>{idx === 0 ? 'Principal' : `Foto ${idx + 1}`}</span>
+                          <button
+                            type="button"
+                            className="mj-btn mj-btn-ghost mj-btn-sm"
+                            onClick={() => handleRemoveImageUrl(idx)}
+                            disabled={saving}
+                            aria-label={`Quitar foto ${idx + 1}`}
+                          >
+                            <TrashIcon size={15} />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  </label>
+                    );
+                  })}
                 </div>
+              )}
 
-                {fieldErrors.presentations?.map((m, i) => (
-                  <div key={i} className="mj-field-error" style={{ marginBottom: 8 }}>
-                    {m}
-                  </div>
-                ))}
-
-                {form.sellBox && (
-                  <div className="mj-field" style={{ maxWidth: 280 }}>
-                    <label className="mj-label" htmlFor="prod-units-per-box">
-                      Unidades por caja (1 a 100,000) *
-                    </label>
-                    <input
-                      id="prod-units-per-box"
-                      type="number"
-                      min={1}
-                      max={100000}
-                      step={1}
-                      className={`mj-input ${fieldErrors.units_per_box ? 'has-error' : ''}`}
-                      placeholder="Ej. 6, 24..."
-                      value={form.unitsPerBox}
-                      onChange={(e) => setForm((f) => ({ ...f, unitsPerBox: e.target.value }))}
-                      disabled={saving}
-                      required={form.sellBox}
-                    />
-                    {fieldErrors.units_per_box?.map((m, i) => (
-                      <span key={i} className="mj-field-error">
-                        {m}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* SECCIÓN 4: IMÁGENES DE REFERENCIA O SUBIDA DESDE PC */}
-              <div className="mj-form-section">
-                <h3 className="mj-form-section-title">
-                  4. Fotos del producto ({form.imageUrls.length}/10)
-                </h3>
-                <input
-                  ref={modalPhotoInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  style={{ display: 'none' }}
-                  aria-label="Subir foto desde computadora"
-                  onChange={(e) => void handleModalPhotoFileChange(e)}
-                />
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn-secondary"
-                    onClick={() => modalPhotoInputRef.current?.click()}
-                    disabled={saving || uploadingModalPhoto || form.imageUrls.length >= 10}
-                  >
-                    <ImageIcon size={16} />
-                    <span>
-                      {uploadingModalPhoto
-                        ? 'Subiendo foto...'
-                        : 'Subir foto desde tu computadora'}
-                    </span>
-                  </button>
-                </div>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <div style={{ flex: '1 1 260px' }}>
-                    <input
-                      type="url"
-                      className={`mj-input ${fieldErrors.image_urls ? 'has-error' : ''}`}
-                      placeholder="O pega un enlace https://ejemplo.com/foto-juguete.jpg"
-                      aria-label="Nueva URL de imagen"
-                      value={form.newImageUrl}
-                      onChange={(e) => setForm((f) => ({ ...f, newImageUrl: e.target.value }))}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddImageUrl();
-                        }
-                      }}
-                      disabled={saving || form.imageUrls.length >= 10}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn-secondary"
-                    onClick={handleAddImageUrl}
-                    disabled={saving || form.imageUrls.length >= 10}
-                  >
-                    Agregar URL
-                  </button>
-                </div>
-                <span className="mj-field-hint" style={{ display: 'block', marginTop: 6 }}>
-                  Puedes subir hasta 10 fotos (.jpg, .png o .webp) directamente desde tu computadora
-                  o pegar un enlace web.
-                </span>
-                {fieldErrors.image_urls?.map((m, i) => (
-                  <div key={i} className="mj-field-error" style={{ marginTop: 4 }}>
-                    {m}
-                  </div>
-                ))}
-
-                {form.imageUrls.length > 0 && (
-                  <div className="mj-url-list">
-                    {form.imageUrls.map((url, idx) => (
-                      <div key={`${url}-${idx}`} className="mj-url-item">
-                        <span className="mj-badge mj-badge-neutral">#{idx + 1}</span>
-                        <span className="mj-url-item-text" title={url}>
-                          {url}
-                        </span>
-                        <button
-                          type="button"
-                          className="mj-btn mj-btn-ghost mj-btn-sm"
-                          onClick={() => handleRemoveImageUrl(idx)}
-                          disabled={saving}
-                        >
-                          Quitar
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <span className="mj-field-hint">
-                Nota: Los precios se envían en centavos enteros exactos y la edición reemplaza todos
-                los campos del producto sin modificar las ventas históricas ni el stock.
-              </span>
-
-              <div className="mj-modal-footer">
+              <div className="mj-photo-actions">
                 <button
+                  id="prod-photo-upload"
                   type="button"
-                  className="mj-btn mj-btn-ghost"
-                  onClick={closeFormModal}
-                  disabled={saving}
+                  className="mj-btn mj-btn-secondary"
+                  onClick={() => modalPhotoInputRef.current?.click()}
+                  disabled={busyForm || form.imageUrls.length >= MAX_IMAGES}
                 >
-                  Cancelar
+                  <CameraIcon />
+                  <span>{uploadingModalPhoto ? 'Subiendo foto…' : 'Subir foto'}</span>
                 </button>
-                <button type="submit" className="mj-btn mj-btn-primary" disabled={saving}>
-                  {saving
-                    ? 'Guardando producto...'
-                    : formMode === 'create'
-                      ? 'Crear producto'
-                      : 'Guardar cambios'}
-                </button>
+                <div className="mj-photo-link">
+                  <input
+                    type="url"
+                    className={`mj-input ${fieldErrors.image_urls ? 'has-error' : ''}`}
+                    placeholder="O pega un enlace https://…"
+                    aria-label="Enlace de una foto"
+                    value={form.newImageUrl}
+                    maxLength={2048}
+                    onChange={(e) => updateField('newImageUrl', e.target.value, 'image_urls')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddImageUrl();
+                      }
+                    }}
+                    disabled={saving || form.imageUrls.length >= MAX_IMAGES}
+                  />
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn-ghost"
+                    onClick={handleAddImageUrl}
+                    disabled={saving || form.imageUrls.length >= MAX_IMAGES || !form.newImageUrl.trim()}
+                  >
+                    <LinkIcon />
+                    <span>Agregar</span>
+                  </button>
+                </div>
               </div>
-            </form>
-          </div>
-        </div>
+              <span className="mj-field-hint" style={{ display: 'block', marginTop: 6 }}>
+                JPG, PNG o WEBP de hasta 2 MB. La primera foto es la que se ve en las listas.
+              </span>
+              <FieldErrors messages={fieldErrors.image_urls} />
+            </div>
+
+            <div className="mj-modal-footer is-sticky">
+              <button type="button" className="mj-btn mj-btn-ghost" onClick={() => {
+                if (saving) return;
+                if (!formDirty || window.confirm('Tienes cambios sin guardar en este producto. ¿Cerrar y descartarlos?')) {
+                  closeFormModal();
+                }
+              }} disabled={saving}>
+                Cancelar
+              </button>
+              <button type="submit" className="mj-btn mj-btn-primary" disabled={busyForm}>
+                {saving ? 'Guardando…' : formMode === 'create' ? 'Crear producto' : 'Guardar cambios'}
+              </button>
+            </div>
+          </form>
+        </AdminDialog>
       )}
     </div>
   );

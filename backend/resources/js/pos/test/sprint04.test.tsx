@@ -229,20 +229,16 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
 
     render(<App />);
 
+    // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera POS!')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Punto de venta$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText('Punto de Venta (POS)')).toBeInTheDocument();
-      expect(screen.getByText(/Cajera: Cajera POS/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
       expect(screen.getByText(/Caja 1 · Sesión #88/i)).toBeInTheDocument();
     });
+    // El encabezado ya no repite el nombre de la cajera (está en el menú lateral)
+    expect(document.querySelector('.mj-pos-cashier-chip')).toBeNull();
 
     // QR debe estar deshabilitado e identificado como no disponible
-    expect(screen.getByRole('button', { name: /QR \(No disponible\)/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Pago QR.*Aún no disponible/i })).toBeDisabled();
 
     // Agregar 2 unidades de DEMO-001 -> cotización servidor a Precio Público (Bs. 20.00)
     fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
@@ -254,7 +250,7 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Público (1–2 u.)')).toBeInTheDocument();
+      expect(screen.getByText('Público')).toBeInTheDocument();
     });
 
     // Quitar una línea vacía el carrito; se puede volver a escanear el SKU.
@@ -265,20 +261,27 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
     });
     fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
-    await waitFor(() => expect(screen.getByText('Público (1–2 u.)')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Público')).toBeInTheDocument());
 
     // Subir a 3 unidades -> servidor cambia a Mayorista (3 * 800 = 2400 centavos = Bs. 24.00)
     fireEvent.click(screen.getByLabelText('Aumentar cantidad de Osito Peluche Suave'));
 
     await waitFor(() => {
-      expect(screen.getByText('★ Mayorista (3+ u.)')).toBeInTheDocument();
+      expect(screen.getByText('Mayorista')).toBeInTheDocument();
     });
 
     // Ingresar Bs. 50.00 recibidos y confirmar cobro (primer envío sufre caída de conexión)
-    fireEvent.change(screen.getByLabelText(/Efectivo recibido del cliente/i), {
+    // El botón guía a la cajera: primero pide el efectivo, luego cuánto falta y por último el cobro
+    expect(screen.getByRole('button', { name: 'Ingresa el efectivo recibido' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Efectivo recibido'), { target: { value: '20' } });
+    expect(screen.getByRole('button', { name: 'Faltan Bs. 4.00' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Efectivo recibido'), { target: { value: 'abc' } });
+    expect(screen.getByLabelText('Efectivo recibido')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText(/Usa solo números/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Efectivo recibido'), {
       target: { value: '50.00' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Confirmar venta en efectivo/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cobrar Bs. 24.00' }));
 
     await waitFor(() => {
       expect(
@@ -288,15 +291,14 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
 
     // El carrito sigue protegido y bloqueado; reintentar usando el botón seguro
     fireEvent.click(
-      screen.getByRole('button', { name: /Reintentar cobro seguro \(misma Idempotency-Key\)/i }),
+      screen.getByRole('button', { name: /Reintentar cobro seguro/i }),
     );
 
     const receipt = await screen.findByLabelText('Comprobante de última venta');
-    expect(within(receipt).getByText('¡Venta #501 registrada en efectivo!')).toBeInTheDocument();
-    expect(within(receipt).getByText(/24\.00/)).toBeInTheDocument();
-    expect(within(receipt).getByText(/50\.00/)).toBeInTheDocument();
-    expect(within(receipt).getByText(/26\.00/)).toBeInTheDocument();
-    expect(within(receipt).getByRole('button', { name: /Imprimir \(deshabilitado\)/i })).toBeDisabled();
+    expect(within(receipt).getByText('Venta #501 · Cambio Bs. 26.00')).toBeInTheDocument();
+    expect(within(receipt).getByText(/Total Bs\. 24\.00 · Recibido Bs\. 50\.00/)).toBeInTheDocument();
+    fireEvent.click(within(receipt).getByRole('button', { name: /Siguiente cliente/i }));
+    expect(screen.queryByLabelText('Comprobante de última venta')).not.toBeInTheDocument();
 
     // Ambos intentos enviaron exactamente la misma Idempotency-Key válida y el mismo cuerpo con received_cents: 5000
     expect(saleRequests).toHaveLength(2);
@@ -306,6 +308,7 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
       session_id: 88,
       payment_method: 'cash',
       received_cents: 5000,
+      expected_total_cents: 2400,
       items: [{ sku: 'DEMO-001', presentation: 'unit', quantity: 3 }],
     });
     expect(saleRequests[1].body).toEqual(saleRequests[0].body);
@@ -430,13 +433,8 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera Fotos!')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Punto de venta$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText('Punto de Venta (POS)')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled();
     });
 
     // Escribir MD-1 en el campo principal -> sin error 404, despliega automáticamente las coincidencias con sus fotos
@@ -457,7 +455,7 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
     );
 
     // Agregar HEROE SALTARIN desde las coincidencias y ocultar el buscador -> la miniatura sigue visible en el carrito
-    fireEvent.click(screen.getAllByRole('button', { name: '+ Agregar' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Agregar' })[0]);
     fireEvent.click(screen.getByRole('button', { name: /Ocultar catálogo/i }));
 
     await waitFor(() => {
@@ -660,38 +658,43 @@ describe('Sprint 04 — Apertura idempotente, movimientos de caja, cierre y valo
 
     render(<App />);
 
+    // 1) Sin caja abierta, Vender muestra las cajas para abrir una
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera Turno!')).toBeInTheDocument();
-    });
-
-    // 1) Abrir caja en la pantalla actualizada del Sprint 01 (Sucursal y caja)
-    fireEvent.click(screen.getByRole('button', { name: /^Sucursal y caja$/i }));
-    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
       expect(screen.getByText('Caja 2')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Abrir turno en esta caja/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir caja' }));
     const openDialog = await screen.findByRole('dialog');
     fireEvent.change(within(openDialog).getByLabelText(/Monto inicial en efectivo/i), {
       target: { value: '100.00' },
     });
-    fireEvent.click(within(openDialog).getByRole('button', { name: 'Confirmar apertura' }));
+    fireEvent.click(within(openDialog).getByRole('button', { name: 'Abrir caja' }));
 
     await waitFor(() => {
       expect(screen.getAllByText(/Sesión #95/i).length).toBeGreaterThan(0);
     });
 
-    // 2) Ir a Movimientos y cierres -> registrar un ingreso de Bs. 35.00 y cerrar con Bs. 158.00
-    fireEvent.click(screen.getAllByRole('button', { name: /^Movimientos y cierres$/i })[0]);
+    // 2) Ir a Mi turno -> registrar un ingreso de Bs. 35.00 y cerrar con Bs. 158.00
+    fireEvent.click(screen.getByRole('button', { name: /^Mi turno$/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Mi turno' })).toBeInTheDocument();
+    });
 
     await waitFor(() => {
-      expect(screen.getByText('Control de efectivo de tu turno actual')).toBeInTheDocument();
+      expect(screen.getByText('Efectivo de tu turno')).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByLabelText(/Monto en Bolivianos/i), {
+    // Validación en línea: monto con letras y motivo vacío no se envían
+    fireEvent.change(screen.getByLabelText('Monto'), { target: { value: '35abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar ingreso' }));
+    expect(await screen.findByText(/Usa solo números/)).toBeInTheDocument();
+    expect(screen.getByText(/Escribe el motivo/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Monto'), {
       target: { value: '35.00' },
     });
-    fireEvent.change(screen.getByLabelText(/Motivo obligatorio/i), {
+    fireEvent.change(screen.getByLabelText('Motivo'), {
       target: { value: 'Sencillo adicional' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar ingreso' }));
@@ -700,12 +703,21 @@ describe('Sprint 04 — Apertura idempotente, movimientos de caja, cierre y valo
       expect(screen.getByText(/Ingreso #701/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Cerrar mi caja \(Arqueo\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar caja' }));
     const closeDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(closeDialog).getByLabelText(/Efectivo físico contado/i), {
-      target: { value: '158.00' },
+    const countedInput = within(closeDialog).getByLabelText('Efectivo contado');
+    // Empieza vacío y no deja cerrar hasta escribir lo contado
+    expect(countedInput).toHaveValue('');
+    expect(within(closeDialog).getByRole('button', { name: 'Cerrar caja' })).toBeDisabled();
+    await waitFor(() => expect(within(closeDialog).getByText('Bs. 159.00')).toBeInTheDocument());
+    fireEvent.change(countedInput, { target: { value: '158.00' } });
+    // Falta Bs. 1.00: exige explicar la diferencia antes de cerrar
+    expect(within(closeDialog).getByText('−Bs. 1.00')).toBeInTheDocument();
+    expect(within(closeDialog).getByRole('button', { name: 'Cerrar caja' })).toBeDisabled();
+    fireEvent.change(within(closeDialog).getByLabelText('Motivo de la diferencia'), {
+      target: { value: 'Faltó una moneda' },
     });
-    fireEvent.click(within(closeDialog).getByRole('button', { name: 'Confirmar cierre' }));
+    fireEvent.click(within(closeDialog).getByRole('button', { name: 'Cerrar caja' }));
 
     await waitFor(() => {
       expect(screen.getByText(/Sesión #95 cerrada/i)).toBeInTheDocument();
@@ -737,6 +749,9 @@ describe('Sprint 04 — Apertura idempotente, movimientos de caja, cierre y valo
 
     expect(idempotentCalls[2].url).toBe('/api/register-sessions/95/close');
     expect(isValidIdempotencyKey(idempotentCalls[2].key)).toBe(true);
-    expect(idempotentCalls[2].body).toEqual({ counted_cents: 15800 });
+    expect(idempotentCalls[2].body).toEqual({
+      counted_cents: 15800,
+      difference_note: 'Faltó una moneda',
+    });
   });
 });
