@@ -1032,3 +1032,60 @@ export interface BulkPriceConflictItem {
   current_pricing_version: number;
   current_product: AdminProduct;
 }
+
+export type PriceExcelFieldAction = 'keep' | 'set' | 'clear';
+
+export interface PriceExcelSnapshotValues {
+  cost_usd_cents: number | null;
+  retail_usd_cents: number | null;
+  wholesale_usd_cents: number | null;
+  cost_cents: number | null;
+  retail_cents: number | null;
+  wholesale_cents: number | null;
+}
+
+export interface PriceExcelPreviewRow {
+  excel_row: number;
+  sku: string;
+  product_id: number | null;
+  product_name: string | null;
+  expected_pricing_version: number | null;
+  status: 'ready' | 'unchanged' | 'error';
+  errors: string[];
+  cost_action: PriceExcelFieldAction;
+  retail_action: PriceExcelFieldAction;
+  wholesale_action: PriceExcelFieldAction;
+  current: PriceExcelSnapshotValues;
+  proposed: PriceExcelSnapshotValues;
+}
+
+export interface PriceExcelPreviewResponse {
+  summary: {
+    total_rows: number;
+    ready_to_update: number;
+    unchanged: number;
+    errors: number;
+    duplicate_rows: number;
+    missing_products: number;
+  };
+  can_confirm: boolean;
+  rates: ExchangeRatesMap;
+  rows: PriceExcelPreviewRow[];
+}
+
+export interface PriceExcelConfirmItemPayload {
+  product_id: number;
+  sku: string;
+  expected_pricing_version: number;
+  cost_action: PriceExcelFieldAction;
+  retail_action: PriceExcelFieldAction;
+  wholesale_action: PriceExcelFieldAction;
+  cost_usd_cents: number | null;
+  retail_usd_cents: number | null;
+  wholesale_usd_cents: number | null;
+}
+
+export interface PriceExcelConfirmResponse {
+  batch_id: string;
+  updated_count: number;
+}

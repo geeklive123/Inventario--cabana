@@ -48,6 +48,9 @@ import type {
   PaginatedResponse,
   PosCartLineInput,
   PosRegister,
+  PriceExcelConfirmItemPayload,
+  PriceExcelConfirmResponse,
+  PriceExcelPreviewResponse,
   ProductBranchStock,
   ProductHistoricalSaleRecord,
   QrAttemptCancelResponse,
@@ -1217,6 +1220,83 @@ export function saveAdminBulkProductPrices(payload: {
 }): Promise<BulkPriceUpdateResponse> {
   return apiRequest<BulkPriceUpdateResponse>('/api/admin/product-prices/bulk', {
     method: 'PUT',
+    body: payload,
+  });
+}
+
+export async function downloadAdminProductPricesExcel(): Promise<{
+  blob: Blob;
+  filename: string;
+}> {
+  let response: Response;
+  try {
+    response = await fetch('/api/admin/product-prices/export', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: {
+        Accept:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json',
+      },
+    });
+  } catch {
+    throw new ApiError(0, 'No se pudo descargar la plantilla Excel de precios.');
+  }
+
+  if (!response.ok) {
+    const payload = await safeParseJson(response);
+    throw buildApiError(response.status, payload);
+  }
+
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] ?? 'plantilla_precios_usd_cabana.xlsx';
+  const blob = await response.blob();
+  return { blob, filename };
+}
+
+export async function previewAdminProductPricesExcel(
+  file: File,
+  isRetryAfterCsrf = false,
+): Promise<PriceExcelPreviewResponse> {
+  const token = await fetchCsrfToken(false);
+  const formData = new FormData();
+  formData.append('file', file);
+
+  let response: Response;
+  try {
+    response = await fetch('/api/admin/product-prices/import/preview', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'X-CSRF-TOKEN': token,
+      },
+      body: formData,
+    });
+  } catch {
+    throw new ApiError(0, 'No se pudo analizar el archivo Excel por un problema de conexión.');
+  }
+
+  if (response.status === 419 && !isRetryAfterCsrf) {
+    clearCsrfToken();
+    await fetchCsrfToken(true);
+    return previewAdminProductPricesExcel(file, true);
+  }
+
+  if (!response.ok) {
+    const payload = await safeParseJson(response);
+    throw buildApiError(response.status, payload);
+  }
+
+  return (await response.json()) as PriceExcelPreviewResponse;
+}
+
+export function confirmAdminProductPricesExcel(payload: {
+  items: PriceExcelConfirmItemPayload[];
+  note?: string | null;
+}): Promise<PriceExcelConfirmResponse> {
+  return apiRequest<PriceExcelConfirmResponse>('/api/admin/product-prices/import/confirm', {
+    method: 'POST',
     body: payload,
   });
 }

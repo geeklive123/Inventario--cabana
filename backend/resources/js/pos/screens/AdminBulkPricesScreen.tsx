@@ -6,6 +6,7 @@ import {
 import { ApiError } from '../api/errors';
 import { AdminDialog } from '../components/AdminDialog';
 import { TableIcon, WarningIcon } from '../components/AdminIcons';
+import { BulkPriceExcelTools } from '../components/BulkPriceExcelTools';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   CheckCircleIcon,
@@ -771,7 +772,17 @@ export function AdminBulkPricesScreen({
         </div>
 
         <div className="mj-page-actions">
-          {excelToolsSlot}
+          {excelToolsSlot ?? (
+            <BulkPriceExcelTools
+              disabled={saving}
+              onImportConfirmed={(updatedCount) => {
+                setSuccessMsg(
+                  `Importación Excel completada. Se actualizaron los precios de ${updatedCount} ${updatedCount === 1 ? 'producto' : 'productos'}.`,
+                );
+                void loadGrid(appliedFilters, page, perPage);
+              }}
+            />
+          )}
           <button
             type="button"
             className="mj-btn mj-btn-secondary mj-btn-sm"
