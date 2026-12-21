@@ -151,3 +151,11 @@ El requisito comercial cambió a un ticket automático de cliente por venta. El 
 
 Verificación del cambio: 4 pruebas específicas del piloto, suite PHP completa de 84 pruebas y 978 aserciones, compilación Vite y 37 pruebas React aprobadas. Las pruebas automatizadas no imprimieron; posteriormente el propietario observó y aprobó la venta y un solo ticket físico. El paquete JavaScript mantiene el aviso de tamaño superior a 500 kB.
 
+
+## Consolidación y avance QR
+
+La rama `integration/qr-pos` integra el historial del piloto de impresión en efectivo de una copia y los commits `d405130` y `a9e1695` de Antigravity, incluidos registro rápido e imágenes. No se fusionó `main`; el repositorio remoto se verificó público mediante la API de GitHub. El piloto de impresión sigue limitado a SQLite local y no constituye el agente definitivo; su migración rechaza motores/entornos ajenos al piloto. No se aplicaron migraciones a bases existentes en esta consolidación.
+
+En Fase 3.7, `generate` informa vencimiento UTC; el POS realiza sondeo cada 15 segundos mientras espera y detiene consultas ante error. Se bloquean efectivo y QR mientras una recuperación QR habilitada está pendiente o falló. Estos cambios se ejercitan solo con banco simulado. Masa Maná usa sondeo en el POS y límites de servidor; el intervalo de Cabana es provisional y requiere validación bancaria. Quedan pendientes prueba integral navegador/Laravel con banco ficticio, concurrencia InnoDB, recuperación cuando la capacidad QR se desactiva con intentos previos, política de efectivo con QR activo en el servidor y correlación bancaria. No habilitar operaciones reales. Credenciales propias: [CONFIGURACION_BANCARIA_QR.md](../docs/CONFIGURACION_BANCARIA_QR.md).
+
+Validación de la consolidación y el avance QR: **86 pruebas PHP y 997 aserciones**, **43 pruebas React** y **4 pruebas Python**, todas aprobadas en entornos aislados; compilación TypeScript/Vite correcta, con aviso de paquete superior a 500 kB. La migración del piloto de impresión se reforzó para aceptar únicamente SQLite de integración o SQLite `:memory:` en pruebas; se comprobó que rechaza MySQL sin conectar. Ninguna prueba imprimió ni contactó al banco.

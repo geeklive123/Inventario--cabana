@@ -56,6 +56,7 @@ import {
   type PendingIdempotentSlot,
 } from '../utils/idempotency';
 import { clearPendingSale, savePendingSale } from '../utils/pendingSale';
+import { useQrPolling } from '../utils/useQrPolling';
 import {
   centsToDecimalInput,
   formatCentsToBolivianos,
@@ -245,6 +246,8 @@ export function PosScreen({
   // ==================== ESTADO DE COBRO QR (UI-09 — CONTRATO INTEGRACION_FRONTEND_QR.md) ====================
   const [activeQrAttempt, setActiveQrAttempt] = useState<ActiveQrAttemptState | null>(null);
   const [qrRecoveryError, setQrRecoveryError] = useState<string | null>(null);
+  const [qrRecoveryLoading, setQrRecoveryLoading] = useState(false);
+  const qrRecoveryBlocked = qrCheckoutEnabled && (qrRecoveryLoading || qrRecoveryError !== null);
   const [qrRecoveryRetrySeq, setQrRecoveryRetrySeq] = useState(0);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [qrGenerating, setQrGenerating] = useState(false);
@@ -481,9 +484,11 @@ export function PosScreen({
   useEffect(() => {
     if (!qrCheckoutEnabled || !currentSession) {
       setQrRecoveryError(null);
+      setQrRecoveryLoading(false);
       return;
     }
     let cancelled = false;
+    setQrRecoveryLoading(true);
     async function checkSessionPendingQr() {
       if (!currentSession) return;
       try {
@@ -529,6 +534,8 @@ export function PosScreen({
             'No se pudo comprobar si existe un cobro QR pendiente en esta sesión. Reintenta antes de emitir un nuevo QR.',
           );
         }
+      } finally {
+        if (!cancelled) setQrRecoveryLoading(false);
       }
     }
     void checkSessionPendingQr();
@@ -812,6 +819,7 @@ export function PosScreen({
               status: gen.status,
               issueCode: gen.issue_code,
               imageAvailable: gen.image_available,
+              expiresAt: gen.expires_at ?? null,
               communicationError: null,
             }
           : prev,
@@ -846,6 +854,7 @@ export function PosScreen({
       setQrModalOpen(true);
       return;
     }
+    if (qrRecoveryLoading || qrRecoveryError) return;
     if (!currentSession) {
       setSaleError('Debes tener una sesión de caja abierta para iniciar un cobro QR.');
       return;
@@ -900,6 +909,9 @@ export function PosScreen({
       setQrModalOpen(true);
       await handleGenerateQrForAttempt(created.id);
     } catch (err) {
+      if (!(err instanceof ApiError) || err.isUncertainNetwork || err.status >= 500) {
+        setQrRecoveryError('No se confirmó la creación del intento. Consulta la sesión antes de emitir otro QR.');
+      }
       if (err instanceof ApiError) {
         setSaleError(err.message);
       } else {
@@ -954,6 +966,12 @@ export function PosScreen({
     }
   }
 
+  // Solo consulta mientras la cajera espera; ante error se pausa hasta reintento manual.
+  useQrPolling(
+    Boolean(qrCheckoutEnabled && qrModalOpen && activeQrAttempt?.status === 'pending' && !activeQrAttempt.communicationError),
+    () => { void handleCheckQrStatus(); },
+  );
+
   async function handleCancelPreparedQr() {
     if (!activeQrAttempt || activeQrAttempt.status !== 'prepared' || qrCancelling) return;
     const targetId = activeQrAttempt.publicId;
@@ -1007,7 +1025,7 @@ export function PosScreen({
 
   // ==================== COBRO EN EFECTIVO CON IDEMPOTENCY-KEY ====================
   async function submitCashCheckout(useLockedSlot = false) {
-    if (!activeBranch || selling || hasActiveQrLock) return;
+    if (!activeBranch || selling || hasActiveQrLock || qrRecoveryBlocked) return;
     if (recoveryError) { setSaleError(recoveryError); return; }
 
     setSaleError(null);
@@ -2025,6 +2043,7 @@ export function PosScreen({
                         qrGenerating ||
                         (!hasActiveQrLock &&
                           (qrRecoveryError !== null ||
+                            qrRecoveryLoading ||
                             !currentSession ||
                             quoting ||
                             !quote ||
@@ -2285,7 +2304,7 @@ export function PosScreen({
                       placeholder="0.00"
                       value={receivedBs}
                       onChange={(e) => setReceivedBs(e.target.value)}
-                      disabled={selling || saleUncertain || hasActiveQrLock || !quote}
+                      disabled={selling || saleUncertain || hasActiveQrLock || qrRecoveryBlocked || !quote}
                       required
                     />
 
@@ -2353,6 +2372,7 @@ export function PosScreen({
                       selling ||
                       saleUncertain ||
                       hasActiveQrLock ||
+                      qrRecoveryBlocked ||
                       quoting ||
                       !quote ||
                       cart.length === 0 ||

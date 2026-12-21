@@ -717,6 +717,7 @@ export interface QrAttemptGenerateResponse {
   status: QrAttemptStatus;
   issue_code: string | null;
   image_available: boolean;
+  expires_at: string | null;
 }
 
 export interface QrAttemptCheckResponse {

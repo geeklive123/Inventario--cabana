@@ -1,0 +1,11 @@
+# Integración QR/POS — consolidación y avance
+
+`integration/qr-pos` contiene el historial de `feature/qr-backend`, `feature/impresion` y `feature/ui-cabana` hasta `a9e1695`, integrados sin conflictos textuales; se mantienen `main` y los worktrees existentes. Registro rápido, imágenes, inventario, precios, efectivo y piloto de un ticket fueron integrados y verificados mediante pruebas automatizadas. No se ha realizado una nueva venta física en esta etapa.
+
+La Fase 3.7 agrega el vencimiento UTC en `generate`, sondeo de 15 segundos mientras el modal está visible, pausa ante errores y bloqueo de efectivo/QR durante recuperación habilitada o ante resultado incierto. Las respuestas bancarias usadas en pruebas son simuladas; el código mantiene bloqueada cualquier comunicación y finalización real. La referencia comercial sigue sin garantía bancaria. No se usaron credenciales reales.
+
+La verificación automática cubre backend, interfaz, carga de imágenes, idempotencia y recuperación con SQLite en memoria; las pruebas de interfaz usan HTTP ficticio. No equivale a una prueba integrada navegador/Laravel con banco ficticio ni a una prueba de concurrencia InnoDB. El lote real de 814 productos y MariaDB original permanecieron intactos. No se crearon puertos ni worktrees.
+
+Pendientes antes de producción: aprobación y homologación bancaria, correlación comercial, límites globales de sondeo, persistencia/recuperación para todas las interrupciones, revisión de acceso cuando la capacidad QR se desactiva con un intento previo, decisión de política de efectivo cuando existe un QR activo en servidor y validación InnoDB. El piloto de impresión depende de una ruta y cola Windows fijas y su migración está restringida al entorno ficticio: diseñar una migración y un agente definitivos antes de despliegue. Las imágenes usan almacenamiento local y requieren política de respaldo, cuotas y despliegue.
+
+Validación de la consolidación y el avance QR: **86 pruebas PHP y 997 aserciones**, **43 pruebas React** y **4 pruebas Python**, todas aprobadas en entornos aislados; compilación TypeScript/Vite correcta, con aviso de paquete superior a 500 kB. La migración del piloto de impresión se reforzó para aceptar únicamente SQLite de integración o SQLite `:memory:` en pruebas; se comprobó que rechaza MySQL sin conectar. Ninguna prueba imprimió ni contactó al banco.

@@ -33,3 +33,36 @@ Si la base de datos falla después de recibir una respuesta y antes de guardar l
 2. Acordar límites de sondeo globales para seis cajas, política de renovación de tokens, direcciones permitidas, certificados y procedimiento de conciliación/devolución. Confirmar capacidades de hosting y sus límites; no depender solo de tareas programadas.
 3. Validar en un servidor de pruebas dedicado las restricciones y carreras de base de datos, recuperación, auditoría y la futura finalización idempotente de venta. Desarrollar y revisar esa fase por separado.
 4. Obtener aprobación expresa antes de modificar el bloqueo de red y ejecutar pruebas de homologación. Definir monto autorizado, monitoreo, conciliación y restauración; no usar bases ni credenciales de otros proyectos. No ejecutar pruebas reales con el código de esta fase habilitado solo mediante variables.
+
+## Configurar las credenciales propias sin habilitar el banco
+
+El repositorio es público: no enviar credenciales por chat, Git, terminal compartida ni frontend. En el equipo autorizado, usar un archivo `backend/.env` existente y excluido de Git o el gestor de secretos del despliegue. No sobrescribir un `.env` existente ni utilizar el de otro proyecto. En PowerShell, desde la raíz del worktree, comprobar exclusión con `git check-ignore backend/.env`; abrir el archivo privadamente con `notepad backend/.env`. Si no existe, crear primero una copia local de `backend/.env.example` sin sobrescribir ningún archivo existente.
+
+Dentro del archivo, completar cada variable con el valor propio entregado por el banco; los marcadores siguientes son explicativos, no credenciales:
+
+```dotenv
+BANECO_ENABLED=false
+QR_POS_ENABLED=false
+BANECO_BASE_URL="<URL HTTPS del ambiente autorizado>"
+BANECO_USERNAME="<usuario API de Cabana>"
+BANECO_PASSWORD="<contraseña API de Cabana>"
+BANECO_AES_KEY="<parámetro de autenticación entregado por el banco>"
+BANECO_ACCOUNT_CREDIT="<cuenta de abono de Cabana>"
+BANECO_BRANCH_CODE="<código bancario si aplica; de lo contrario vacío>"
+```
+
+Conservar comillas y caracteres especiales según el formato dotenv; no imprimir el archivo o las variables ni subirlos. Verificar seguridad de acceso al archivo, exclusión por Git y que no exista configuración de Laravel en caché antes de operar. No ejecutar `config:cache` ni copiar secretos en capturas. El ambiente de prueba bancario y la URL deben ser los acordados con el banco, no una suposición.
+
+**Estos valores no habilitan un cobro real.** `BANECO_ENABLED=false` y `QR_POS_ENABLED=false` permanecen desactivados; incluso si se cambian, el código bloquea la red y la finalización fuera de `testing`, y en testing rechaza HTTP no simulado. La activación futura requiere aprobación expresa, revisión del código de bloqueo, confirmación contractual de referencia/importe/moneda y un plan de homologación. El endpoint de autenticación heredado usa parámetros de URL: antes de cualquier conexión revisar que logs, proxy e instrumentación no registren secretos, y acordar con el banco una alternativa si está disponible.
+
+Si `backend/.env` aún no existe, desde `C:\Dev\Mundo-Juguete-integracion` se puede crear la plantilla sin sobrescribir una existente:
+
+```powershell
+if (-not (Test-Path -LiteralPath 'backend/.env')) {
+    Copy-Item -LiteralPath 'backend/.env.example' -Destination 'backend/.env'
+}
+git check-ignore backend/.env
+notepad backend/.env
+```
+
+Guardar los valores privadamente en el editor, sin pegarlos en el chat ni imprimirlos con `Get-Content`. Mantener ambas banderas en `false` y cerrar el editor; la configuración no implica prueba ni activación bancaria.

@@ -72,7 +72,7 @@ Son datos ficticios; las fechas, identificadores, rutas de paginación y mensaje
 **Generar:** `POST /api/qr-attempts/11111111-1111-4111-8111-111111111111/generate`, cuerpo `{}`. Ejemplo de prueba, 200:
 
 ```json
-{"id":"11111111-1111-4111-8111-111111111111","status":"pending","issue_code":null,"image_available":true}
+{"id":"11111111-1111-4111-8111-111111111111","status":"pending","issue_code":null,"image_available":true,"expires_at":"2026-12-21T03:59:59.000000Z"}
 ```
 
 **Imagen:** `GET /api/qr-attempts/11111111-1111-4111-8111-111111111111/image`, sin cuerpo. 200: bytes PNG o JPEG, `Content-Type: image/png` o `image/jpeg`, `Cache-Control: no-store, private`; no es JSON. 404 si no existe imagen accesible. Usar una petición autenticada; no construir enlaces públicos ni incluir credenciales en la URL.
@@ -144,3 +144,7 @@ Al revisar las ramas, `feature/qr-backend` estaba en `a95ccd8` y `feature/ui-cab
 Tras confirmar que Antigravity terminó, con ambas ramas limpias y aprobación del plan, crear el worktree `C:\Dev\Mundo-Juguete-integracion` en `integration/qr-pos`, sin modificar `main`, y comprobar que el puerto 8087 esté libre antes de usarlo. Fusionar conservando commits, revisar cada cambio y resolver conflictos sin reemplazar archivos completos; ejecutar pruebas PHP, React y de contrato con SQLite ficticio, revisar accesibilidad y prueba visual aislada, y mantener el banco real bloqueado. Una rama limpia no demuestra ausencia de trabajo aún no guardado: coordinar también el estado de Antigravity. No se ha creado el worktree ni ejecutado una fusión.
 
 Las pruebas de contrato están en `backend/tests/Feature/QrFrontendContractTest.php`; verifican estructuras, recuperación, permisos, generación y consulta con `Http::fake()` y `preventStrayRequests()`, además de imagen privada. Ejecutar desde `backend` con `php artisan test --filter=QrFrontendContractTest` cuando el PHP local esté configurado. En esta sesión se ejecutaron con PHPUnit y SQLite `:memory:`: 2 pruebas, 76 aserciones; la suite PHP completa pasó con 79 pruebas y 943 aserciones. Las pruebas de contrato automatizadas no son una verificación visual ni una prueba InnoDB.
+
+## Avance Fase 3.7
+
+`generate` incluye `expires_at` en UTC o `null`; el vencimiento local no prueba cancelación bancaria. Con el modal abierto y visible el POS consulta cada 15 segundos mientras está pendiente; ante error o límite 429 detiene el sondeo y muestra la opción de reintento manual. No se generan nuevos QR por un error. El POS bloquea nuevos cobros QR y efectivo mientras consulta la recuperación de intentos o si esa consulta falla, cuando la capacidad QR está habilitada. Una creación incierta requiere recuperar la sesión antes de otro QR. El servidor conserva su límite independiente; el intervalo y límite global de seis cajas requieren confirmación bancaria. La integración real sigue bloqueada.

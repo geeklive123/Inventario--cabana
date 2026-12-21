@@ -36,7 +36,7 @@ class QrAttemptController extends Controller {
     }
     public function generate(Request $request,QrBankOperations $bank,string $id) {
         $a=$bank->generate((int)$request->user()->id,$id);
-        return response()->json(['id'=>$a->public_id,'status'=>$a->status,'issue_code'=>$a->issue_code,'image_available'=>(bool)$a->qr_image]);
+        return response()->json(['id'=>$a->public_id,'status'=>$a->status,'issue_code'=>$a->issue_code,'image_available'=>(bool)$a->qr_image,'expires_at'=>$a->expires_at?->toISOString()]);
     }
     public function check(Request $request,QrBankOperations $bank,string $id) {
         $a=$bank->check((int)$request->user()->id,$id);
