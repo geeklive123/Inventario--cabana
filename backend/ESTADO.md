@@ -187,4 +187,4 @@ Pruebas con datos ficticios y SQLite en memoria: **108 pruebas PHP (1 omitida) y
 
 Las pruebas Python no se ejecutaron en esta revisión. Quedan pendientes de acordar con el negocio: anulación y devoluciones, arqueo ciego y descuentos. La concurrencia real sigue requiriendo una base InnoDB dedicada.
 
-Propuesta de migración: usar una copia de la base del sistema anterior como fuente principal y el Excel como validación. Detalle en [PROPUESTA_MIGRACION_BD_ANTERIOR.md](../docs/PROPUESTA_MIGRACION_BD_ANTERIOR.md). Pendiente de conversar; no se implementó nada.
+Propuesta de migración: usar una copia de la base del sistema anterior como fuente principal y el Excel como validación. Detalle en [PROPUESTA_MIGRACION_BD_ANTERIOR.md](../docs/PROPUESTA_MIGRACION_BD_ANTERIOR.md). Pendiente de conversar; no se implementó nada. También queda pendiente definir si los precios se calculan a partir del dólar (tipo de cambio, márgenes, redondeo y aprobación); hoy son valores fijos en bolivianos.
