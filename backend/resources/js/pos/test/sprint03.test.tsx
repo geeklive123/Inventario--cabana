@@ -475,6 +475,8 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
     });
 
     // 2) Registrar entrada (+5)
+    // En la ficha, el formulario se abre al elegir qué registrar.
+    fireEvent.click(within(panel).getByRole('radio', { name: /^Entrada$/i }));
     fireEvent.change(within(panel).getByLabelText(/Unidades que entran/i), {
       target: { value: '5' },
     });
@@ -503,6 +505,7 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
     });
 
     // 4) Cambiar modalidad a Ilimitado (no debe enviar physical_units)
+    fireEvent.click(within(panel).getByRole('button', { name: /Cambiar a ilimitado…/i }));
     fireEvent.change(within(panel).getByLabelText(/Motivo del cambio/i), {
       target: { value: 'Venta libre fin de semana' },
     });

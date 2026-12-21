@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  assignUserBranches,
   createAdminUser,
   listAdminBranches,
   listAdminUsers,
@@ -10,13 +11,14 @@ import { ApiError } from '../api/errors';
 import { AdminDialog, CloseIcon, KeyIcon, PencilIcon } from '../components/AdminDialog';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { confirmDiscard } from '../hooks/useDialog';
-import { LinkBranchIcon, PlusIcon, RefreshIcon } from '../components/Icons';
+import { PlusIcon, RefreshIcon } from '../components/Icons';
 import type { AdminUser, Branch, MeResponse, UserRole } from '../types/api';
 import { getUtf8ByteLength } from '../utils/money';
 
 interface AdminUsersScreenProps {
   currentUser: MeResponse;
-  onAssignBranchesForUser: (userId: number) => void;
+  /** Ya no se usa: las sucursales se eligen en el mismo formulario del usuario. */
+  onAssignBranchesForUser?: (userId: number) => void;
 }
 
 const NAME_MAX = 255;
@@ -77,6 +79,59 @@ function FieldErrors({ messages }: { messages?: string[] }) {
   );
 }
 
+function sameIds(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  const sorted = [...b].sort((x, y) => x - y);
+  return [...a].sort((x, y) => x - y).every((id, i) => id === sorted[i]);
+}
+
+/** Sucursales de la persona: las cajeras venden en ellas; administración ve sus datos. */
+function BranchPicker({
+  branches,
+  value,
+  onChange,
+  disabled,
+  errors,
+}: {
+  branches: Branch[];
+  value: number[];
+  onChange: (ids: number[]) => void;
+  disabled: boolean;
+  errors?: string[];
+}) {
+  return (
+    <fieldset className="mj-field mj-branch-picker" data-field="branch_ids">
+      <legend className="mj-label">Sucursales</legend>
+      {branches.length === 0 ? (
+        <span className="mj-field-hint">Todavía no hay sucursales. Créalas en «Sucursales y cajas».</span>
+      ) : (
+        <div className="mj-branch-picker-list">
+          {branches.map((b) => {
+            const checked = value.includes(b.id);
+            return (
+              <label key={b.id} className={`mj-branch-picker-item ${checked ? 'is-checked' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={disabled}
+                  onChange={(e) =>
+                    onChange(e.target.checked ? [...value, b.id] : value.filter((id) => id !== b.id))
+                  }
+                />
+                <span>{b.name}</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+      <span className="mj-field-hint">
+        Las cajeras venden en estas sucursales; administración ve sus ventas, cajas y stock.
+      </span>
+      <FieldErrors messages={errors} />
+    </fieldset>
+  );
+}
+
 function focusFirstError(form: HTMLFormElement | null, fields: string[]) {
   if (!form) return;
   for (const field of fields) {
@@ -88,13 +143,12 @@ function focusFirstError(form: HTMLFormElement | null, fields: string[]) {
   }
 }
 
-export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: AdminUsersScreenProps) {
+export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [lastCreatedUserId, setLastCreatedUserId] = useState<number | null>(null);
 
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
@@ -141,8 +195,8 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
         <div>
           <h1 className="mj-page-title">Usuarios</h1>
           <p className="mj-page-subtitle">
-            Crea cuentas para cajeras y administradores, edita sus datos o desactiva el acceso sin
-            perder su historial.
+            Crea cuentas para cajeras y administradores, elige sus sucursales, edita sus datos o
+            desactiva el acceso sin perder su historial.
           </p>
         </div>
 
@@ -176,24 +230,11 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
         <div className="mj-banner mj-banner-success" role="status">
           <div className="mj-banner-body mj-people-banner-body">
             <span>{successMsg}</span>
-            {lastCreatedUserId && (
-              <button
-                type="button"
-                className="mj-btn mj-btn-secondary mj-btn-sm"
-                onClick={() => onAssignBranchesForUser(lastCreatedUserId)}
-              >
-                <LinkBranchIcon size={16} />
-                <span>Asignar sucursales</span>
-              </button>
-            )}
           </div>
           <button
             type="button"
             className="mj-banner-close"
-            onClick={() => {
-              setSuccessMsg(null);
-              setLastCreatedUserId(null);
-            }}
+            onClick={() => setSuccessMsg(null)}
             aria-label="Cerrar aviso"
           >
             <CloseIcon size={16} />
@@ -280,7 +321,7 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
                     </td>
                     <td data-label="Sucursales">
                       {u.branch_ids.length === 0 ? (
-                        <span className="mj-people-muted">Sin sucursales</span>
+                        <span className="mj-badge mj-badge-warning">Sin sucursal: no puede trabajar</span>
                       ) : (
                         <div className="mj-chip-list">
                           {u.branch_ids.map((bId) => (
@@ -317,14 +358,6 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
                           <KeyIcon />
                           <span>Contraseña</span>
                         </button>
-                        <button
-                          type="button"
-                          className="mj-btn mj-btn-secondary mj-btn-sm"
-                          onClick={() => onAssignBranchesForUser(u.id)}
-                        >
-                          <LinkBranchIcon size={15} />
-                          <span>Sucursales</span>
-                        </button>
                       </div>
                     </td>
                   </tr>
@@ -338,14 +371,18 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
       {createOpen && (
         <CreateUserDialog
           users={users}
+          branches={branches}
           onClose={() => setCreateOpen(false)}
-          onCreated={(created) => {
+          onCreated={(created, branchError) => {
             setCreateOpen(false);
             setUsers((prev) => sortUsers([...prev, created]));
-            setLastCreatedUserId(created.id);
-            setSuccessMsg(
-              `Cuenta creada para ${created.name}. Entrégale su contraseña en persona y asígnale sus sucursales.`,
-            );
+            if (branchError) {
+              setPageError(
+                `Cuenta creada para ${created.name}, pero no se guardaron sus sucursales: ${branchError} Ábrela con «Editar» para asignarlas.`,
+              );
+            } else {
+              setSuccessMsg(`Cuenta creada para ${created.name}. Entrégale su contraseña en persona.`);
+            }
           }}
         />
       )}
@@ -354,12 +391,12 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
         <EditUserDialog
           user={editingUser}
           users={users}
+          branches={branches}
           isSelf={editingUser.id === currentUser.id}
           onClose={() => setEditingUser(null)}
           onSaved={(updated) => {
             setUsers((prev) => sortUsers(prev.map((u) => (u.id === updated.id ? updated : u))));
             setEditingUser(null);
-            setLastCreatedUserId(null);
             setSuccessMsg(`Datos de ${updated.name} guardados.`);
           }}
         />
@@ -371,7 +408,6 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
           onClose={() => setPasswordUser(null)}
           onDone={(target) => {
             setPasswordUser(null);
-            setLastCreatedUserId(null);
             setSuccessMsg(
               `Contraseña de ${target.name} cambiada. Entrégasela en persona; deberá usarla en su próximo ingreso.`,
             );
@@ -388,12 +424,16 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
 
 interface CreateUserDialogProps {
   users: AdminUser[];
+  branches: Branch[];
   onClose: () => void;
-  onCreated: (user: AdminUser) => void;
+  /** branchError: la cuenta se creó pero sus sucursales no se pudieron guardar. */
+  onCreated: (user: AdminUser, branchError?: string) => void;
 }
 
-function CreateUserDialog({ users, onClose, onCreated }: CreateUserDialogProps) {
+function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDialogProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
+  // Con una sola sucursal, viene marcada.
+  const [branchIds, setBranchIds] = useState<number[]>(branches.length === 1 ? [branches[0].id] : []);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('cashier');
@@ -420,10 +460,13 @@ function CreateUserDialog({ users, onClose, onCreated }: CreateUserDialogProps) 
     }
     const passwordError = validateNewPassword(password);
     if (passwordError) errors.password = [passwordError];
+    if (branches.length > 0 && branchIds.length === 0) {
+      errors.branch_ids = ['Marca al menos una sucursal: sin sucursal la persona no puede trabajar.'];
+    }
 
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
-      focusFirstError(formRef.current, ['name', 'email', 'password'].filter((f) => errors[f]));
+      focusFirstError(formRef.current, ['name', 'email', 'password', 'branch_ids'].filter((f) => errors[f]));
       return;
     }
 
@@ -437,7 +480,15 @@ function CreateUserDialog({ users, onClose, onCreated }: CreateUserDialogProps) 
         password,
       });
       setPassword('');
-      onCreated(created);
+      if (branchIds.length === 0) {
+        onCreated(created);
+        return;
+      }
+      try {
+        onCreated(await assignUserBranches(created.id, branchIds));
+      } catch (assignErr) {
+        onCreated(created, assignErr instanceof ApiError ? assignErr.message : 'Error de conexión.');
+      }
     } catch (err) {
       // La contraseña se conserva para que la persona corrija solo el campo con error.
       if (err instanceof ApiError) {
@@ -541,6 +592,17 @@ function CreateUserDialog({ users, onClose, onCreated }: CreateUserDialogProps) 
           hint="Mínimo 12 caracteres. Entrégala en persona; no se guarda en el navegador."
         />
 
+        <BranchPicker
+          branches={branches}
+          value={branchIds}
+          onChange={(ids) => {
+            setBranchIds(ids);
+            setFieldErrors((prev) => ({ ...prev, branch_ids: [] }));
+          }}
+          disabled={saving}
+          errors={fieldErrors.branch_ids?.length ? fieldErrors.branch_ids : undefined}
+        />
+
         <div className="mj-modal-footer is-sticky">
           <button
             type="button"
@@ -625,13 +687,16 @@ function PasswordField({
 interface EditUserDialogProps {
   user: AdminUser;
   users: AdminUser[];
+  branches: Branch[];
   isSelf: boolean;
   onClose: () => void;
   onSaved: (user: AdminUser) => void;
 }
 
-function EditUserDialog({ user, users, isSelf, onClose, onSaved }: EditUserDialogProps) {
+function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: EditUserDialogProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
+  const [branchIds, setBranchIds] = useState<number[]>(user.branch_ids);
+  const branchesChanged = !sameIds(branchIds, user.branch_ids);
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [role, setRole] = useState<UserRole>(user.role);
@@ -640,8 +705,9 @@ function EditUserDialog({ user, users, isSelf, onClose, onSaved }: EditUserDialo
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
 
-  const dirty =
+  const dataChanged =
     name !== user.name || email !== user.email || role !== user.role || active !== user.active;
+  const dirty = dataChanged || branchesChanged;
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -669,14 +735,25 @@ function EditUserDialog({ user, users, isSelf, onClose, onSaved }: EditUserDialo
       if (!ok) return;
     }
 
+    if (branchesChanged && branchIds.length === 0) {
+      const ok = window.confirm(
+        `¿Quitarle todas las sucursales a ${trimmedName}? No podrá vender ni ver datos hasta que le asignes una.`,
+      );
+      if (!ok) return;
+    }
+
     setSaving(true);
     try {
-      const updated = await updateAdminUser(user.id, {
-        name: trimmedName,
-        email: cleanEmail,
-        role,
-        active,
-      });
+      let updated = user;
+      if (dataChanged) {
+        updated = await updateAdminUser(user.id, {
+          name: trimmedName,
+          email: cleanEmail,
+          role,
+          active,
+        });
+      }
+      if (branchesChanged) updated = await assignUserBranches(user.id, branchIds);
       onSaved(updated);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -783,8 +860,17 @@ function EditUserDialog({ user, users, isSelf, onClose, onSaved }: EditUserDialo
           </div>
         </div>
 
+        <BranchPicker
+          branches={branches}
+          value={branchIds}
+          onChange={setBranchIds}
+          disabled={saving}
+          errors={fieldErrors.branch_ids}
+        />
+
         <span className="mj-field-hint">
-          Si la persona tiene una caja abierta, ciérrala antes de cambiar su rol o desactivarla.
+          Si la persona tiene una caja abierta, ciérrala antes de cambiar su rol, desactivarla o
+          quitarle esa sucursal.
         </span>
 
         <div className="mj-modal-footer is-sticky">

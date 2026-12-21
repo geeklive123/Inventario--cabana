@@ -115,10 +115,10 @@ describe('Fase UI-09 — Bloqueo estricto del cobro QR en aplicación normal y p
     expect(within(mainNav).queryByRole('button', { name: /^Vender$/i })).not.toBeInTheDocument();
     expect(within(mainNav).queryByRole('button', { name: /^Mi turno$/i })).not.toBeInTheDocument();
 
-    // 3) En Incidencias QR bajo modo producción no aparece el laboratorio simulado
-    fireEvent.click(screen.getByRole('button', { name: /^Incidencias QR$/i }));
+    // 3) En Cobros QR bajo modo producción no aparece el laboratorio simulado
+    fireEvent.click(screen.getByRole('button', { name: /^Cobros QR$/i }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Incidencias QR' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Cobros QR' })).toBeInTheDocument();
     });
     expect(
       screen.queryByText(/ENTORNO DE PRUEBA VISUAL UI-09/i),

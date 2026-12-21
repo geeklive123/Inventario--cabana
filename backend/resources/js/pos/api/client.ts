@@ -1,5 +1,8 @@
 import type {
   AdminProduct,
+  AuditLogEntry,
+  AuditLogParams,
+  ProductBranchStockRow,
   ProductStockFilter,
   AdminProductPayload,
   AdminQrIncidentDetailResponse,
@@ -19,10 +22,6 @@ import type {
   BranchSalesReportResponse,
   CashMovementRecord,
   CashReportEventType,
-  CatalogImportBatch,
-  CatalogImportPreviewResponse,
-  CatalogImportReportRecord,
-  CatalogImportRowDetailResponse,
   ChangeStockModePayload,
   CloseRegisterSessionResponse,
   ConfigureStockPayload,
@@ -35,8 +34,6 @@ import type {
   CreateSaleResponse,
   CreateUserPayload,
   IdempotentResult,
-  ImportReviewFilter,
-  ImportRowClassification,
   InventoryMovementRecord,
   InventoryMovementType,
   LoginResponse,
@@ -56,12 +53,8 @@ import type {
   RegisterSessionDetail,
   RegisterSessionListItem,
   SaleDetailResponse,
-  SaveCatalogImportReportResponse,
-  SaveStockProposalPayload,
-  SaveStockProposalResponse,
   SessionSaleRecord,
   SessionStatusFilter,
-  StageCatalogImportResponse,
   StockMode,
   StockModeChangeRecord,
   UpdateUserPayload,
@@ -558,6 +551,37 @@ export function listAdminProducts({
   return apiRequest<PaginatedResponse<AdminProduct>>(`/api/admin/products?${queryParts.join('&')}`);
 }
 
+/** Stock del producto en cada sucursal asignada. */
+export function getAdminProductStocks(productId: number): Promise<ProductBranchStockRow[]> {
+  return apiRequest<ProductBranchStockRow[]>(`/api/admin/products/${productId}/stocks`);
+}
+
+export function listAuditLogs({
+  q,
+  category,
+  userId,
+  branchId,
+  from,
+  to,
+  page = 1,
+  perPage = 50,
+}: AuditLogParams = {}): Promise<PaginatedResponse<AuditLogEntry>> {
+  const params = new URLSearchParams({ page: String(page), per_page: String(perPage) });
+  if (q) params.set('q', q);
+  if (category) params.set('category', category);
+  if (userId) params.set('user_id', String(userId));
+  if (branchId) params.set('branch_id', String(branchId));
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  return apiRequest<PaginatedResponse<AuditLogEntry>>(`/api/admin/audit-logs?${params.toString()}`);
+}
+
+export function listProductAuditLogs(productId: number, page = 1, perPage = 20): Promise<PaginatedResponse<AuditLogEntry>> {
+  return apiRequest<PaginatedResponse<AuditLogEntry>>(
+    `/api/admin/products/${productId}/audit-logs?page=${page}&per_page=${perPage}`,
+  );
+}
+
 export function getAdminProduct(productId: number): Promise<AdminProduct> {
   return apiRequest<AdminProduct>(`/api/admin/products/${productId}`);
 }
@@ -739,100 +763,6 @@ export function listProductStockModeChanges(
   );
 }
 
-
-// ============================================================================
-// Migración de Productos: Vista Previa y Conciliación — Sprint 05 (Solo Admin)
-// ============================================================================
-
-export function listCatalogImports(): Promise<CatalogImportBatch[]> {
-  return apiRequest<CatalogImportBatch[]>('/api/admin/catalog-imports');
-}
-
-export function stageCatalogImport(): Promise<StageCatalogImportResponse> {
-  return apiRequest<StageCatalogImportResponse>('/api/admin/catalog-imports', {
-    method: 'POST',
-  });
-}
-
-export interface CatalogImportPreviewParams {
-  importId: number;
-  classification?: ImportRowClassification;
-  review?: ImportReviewFilter;
-  q?: string;
-  page?: number;
-  perPage?: number;
-}
-
-export function getCatalogImportPreview({
-  importId,
-  classification,
-  review,
-  q,
-  page = 1,
-  perPage = 25,
-}: CatalogImportPreviewParams): Promise<CatalogImportPreviewResponse> {
-  const queryParts = [
-    `page=${encodeURIComponent(String(page))}`,
-    `per_page=${encodeURIComponent(String(perPage))}`,
-  ];
-  if (classification) {
-    queryParts.push(`classification=${encodeURIComponent(classification)}`);
-  }
-  if (review) {
-    queryParts.push(`review=${encodeURIComponent(review)}`);
-  }
-  if (q !== undefined && q !== '') {
-    queryParts.push(`q=${encodeURIComponent(q)}`);
-  }
-  return apiRequest<CatalogImportPreviewResponse>(
-    `/api/admin/catalog-imports/${importId}/preview?${queryParts.join('&')}`,
-  );
-}
-
-export function getCatalogImportRowDetail(
-  importId: number,
-  rowId: number,
-): Promise<CatalogImportRowDetailResponse> {
-  return apiRequest<CatalogImportRowDetailResponse>(
-    `/api/admin/catalog-imports/${importId}/rows/${rowId}`,
-  );
-}
-
-export function saveCatalogImportStockProposal(
-  importId: number,
-  rowId: number,
-  branchId: number,
-  payload: SaveStockProposalPayload,
-): Promise<SaveStockProposalResponse> {
-  return apiRequest<SaveStockProposalResponse>(
-    `/api/admin/catalog-imports/${importId}/rows/${rowId}/stock-proposals/${branchId}`,
-    {
-      method: 'PUT',
-      body: payload,
-    },
-  );
-}
-
-export function listCatalogImportReports(
-  importId: number,
-  page = 1,
-  perPage = 15,
-): Promise<PaginatedResponse<CatalogImportReportRecord>> {
-  return apiRequest<PaginatedResponse<CatalogImportReportRecord>>(
-    `/api/admin/catalog-imports/${importId}/reports?page=${page}&per_page=${perPage}`,
-  );
-}
-
-export function saveCatalogImportReport(
-  importId: number,
-): Promise<SaveCatalogImportReportResponse> {
-  return apiRequest<SaveCatalogImportReportResponse>(
-    `/api/admin/catalog-imports/${importId}/reports`,
-    {
-      method: 'POST',
-    },
-  );
-}
 
 // ============================================================================
 // Reportes por Sucursal — Sprint 06
@@ -1086,6 +1016,17 @@ export function retryAdminQrIncident(
       body: payload,
     },
   );
+}
+
+/** Cierra como «no cobrado» un cobro trabado que el banco no reportó pagado. */
+export function dismissAdminQrIncident(
+  publicId: string,
+  payload: { reason: string },
+): Promise<{ id: string; status: AdminQrIncidentRetryResponse['status']; issue_code: string | null }> {
+  return apiRequest(`/api/admin/qr-incidents/${encodeURIComponent(publicId)}/dismiss`, {
+    method: 'POST',
+    body: payload,
+  });
 }
 
 export function getPosCapabilities(): Promise<{ qr_checkout_enabled: boolean; qr_simulated?: boolean }> {

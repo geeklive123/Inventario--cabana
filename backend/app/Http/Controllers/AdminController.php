@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 
+use App\Services\AuditLog;
 use App\Support\TextInput;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -36,8 +37,14 @@ class AdminController extends Controller {
         $request->merge(['email'=>is_string($request->input('email')) ? self::email($request->input('email')) : $request->input('email')]);
         $data=$request->validate(['name'=>$this->nameRules(),'email'=>$this->emailRules(),
             'password'=>self::passwordRules(), 'role'=>'required|in:admin,cashier']);
-        $id=DB::table('users')->insertGetId(['name'=>TextInput::trim($data['name']),'email'=>$data['email'],'role'=>$data['role'],
-            'password'=>Hash::make($data['password']),'active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        $id=DB::transaction(function () use ($data) {
+            $name=TextInput::trim($data['name']);
+            $id=DB::table('users')->insertGetId(['name'=>$name,'email'=>$data['email'],'role'=>$data['role'],
+                'password'=>Hash::make($data['password']),'active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+            AuditLog::record('user.created',['type'=>'user','id'=>$id,'label'=>$name],
+                AuditLog::diff([],['name'=>$name,'email'=>$data['email'],'role'=>$data['role']],['name','email','role']));
+            return $id;
+        });
         return response()->json($this->userData($id),201);
     }
     /** La cuenta con acceso a la configuración bancaria solo la toca ella misma u otra cuenta bancaria. */
@@ -69,6 +76,13 @@ class AdminController extends Controller {
                 throw ValidationException::withMessages(['user'=>'No se puede desactivar ni cambiar el rol con una caja abierta.']);
             $update=['name'=>TextInput::trim($data['name']),'email'=>$data['email'],'role'=>$data['role'],'active'=>$data['active'],'updated_at'=>now()];
             DB::table('users')->where('id',$user)->update($update);
+            $changes=AuditLog::diff(['name'=>$target->name,'email'=>$target->email,'role'=>$target->role,'active'=>(bool)$target->active],
+                ['name'=>$update['name'],'email'=>$update['email'],'role'=>$update['role'],'active'=>(bool)$update['active']],['name','email','role','active']);
+            if ($changes !== []) {
+                $onlyActive=count($changes) === 1 && $changes[0]['field'] === 'active';
+                AuditLog::record($onlyActive ? ($update['active'] ? 'user.activated' : 'user.deactivated') : 'user.updated',
+                    ['type'=>'user','id'=>$user,'label'=>$update['name']],$changes);
+            }
         },3);
         return response()->json($this->userData($user));
     }
@@ -84,9 +98,14 @@ class AdminController extends Controller {
                 ->where('register_sessions.user_id',$user)->whereNull('register_sessions.closed_at')->pluck('registers.branch_id');
             foreach ($open as $branch) if (!in_array((int)$branch,$branchIds,true))
                 throw ValidationException::withMessages(['branch_ids'=>'No se puede retirar una sucursal con caja abierta.']);
+            $before=DB::table('branch_user')->join('branches','branches.id','=','branch_user.branch_id')->where('branch_user.user_id',$user)
+                ->orderBy('branches.name')->pluck('branches.name')->all();
             DB::table('branch_user')->where('user_id',$user)->whereNotIn('branch_id',$branchIds)->delete();
             foreach ($branchIds as $branch) if (!DB::table('branch_user')->where('user_id',$user)->where('branch_id',$branch)->exists())
                 DB::table('branch_user')->insert(['user_id'=>$user,'branch_id'=>$branch]);
+            $after=DB::table('branches')->whereIn('id',$branchIds)->orderBy('name')->pluck('name')->all();
+            if ($before !== $after)
+                AuditLog::record('user.branches_changed',['type'=>'user','id'=>$user,'label'=>$target->name],[['field'=>'branches','from'=>$before,'to'=>$after]]);
         },3);
         return response()->json($this->userData($user));
     }
@@ -96,7 +115,11 @@ class AdminController extends Controller {
     public function createBranch(Request $request) {
         $data=$request->validate(['name'=>[...$this->nameRules(),TextInput::uniqueCi('branches','name',null,[],null,'Ya existe una sucursal con ese nombre.')]]);
         $data['name']=TextInput::trim($data['name']);
-        $id=DB::table('branches')->insertGetId(['name'=>$data['name'],'created_at'=>now(),'updated_at'=>now()]);
+        $id=DB::transaction(function () use ($data) {
+            $id=DB::table('branches')->insertGetId(['name'=>$data['name'],'created_at'=>now(),'updated_at'=>now()]);
+            AuditLog::record('branch.created',['type'=>'branch','id'=>$id,'label'=>$data['name']],[],[],$id);
+            return $id;
+        });
         return response()->json(['id'=>$id,'name'=>$data['name']],201);
     }
     public function updateBranch(Request $request, int $branch) {
@@ -104,7 +127,11 @@ class AdminController extends Controller {
         abort_unless($current !== null,404);
         $data=$request->validate(['name'=>[...$this->nameRules(),TextInput::uniqueCi('branches','name',$branch,[],$current,'Ya existe una sucursal con ese nombre.')]]);
         $data['name']=TextInput::trim($data['name']);
-        DB::table('branches')->where('id',$branch)->update(['name'=>$data['name'],'updated_at'=>now()]);
+        DB::transaction(function () use ($branch,$data,$current) {
+            DB::table('branches')->where('id',$branch)->update(['name'=>$data['name'],'updated_at'=>now()]);
+            if ($current !== $data['name'])
+                AuditLog::record('branch.updated',['type'=>'branch','id'=>$branch,'label'=>$data['name']],[['field'=>'name','from'=>$current,'to'=>$data['name']]],[],$branch);
+        });
         return response()->json(['id'=>$branch,'name'=>$data['name']]);
     }
     public function registers(int $branch) {
@@ -124,7 +151,11 @@ class AdminController extends Controller {
         abort_unless(DB::table('branches')->where('id',$branch)->exists(),404);
         $data=$request->validate(['name'=>[...$this->nameRules(),TextInput::uniqueCi('registers','name',null,['branch_id'=>$branch],null,'Ya existe una caja con ese nombre en esta sucursal.')]]);
         $data['name']=TextInput::trim($data['name']);
-        $id=DB::table('registers')->insertGetId(['branch_id'=>$branch,'name'=>$data['name']]);
+        $id=DB::transaction(function () use ($branch,$data) {
+            $id=DB::table('registers')->insertGetId(['branch_id'=>$branch,'name'=>$data['name']]);
+            AuditLog::record('register.created',['type'=>'register','id'=>$id,'label'=>$data['name']],[],[],$branch);
+            return $id;
+        });
         return response()->json(['id'=>$id,'branch_id'=>$branch,'name'=>$data['name'],'is_open'=>false],201);
     }
     public function updateRegister(Request $request, int $branch, int $register) {
@@ -132,7 +163,11 @@ class AdminController extends Controller {
         abort_unless($current !== null,404);
         $data=$request->validate(['name'=>[...$this->nameRules(),TextInput::uniqueCi('registers','name',$register,['branch_id'=>$branch],$current,'Ya existe una caja con ese nombre en esta sucursal.')]]);
         $data['name']=TextInput::trim($data['name']);
-        DB::table('registers')->where('id',$register)->where('branch_id',$branch)->update(['name'=>$data['name']]);
+        DB::transaction(function () use ($branch,$register,$data,$current) {
+            DB::table('registers')->where('id',$register)->where('branch_id',$branch)->update(['name'=>$data['name']]);
+            if ($current !== $data['name'])
+                AuditLog::record('register.updated',['type'=>'register','id'=>$register,'label'=>$data['name']],[['field'=>'name','from'=>$current,'to'=>$data['name']]],[],$branch);
+        });
         return response()->json(['id'=>$register,'branch_id'=>$branch,'name'=>$data['name'],
             'is_open'=>DB::table('register_sessions')->where('register_id',$register)->whereNull('closed_at')->exists()]);
     }
@@ -147,7 +182,10 @@ class AdminController extends Controller {
         $this->protectBankAdmin($request,$user);
         abort_unless(DB::table('users')->where('id',$user)->exists(),404);
         $data=$request->validate(['password'=>self::passwordRules()]);
-        DB::table('users')->where('id',$user)->update(['password'=>Hash::make($data['password']),'remember_token'=>null,'updated_at'=>now()]);
+        DB::transaction(function () use ($user,$data) {
+            DB::table('users')->where('id',$user)->update(['password'=>Hash::make($data['password']),'remember_token'=>null,'updated_at'=>now()]);
+            AuditLog::record('user.password_reset',['type'=>'user','id'=>$user,'label'=>DB::table('users')->where('id',$user)->value('name')]);
+        });
         $this->dropSessions($user,(int)$request->user()->id === $user ? $request->session()->getId() : null);
         return response()->noContent();
     }
@@ -159,7 +197,10 @@ class AdminController extends Controller {
             throw ValidationException::withMessages(['current_password'=>'La contraseña actual no es correcta.']);
         if (hash_equals($data['current_password'],$data['password']))
             throw ValidationException::withMessages(['password'=>'La nueva contraseña debe ser distinta de la actual.']);
-        DB::table('users')->where('id',$user->id)->update(['password'=>Hash::make($data['password']),'remember_token'=>null,'updated_at'=>now()]);
+        DB::transaction(function () use ($user,$data) {
+            DB::table('users')->where('id',$user->id)->update(['password'=>Hash::make($data['password']),'remember_token'=>null,'updated_at'=>now()]);
+            AuditLog::record('user.password_changed',['type'=>'user','id'=>(int)$user->id,'label'=>$user->name]);
+        });
         $this->dropSessions((int)$user->id,$request->session()->getId());
         return response()->noContent();
     }

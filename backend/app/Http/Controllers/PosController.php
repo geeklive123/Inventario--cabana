@@ -22,12 +22,19 @@ class PosController extends Controller {
         $candidates=User::whereRaw('LOWER(email) = LOWER(?)',[$email])->where('active',true)->orderByRaw('CASE WHEN email = ? THEN 0 ELSE 1 END',[$email])->orderBy('id')->limit(5)->get();
         $user=$candidates->first(fn($candidate)=>Hash::check($data['password'],$candidate->password));
         if ($candidates->isEmpty()) password_verify($data['password'],'$2y$12$'.str_repeat('a',53)); // tiempo similar con o sin usuario
-        if (!$user) throw ValidationException::withMessages(['email'=>'Credenciales inválidas.']);
+        if (!$user) {
+            // Se anota el correo escrito (nunca la contraseña) para detectar intentos repetidos.
+            \App\Services\AuditLog::record('auth.login_failed',null,[],['email'=>mb_substr($email,0,255)]);
+            throw ValidationException::withMessages(['email'=>'Credenciales inválidas.']);
+        }
         Auth::login($user);
         $request->session()->regenerate();
+        \App\Services\AuditLog::record('auth.login',['type'=>'user','id'=>(int)$user->id,'label'=>$user->name]);
         return response()->json(['user'=>['id'=>$request->user()->id,'name'=>$request->user()->name,'role'=>$request->user()->role]]);
     }
-    public function logout(Request $request) { Auth::logout(); $request->session()->invalidate(); $request->session()->regenerateToken(); return response()->noContent(); }
+    public function logout(Request $request) {
+        if ($request->user()) \App\Services\AuditLog::record('auth.logout',['type'=>'user','id'=>(int)$request->user()->id,'label'=>$request->user()->name]);
+        Auth::logout(); $request->session()->invalidate(); $request->session()->regenerateToken(); return response()->noContent(); }
     public function me(Request $request) { return response()->json(['id'=>$request->user()->id,'name'=>$request->user()->name,'email'=>$request->user()->email,'role'=>$request->user()->role,'can_manage_bank_settings'=>(bool)$request->user()->can_manage_bank_settings]); }
     private function branch(Request $request, int $branch): void {
         abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
@@ -114,7 +121,16 @@ class PosController extends Controller {
     public function forceClose(Request $request, PosService $pos, PosIdempotency $idempotency, int $session) {
         $data=$request->validate(['counted_cents'=>['required',self::countedMoney()],'reason'=>['required','string','min:5','max:255',TextInput::plain()]]);
         $payload=['session_id'=>$session,'counted_cents'=>$data['counted_cents'],'reason'=>(string)TextInput::trim($data['reason'])];
-        return $idempotency->execute($request,'force_close',$payload,200,fn()=>$pos->forceClose($request->user()->id,$session,$payload['counted_cents'],$payload['reason']));
+        return $idempotency->execute($request,'force_close',$payload,200,function () use ($request,$pos,$session,$payload) {
+            $result=$pos->forceClose($request->user()->id,$session,$payload['counted_cents'],$payload['reason']);
+            $info=DB::table('register_sessions')->join('registers','registers.id','=','register_sessions.register_id')
+                ->join('users','users.id','=','register_sessions.user_id')->where('register_sessions.id',$session)
+                ->select('registers.name as register_name','registers.branch_id','users.name as cashier_name')->first();
+            \App\Services\AuditLog::record('register_session.force_closed',['type'=>'register_session','id'=>$session,'label'=>$info?->register_name],[],
+                ['reason'=>$payload['reason'],'cashier'=>$info?->cashier_name,'counted_cents'=>$payload['counted_cents'],
+                 'difference_cents'=>$result['difference_cents'] ?? null],$info ? (int)$info->branch_id : null);
+            return $result;
+        });
     }
     public static function countedMoney(): \Closure {
         return function ($attribute,$value,$fail) {

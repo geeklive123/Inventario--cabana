@@ -238,6 +238,11 @@ export function ReportsPreviewScreen({
 
   // Estados de consulta y respuestas
   const [loadingReport, setLoadingReport] = useState(false);
+  // Solo «Actualizar» cambia el botón; cambiar de pestaña o filtro carga sin animarlo.
+  const [manualRefresh, setManualRefresh] = useState(false);
+  useEffect(() => {
+    if (!loadingReport) setManualRefresh(false);
+  }, [loadingReport]);
   const [reportError, setReportError] = useState<string | null>(null);
 
   const [salesReport, setSalesReport] = useState<BranchSalesReportResponse | null>(null);
@@ -570,12 +575,17 @@ export function ReportsPreviewScreen({
         <div className="mj-page-actions">
           <button
             type="button"
-            className="mj-btn mj-btn-primary mj-btn-sm"
-            onClick={() => void fetchActiveReport()}
-            disabled={loadingBranches || loadingReport || selectedBranchId === null}
+            className="mj-btn mj-btn-ghost mj-btn-sm"
+            onClick={() => {
+              if (loadingReport) return;
+              setManualRefresh(true);
+              void fetchActiveReport();
+            }}
+            disabled={loadingBranches || selectedBranchId === null}
+            aria-busy={manualRefresh}
           >
             <RefreshIcon />
-            <span>{loadingReport ? 'Consultando…' : 'Actualizar'}</span>
+            <span>{manualRefresh ? 'Consultando…' : 'Actualizar'}</span>
           </button>
         </div>
       </div>
@@ -1027,7 +1037,7 @@ export function ReportsPreviewScreen({
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table mj-stack-table">
+                        <table className="mj-table mj-stack-table mj-report-table">
                           <thead>
                             <tr>
                               <th>Fecha</th>
@@ -1108,7 +1118,7 @@ export function ReportsPreviewScreen({
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table mj-stack-table">
+                        <table className="mj-table mj-stack-table mj-report-table">
                           <thead>
                             <tr>
                               <th>SKU</th>
@@ -1202,7 +1212,7 @@ export function ReportsPreviewScreen({
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table mj-stack-table">
+                        <table className="mj-table mj-stack-table mj-report-table">
                           <thead>
                             <tr>
                               <th>Evento</th>
@@ -1303,7 +1313,7 @@ export function ReportsPreviewScreen({
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table mj-stack-table">
+                        <table className="mj-table mj-stack-table mj-report-table">
                           <thead>
                             <tr>
                               <th>Producto</th>
@@ -1364,7 +1374,7 @@ export function ReportsPreviewScreen({
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table mj-stack-table">
+                        <table className="mj-table mj-stack-table mj-report-table">
                           <thead>
                             <tr>
                               <th>Producto</th>

@@ -48,4 +48,24 @@ class ProductsWithStockTest extends TestCase {
         $this->actingAs($admin)->getJson("/api/admin/products?branch_id=$other")->assertForbidden();
         $this->actingAs($admin)->getJson('/api/admin/products?branch_id=1&stock=raro')->assertUnprocessable();
     }
+
+    public function test_product_stock_in_each_assigned_branch(): void {
+        $admin=User::factory()->create(['role'=>'admin']);
+        $central=DB::table('branches')->insertGetId(['name'=>'Central']);
+        $quilla=DB::table('branches')->insertGetId(['name'=>'Quillacollo']);
+        $ajena=DB::table('branches')->insertGetId(['name'=>'Ajena']);
+        DB::table('branch_user')->insert([['user_id'=>$admin->id,'branch_id'=>$central],['user_id'=>$admin->id,'branch_id'=>$quilla]]);
+        $p=$this->product('MULTI');
+        DB::table('stocks')->insert([
+            ['branch_id'=>$central,'product_id'=>$p,'mode'=>'controlled','units'=>26],
+            ['branch_id'=>$ajena,'product_id'=>$p,'mode'=>'controlled','units'=>99],
+        ]);
+        $rows=$this->actingAs($admin)->getJson("/api/admin/products/$p/stocks")->assertOk()->json();
+        $this->assertSame(['Central','Quillacollo'],array_column($rows,'branch_name'));
+        $this->assertSame(26,$rows[0]['units']);
+        $this->assertFalse($rows[1]['configured']);
+        $this->actingAs($admin)->getJson('/api/admin/products/999999/stocks')->assertNotFound();
+        $cashier=User::factory()->create(['role'=>'cashier']);
+        $this->actingAs($cashier)->getJson("/api/admin/products/$p/stocks")->assertForbidden();
+    }
 }

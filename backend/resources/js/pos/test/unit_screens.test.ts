@@ -34,10 +34,8 @@ describe('normalizeScreen — qué pantalla ve cada rol', () => {
       'admin-reports',
       'admin-products',
       'admin-users',
-      'admin-assignments',
       'admin-branches',
       'admin-registers',
-      'catalog-products',
     ];
     for (const screen of own) expect(normalizeScreen(screen, 'admin')).toBe(screen);
   });
@@ -45,6 +43,15 @@ describe('normalizeScreen — qué pantalla ve cada rol', () => {
   it('para administración Inventario vive dentro de Productos', () => {
     expect(normalizeScreen('inventory', 'admin')).toBe('admin-products');
     expect(normalizeScreen('inventory', 'cashier')).toBe('inventory');
+  });
+
+  it('las sucursales de cada persona se eligen en Usuarios', () => {
+    expect(normalizeScreen('admin-assignments', 'admin')).toBe('admin-users');
+  });
+
+  it('para administración «Precios y stock por sucursal» quedó dentro de Productos', () => {
+    expect(normalizeScreen('catalog-products', 'admin')).toBe('admin-products');
+    expect(normalizeScreen('catalog-products', 'cashier')).toBe('catalog-products');
   });
 });
 

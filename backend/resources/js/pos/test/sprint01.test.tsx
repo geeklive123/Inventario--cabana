@@ -520,22 +520,20 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
       expect(screen.getByText('Caja Principal')).toBeInTheDocument();
     });
 
-    // 3. Desde Usuarios abrir las sucursales de Cajera 1 e intentar quitar sucursal con caja abierta -> 422 claro
+    // 3. En Usuarios, editar a Cajera 1 y quitarle la sucursal con caja abierta -> 422 claro
     fireEvent.click(screen.getByRole('button', { name: /^Usuarios$/i }));
     await waitFor(() => {
       expect(screen.getByText('Cajera 1')).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Sucursales$/i }));
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Asignación de sucursales' })).toBeInTheDocument();
-    });
-    await waitFor(() => {
-      expect(screen.getByText(/Sucursales de Cajera 1/i)).toBeInTheDocument();
-    });
+    const cashierRow = screen.getByText('Cajera 1').closest('tr') as HTMLElement;
+    fireEvent.click(within(cashierRow).getByRole('button', { name: /Editar/i }));
+    const dialog = await screen.findByRole('dialog');
+    const central = within(dialog).getByRole('checkbox', { name: 'Sucursal Central' });
+    expect(central).toBeChecked();
 
     vi.spyOn(window, 'confirm').mockReturnValue(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Quitar todas' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar sucursales' }));
+    fireEvent.click(central);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
 
     await waitFor(() => {
       expect(

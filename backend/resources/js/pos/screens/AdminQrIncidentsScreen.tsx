@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   apiRequest,
+  dismissAdminQrIncident,
   getAdminQrIncidentDetail,
   listAdminQrIncidents,
   listAssignedBranches,
@@ -34,6 +35,8 @@ import { formatCentsToBolivianos } from '../utils/money';
 
 interface AdminQrIncidentsScreenProps {
   user: MeResponse;
+  /** Dentro de «Cobros QR»: el título lo pone la sección. */
+  embedded?: boolean;
 }
 
 type LabQrScenario =
@@ -67,6 +70,7 @@ const EVENT_LABELS: Record<string, string> = {
   bank_check_failed: 'Consulta al banco fallida',
   payment_observed: 'Pago detectado',
   admin_retry: 'Reintento de administración',
+  admin_dismissed: 'Cerrado como no cobrado',
   cancelled: 'Cancelado',
   completed: 'Venta registrada',
 };
@@ -117,7 +121,7 @@ function statusBadge(status: string) {
   return <span className="mj-badge mj-badge-neutral">{statusLabel(status)}</span>;
 }
 
-export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
+export function AdminQrIncidentsScreen({ user, embedded = false }: AdminQrIncidentsScreenProps) {
   const allowDesignLab = isLocalQrDesignPreviewEnabled();
 
   const [reconcileDate, setReconcileDate] = useState('');
@@ -153,6 +157,8 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [retryReason, setRetryReason] = useState('');
   const [retrying, setRetrying] = useState(false);
+  const [dismissReason, setDismissReason] = useState('');
+  const [dismissing, setDismissing] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const loadIncidentsForBranch = useCallback(async (branchId: number, targetPage: number) => {
@@ -247,6 +253,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
     setDetailError(null);
     setSuccessMsg(null);
     setRetryReason('');
+    setDismissReason('');
 
     if (usingSimulatedIncidents && allowDesignLab) {
       const sim = SIMULATED_QR_INCIDENT_DETAILS[publicId];
@@ -323,6 +330,42 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
     }
   }
 
+  async function handleDismissSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedDetail || dismissing) return;
+    const trimmed = dismissReason.trim();
+    if (trimmed === '') {
+      setDetailError('Escribe por qué el cobro no se pagó.');
+      return;
+    }
+    if (usingSimulatedIncidents) {
+      setDetailError('Con datos de ejemplo no se cierran cobros.');
+      return;
+    }
+    if (
+      typeof window.confirm === 'function' &&
+      !window.confirm(
+        `¿Cerrar el cobro de ${formatCentsToBolivianos(selectedDetail.attempt.total_cents)} como no cobrado? No se registra venta y la caja podrá cerrarse.`,
+      )
+    ) {
+      return;
+    }
+    setDismissing(true);
+    setDetailError(null);
+    setSuccessMsg(null);
+    try {
+      await dismissAdminQrIncident(selectedDetail.attempt.public_id, { reason: trimmed });
+      setDismissReason('');
+      setSelectedDetail(null);
+      setSuccessMsg('Cobro cerrado como no cobrado. Queda en su historial y la caja ya puede cerrarse.');
+      if (selectedBranchId !== null) await loadIncidentsForBranch(selectedBranchId, 1);
+    } catch (err) {
+      setDetailError(err instanceof ApiError ? err.message : 'No se pudo cerrar el cobro.');
+    } finally {
+      setDismissing(false);
+    }
+  }
+
   async function reconcileByDate() {
     if (!selectedBranchId || !reconcileDate || !reconcileReason.trim() || reconciling) return;
     setReconciling(true); setReconcileMessage('');
@@ -337,9 +380,9 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
     <div>
       <div className="mj-page-header">
         <div>
-          <h1 className="mj-page-title">Incidencias QR</h1>
+          {!embedded && <h1 className="mj-page-title">Incidencias QR</h1>}
           <p className="mj-page-subtitle">
-            Cobros QR que quedaron sin terminar. Revisa lo que reportó el banco antes de reintentar.
+            Cobros QR que quedaron sin terminar. Revisa lo que reportó el banco antes de resolverlos.
           </p>
         </div>
 
@@ -358,15 +401,6 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
         </div>
       </div>
 
-      <section className="mj-card mj-form-grid" aria-label="Conciliación por fecha">
-        <h2>Conciliación por fecha</h2>
-        <p>Consulta para revisión administrativa; no registra ventas ni devoluciones.</p>
-        <label className="mj-field">Fecha <input className="mj-input" type="date" value={reconcileDate} onChange={(e)=>setReconcileDate(e.target.value)} /></label>
-        <label className="mj-field">Motivo <input className="mj-input" value={reconcileReason} maxLength={255} onChange={(e)=>setReconcileReason(e.target.value)} /></label>
-        <button className="mj-btn mj-btn-secondary" type="button" onClick={()=>void reconcileByDate()} disabled={reconciling || !selectedBranchId || !reconcileDate || !reconcileReason.trim()}>Consultar pagos por fecha</button>
-        {reconcileMessage && <p role="status">{reconcileMessage}</p>}
-        {reconcileItems.map((item,index)=><p key={`${item.qr_id}-${index}`}>{item.qr_id} · {reconciliationLabels[item.classification] ?? item.classification} · {item.currency} {item.amount}</p>)}
-      </section>
       {/* LABORATORIO VISUAL EXCLUSIVO DE PRUEBAS / PREVIEW LOCAL (?qr_preview=1) */}
       {allowDesignLab && (
         <div className="mj-sim-banner">
@@ -765,12 +799,74 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
                       </span>
                     </button>
                   </form>
+
+                  {/* CIERRE COMO NO COBRADO: solo sin pago reportado ni venta */}
+                  {selectedDetail.sale_id === null &&
+                    !selectedDetail.bank_reported_paid &&
+                    !selectedDetail.bank_payment_confirmed && (
+                      <form
+                        className="mj-form-grid mj-qr-dismiss"
+                        onSubmit={handleDismissSubmit}
+                        noValidate
+                      >
+                        <div className="mj-label">¿El cliente no pagó?</div>
+                        <p className="mj-qr-dismiss-help">
+                          Ciérralo como no cobrado para liberar la caja. No se registra venta ni se
+                          mueve stock. Si el pago aparece después en el banco, la conciliación lo
+                          vuelve a abrir.
+                        </p>
+                        <div className="mj-field">
+                          <label className="mj-label" htmlFor="qr-incident-dismiss-reason">
+                            Motivo *
+                          </label>
+                          <input
+                            id="qr-incident-dismiss-reason"
+                            type="text"
+                            className="mj-input"
+                            maxLength={255}
+                            placeholder="Ej. El cliente no pagó y pagó en efectivo"
+                            value={dismissReason}
+                            onChange={(e) => setDismissReason(e.target.value)}
+                            disabled={dismissing}
+                          />
+                        </div>
+                        <button type="submit" className="mj-btn mj-btn-secondary" disabled={dismissing}>
+                          {dismissing ? 'Cerrando…' : 'Marcar como no cobrado'}
+                        </button>
+                      </form>
+                    )}
                 </div>
               )}
             </div>
           </div>
         </>
       )}
+
+      <section className="mj-card mj-qr-reconcile" aria-labelledby="qr-reconcile-title">
+        <div className="mj-card-header">
+          <h2 className="mj-card-title" id="qr-reconcile-title">Conciliación por fecha</h2>
+          <span className="mj-product-cell-meta">Solo consulta: no registra ventas ni devoluciones</span>
+        </div>
+        <div className="mj-qr-reconcile-row">
+          <label className="mj-field">
+            <span className="mj-label">Fecha</span>
+            <input className="mj-input" type="date" value={reconcileDate} onChange={(e) => setReconcileDate(e.target.value)} />
+          </label>
+          <label className="mj-field">
+            <span className="mj-label">Motivo</span>
+            <input className="mj-input" value={reconcileReason} maxLength={255} placeholder="Ej. Cierre del día" onChange={(e) => setReconcileReason(e.target.value)} />
+          </label>
+          <button className="mj-btn mj-btn-secondary" type="button" onClick={() => void reconcileByDate()} disabled={reconciling || !selectedBranchId || !reconcileDate || !reconcileReason.trim()}>
+            {reconciling ? 'Consultando…' : 'Consultar pagos'}
+          </button>
+        </div>
+        {reconcileMessage && <p role="status">{reconcileMessage}</p>}
+        {reconcileItems.map((item, index) => (
+          <p key={`${item.qr_id}-${index}`}>
+            {item.qr_id} · {reconciliationLabels[item.classification] ?? item.classification} · {item.currency} {item.amount}
+          </p>
+        ))}
+      </section>
 
       {/* VENTANA MODAL DEL LABORATORIO DE ESTADOS UI-09 (SOLO EN MODO PRUEBA) */}
       {allowDesignLab && labScenario !== 'closed' && (

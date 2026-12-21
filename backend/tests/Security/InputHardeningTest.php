@@ -30,14 +30,4 @@ class InputHardeningTest extends TestCase {
         $this->actingAs($admin)->putJson("/api/branches/$branch/stocks/$product/mode",['mode'=>'unlimited','reason'=>"Ajuste \u{202E}0001 sB"])
             ->assertUnprocessable();
     }
-
-    // Attack: a catalog-import stock proposal note carries control/bidi characters that are stored and shown to reviewers.
-    public function test_catalog_proposal_note_rejects_control_characters(): void {
-        $admin=User::factory()->create(['role'=>'admin']);
-        $branch=DB::table('branches')->insertGetId(['name'=>'Prueba']);
-        $import=DB::table('catalog_imports')->insertGetId(['source_name'=>'x.xlsx','source_sha256'=>str_repeat('a',64),'staging_sha256'=>str_repeat('b',64),'status'=>'review','created_at'=>now()]);
-        $row=DB::table('catalog_import_rows')->insertGetId(['catalog_import_id'=>$import,'source_row'=>2,'sku'=>'A1','raw'=>'{}','issues'=>'[]']);
-        $this->actingAs($admin)->putJson("/api/admin/catalog-imports/$import/rows/$row/stock-proposals/$branch",['quantity_units'=>1,'note'=>"Nota\u{202E}\u{0007}"])
-            ->assertUnprocessable();
-    }
 }

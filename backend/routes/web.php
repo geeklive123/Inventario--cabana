@@ -6,7 +6,6 @@ use App\Http\Controllers\AdminController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\RegisterSessionController;
-use App\Http\Controllers\CatalogImportController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\QrAttemptController;
 use App\Http\Controllers\QrIncidentController;
@@ -15,7 +14,7 @@ use App\Http\Middleware\RequireAdmin;
 
 // IDs numéricos en todas las rutas (los intentos QR usan un identificador público UUID): un valor no válido responde 404, no 500.
 Route::patterns(['id'=>'[A-Za-z0-9\-]{1,64}','session'=>'[0-9]{1,18}','sale'=>'[0-9]{1,18}','branch'=>'[0-9]{1,18}','product'=>'[0-9]{1,18}',
-    'import'=>'[0-9]{1,18}','row'=>'[0-9]{1,18}','register'=>'[0-9]{1,18}','user'=>'[0-9]{1,18}','receipt'=>'[0-9]{1,18}']);
+    'register'=>'[0-9]{1,18}','user'=>'[0-9]{1,18}','receipt'=>'[0-9]{1,18}']);
 
 Route::get('/', function () {
     return view('pos');
@@ -82,19 +81,15 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
         Route::post('/branches/{branch}/qr-reconciliations', [QrIncidentController::class, 'reconcile']);
         Route::get('/qr-incidents/{id}', [QrIncidentController::class, 'show']);
         Route::post('/qr-incidents/{id}/retry', [QrIncidentController::class, 'retry']);
-        Route::get('/catalog-imports', [CatalogImportController::class, 'index']);
-        Route::post('/catalog-imports', [CatalogImportController::class, 'stage']);
-        Route::get('/catalog-imports/{import}/preview', [CatalogImportController::class, 'preview']);
-        Route::get('/catalog-imports/{import}/reports', [CatalogImportController::class, 'reports']);
-        Route::post('/catalog-imports/{import}/reports', [CatalogImportController::class, 'saveReport']);
-        Route::get('/catalog-imports/{import}/rows/{row}', [CatalogImportController::class, 'showRow']);
-        Route::put('/catalog-imports/{import}/rows/{row}/stock-proposals/{branch}', [CatalogImportController::class, 'propose']);
-        Route::post('/catalog-imports/{import}/confirm', [CatalogImportController::class, 'confirm']);
+        Route::post('/qr-incidents/{id}/dismiss', [QrIncidentController::class, 'dismiss'])->middleware('throttle:20,1');
         Route::get('/branches/{branch}/receipts', [\App\Http\Controllers\ReceiptController::class, 'index']);
         Route::post('/branches/{branch}/receipts', [\App\Http\Controllers\ReceiptController::class, 'store'])->middleware('throttle:30,1');
         Route::get('/branches/{branch}/receipts/{receipt}', [\App\Http\Controllers\ReceiptController::class, 'show']);
         Route::get('/products', [ProductController::class, 'index']);
         Route::get('/products/{product}', [ProductController::class, 'show']);
+        Route::get('/products/{product}/stocks', [ProductController::class, 'stocks']);
+        Route::get('/products/{product}/audit-logs', [\App\Http\Controllers\AuditLogController::class, 'product']);
+        Route::get('/audit-logs', [\App\Http\Controllers\AuditLogController::class, 'index']);
         Route::post('/products', [ProductController::class, 'create']);
         Route::put('/products/{product}', [ProductController::class, 'update']);
         Route::post('/product-images', [ProductController::class, 'uploadImage']);

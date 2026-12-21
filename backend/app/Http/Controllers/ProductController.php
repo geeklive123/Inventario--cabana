@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 
+use App\Services\AuditLog;
 use App\Support\TextInput;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -85,6 +86,19 @@ class ProductController extends Controller {
         }));
         return response()->json($page);
     }
+    /** Stock de un producto en cada sucursal asignada a quien consulta. */
+    public function stocks(Request $request, int $product) {
+        abort_unless(DB::table('products')->where('id',$product)->exists(),404);
+        $branches=DB::table('branches')->join('branch_user','branches.id','=','branch_user.branch_id')
+            ->where('branch_user.user_id',$request->user()->id)->orderBy('branches.name')->orderBy('branches.id')->select('branches.id','branches.name')->get();
+        $stocks=DB::table('stocks')->where('product_id',$product)->whereIn('branch_id',$branches->pluck('id'))->get()->keyBy('branch_id');
+        return response()->json($branches->map(function ($b) use ($stocks) {
+            $s=$stocks->get($b->id); $configured=$s !== null;
+            $units=$configured && $s->mode === 'controlled' ? (int)$s->units : null;
+            return ['branch_id'=>(int)$b->id,'branch_name'=>$b->name,'configured'=>$configured,'mode'=>$configured ? $s->mode : null,'units'=>$units,
+                'label'=>!$configured ? 'Sin configurar' : ($s->mode === 'unlimited' ? 'Ilimitado' : (string)$units)];
+        })->values());
+    }
     public function show(int $product) {
         $p=DB::table('products')->where('id',$product)->first(); abort_unless($p,404);
         return response()->json($this->data($p,true));
@@ -132,15 +146,46 @@ class ProductController extends Controller {
             'units_per_box'=>$data['units_per_box'] ?? null,'active'=>$data['active']]
             + (array_key_exists('wholesale_min_units',$data) ? ['wholesale_min_units'=>$data['wholesale_min_units']] : []);
     }
+    /** Campos del producto que registra la bitácora, con tipos estables para comparar. */
+    private const AUDIT_FIELDS=['sku','factory_code','name','description','category','brand','cost_cents','retail_cents','wholesale_cents',
+        'wholesale_min_units','sell_unit','sell_dozen','sell_box','units_per_box','active','image_count'];
+    private static function auditSnapshot(array|object $p): array {
+        $p=(array)$p;
+        $int=fn($v)=>$v === null ? null : (int)$v;
+        $images=is_string($p['image_urls'] ?? null) ? json_decode($p['image_urls'],true) : ($p['image_urls'] ?? []);
+        return ['sku'=>$p['sku'] ?? null,'factory_code'=>$p['factory_code'] ?? null,'name'=>$p['name'] ?? null,'description'=>$p['description'] ?? null,
+            'category'=>$p['category'] ?? null,'brand'=>$p['brand'] ?? null,'cost_cents'=>$int($p['cost_cents'] ?? null),
+            'retail_cents'=>$int($p['retail_cents'] ?? null),'wholesale_cents'=>$int($p['wholesale_cents'] ?? null),
+            'wholesale_min_units'=>$int($p['wholesale_min_units'] ?? null),'sell_unit'=>(bool)($p['sell_unit'] ?? false),
+            'sell_dozen'=>(bool)($p['sell_dozen'] ?? false),'sell_box'=>(bool)($p['sell_box'] ?? false),
+            'units_per_box'=>$int($p['units_per_box'] ?? null),'active'=>(bool)($p['active'] ?? false),
+            'image_count'=>is_array($images) ? count($images) : 0];
+    }
     public function create(Request $request) {
         $data=$this->validated($request); $data['created_at']=now(); $data['updated_at']=now();
-        $id=DB::table('products')->insertGetId($data);
+        $id=DB::transaction(function () use ($data) {
+            $id=DB::table('products')->insertGetId($data);
+            $row=DB::table('products')->where('id',$id)->first();
+            AuditLog::record('product.created',['type'=>'product','id'=>$id,'label'=>$row->name.' ('.$row->sku.')'],
+                AuditLog::diff([],self::auditSnapshot($row),['sku','name','retail_cents','wholesale_cents','wholesale_min_units','cost_cents']));
+            return $id;
+        });
         return response()->json($this->data(DB::table('products')->where('id',$id)->first(),true),201);
     }
     public function update(Request $request, int $product) {
         abort_unless(DB::table('products')->where('id',$product)->exists(),404);
         $data=$this->validated($request,$product); $data['updated_at']=now();
-        DB::table('products')->where('id',$product)->update($data);
+        DB::transaction(function () use ($product,$data) {
+            $before=DB::table('products')->where('id',$product)->lockForUpdate()->first();
+            abort_unless($before,404);
+            DB::table('products')->where('id',$product)->update($data);
+            $after=DB::table('products')->where('id',$product)->first();
+            $changes=AuditLog::diff(self::auditSnapshot($before),self::auditSnapshot($after),self::AUDIT_FIELDS);
+            if ($changes === []) return;
+            $onlyActive=count($changes) === 1 && $changes[0]['field'] === 'active';
+            $action=$onlyActive ? ($after->active ? 'product.activated' : 'product.deactivated') : 'product.updated';
+            AuditLog::record($action,['type'=>'product','id'=>$product,'label'=>$after->name.' ('.$after->sku.')'],$changes);
+        },3);
         return $this->show($product);
     }
     public function uploadImage(Request $request) {

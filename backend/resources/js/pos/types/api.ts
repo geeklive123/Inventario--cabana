@@ -136,6 +136,11 @@ export interface ProductStockSummary {
   label: string;
 }
 
+/** Stock de un producto en una de las sucursales asignadas. */
+export interface ProductBranchStockRow extends ProductStockSummary {
+  branch_name: string;
+}
+
 /** Filtro de stock del listado de Productos ('out' = controlado y agotado). */
 export type ProductStockFilter = 'all' | 'controlled' | 'unlimited' | 'unconfigured' | 'out';
 
@@ -420,171 +425,6 @@ export interface SaleDetailResponse {
 }
 
 // ============================================================================
-// Sprint 05 — Migración de Productos: Vista Previa y Conciliación (Solo Admin)
-// ============================================================================
-
-export type ImportRowClassification = 'new' | 'exact_match' | 'conflict';
-export type ImportReviewFilter = 'code' | 'price' | 'presentation' | 'image' | 'stock';
-export type ImportMatchRelation = 'exact' | 'collation' | 'possible_spaces';
-
-export interface CatalogImportBatch {
-  id: number;
-  source_name: string;
-  source_sha256: string | null;
-  staging_sha256: string | null;
-  status: string;
-  created_by: number | null;
-  created_at: string;
-}
-
-export interface StageCatalogImportResponse {
-  id: number;
-  reused: boolean;
-  status: string;
-  rows: number;
-}
-
-export interface ImportCollationInfo {
-  name: string;
-  verified: boolean;
-}
-
-export interface CatalogImportSummary {
-  rows: number;
-  new: number;
-  exact_match: number;
-  conflict: number;
-  code_review: number;
-  price_review: number;
-  presentation_review: number;
-  image_review: number;
-  stock_pending: number;
-}
-
-export interface ImportCatalogMatch {
-  id: number;
-  sku: string;
-  name: string;
-  factory_code: string | null;
-  retail_cents: number;
-  wholesale_cents: number;
-  relation: ImportMatchRelation;
-}
-
-export interface ImportStockCandidate {
-  source_branch: string;
-  quantity_text: string;
-}
-
-export interface ImportRowReview {
-  prices: {
-    issues: string[];
-    public: string | number | null;
-    wholesale: string | number | null;
-    cost: string | number | null;
-    vip: string | number | null;
-    offer: string | number | null;
-  };
-  presentations: {
-    issues: string[];
-    unit: boolean;
-    dozen: boolean;
-    box: boolean;
-    units_per_box: number | string | null;
-  };
-  images: {
-    issues: string[];
-    raw: string;
-  };
-  stock: {
-    issues: string[];
-    raw: string;
-    total: number | string | null;
-    candidates: ImportStockCandidate[];
-  };
-}
-
-export interface CatalogImportPreviewRow {
-  id: number;
-  source_row: number;
-  sku: string;
-  classification: ImportRowClassification;
-  matches: ImportCatalogMatch[];
-  conflicts: string[];
-  code_warnings: string[];
-  code_related_source_rows: number[];
-  code_related_products: Array<{ id: number; sku: string }>;
-  source_conflict_rows: number[];
-  source_conflict_count: number;
-  source_issues: string[];
-  review: ImportRowReview;
-  raw: Record<string, unknown>;
-  proposal_events?: number;
-}
-
-export interface CatalogImportPreviewResponse {
-  batch: CatalogImportBatch;
-  collation: ImportCollationInfo;
-  catalog_sha256: string;
-  result_sha256: string;
-  summary: CatalogImportSummary;
-  generated_at: string;
-  data: CatalogImportPreviewRow[];
-  current_page: number;
-  per_page: number;
-  total_filtered: number;
-  last_page: number;
-}
-
-export interface ImportStockProposalEvent {
-  id: number;
-  branch_id: number;
-  user_id: number | null;
-  quantity_units: number | null;
-  note: string;
-  created_at: string;
-}
-
-export interface CatalogImportRowDetail extends CatalogImportPreviewRow {
-  proposals: ImportStockProposalEvent[];
-}
-
-export interface CatalogImportRowDetailResponse {
-  batch: CatalogImportBatch;
-  collation: ImportCollationInfo;
-  row: CatalogImportRowDetail;
-}
-
-export interface SaveStockProposalPayload {
-  quantity_units: number | null;
-  note: string;
-}
-
-export interface SaveStockProposalResponse {
-  id: number;
-  reused: boolean;
-  status: 'pending_review';
-}
-
-export interface CatalogImportReportRecord {
-  id: number;
-  catalog_import_id: number;
-  user_id: number | null;
-  catalog_sha256: string;
-  result_sha256: string;
-  collation_name: string;
-  collation_verified: boolean;
-  summary: CatalogImportSummary;
-  created_at: string;
-}
-
-export interface SaveCatalogImportReportResponse {
-  id: number;
-  reused: boolean;
-  status: 'preview';
-}
-
-// ============================================================================
 // Sprint 06 — Reportes por Sucursal
 // ============================================================================
 
@@ -829,7 +669,8 @@ export type AppScreen =
   | 'admin-users'
   | 'admin-assignments'
   | 'admin-branches'
-  | 'admin-registers';
+  | 'admin-registers'
+  | 'admin-audit-log';
 
 // ============================================================================
 // Caja — campos nuevos del contrato QA (pueden faltar en servidores antiguos)
@@ -893,3 +734,43 @@ export interface CreatePurchaseReceiptPayload {
   lines: Array<{ sku: string; units: number; unit_cost_cents: number | null }>;
 }
 
+
+// ============================================================================
+// Bitácora — quién cambió qué y cuándo
+// ============================================================================
+
+export type AuditCategory = 'products' | 'users' | 'access' | 'branches' | 'cash' | 'receipts' | 'bank';
+
+export interface AuditChange {
+  field: string;
+  from: string | number | boolean | string[] | null;
+  to: string | number | boolean | string[] | null;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  /** UTC "Y-m-d H:i:s". */
+  created_at: string;
+  user_id: number | null;
+  user_name: string | null;
+  action: string;
+  subject_type: string | null;
+  subject_id: number | null;
+  subject_label: string | null;
+  branch_id: number | null;
+  branch_name: string | null;
+  changes: AuditChange[];
+  meta: Record<string, string | number | boolean | null>;
+  ip: string | null;
+}
+
+export interface AuditLogParams {
+  q?: string;
+  category?: AuditCategory | '';
+  userId?: number | null;
+  branchId?: number | null;
+  from?: string;
+  to?: string;
+  page?: number;
+  perPage?: number;
+}

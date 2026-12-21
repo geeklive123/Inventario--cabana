@@ -13,13 +13,10 @@ import { ApiError } from './api/errors';
 import { AppShell } from './components/AppShell';
 import { BrandLogo } from './components/BrandLogo';
 import { FeedbackBanner } from './components/FeedbackBanner';
-import { AdminAssignmentsScreen } from './screens/AdminAssignmentsScreen';
 import { AdminBranchesScreen } from './screens/AdminBranchesScreen';
-import { AdminCatalogImportScreen } from './screens/AdminCatalogImportScreen';
 import { AdminProductsScreen } from './screens/AdminProductsScreen';
-import { AdminQrIncidentsScreen } from './screens/AdminQrIncidentsScreen';
 import { AdminReceiptsScreen } from './screens/AdminReceiptsScreen';
-import { BankSettingsScreen } from './screens/BankSettingsScreen';
+import { QrPaymentsScreen } from './screens/QrPaymentsScreen';
 import { AdminRegistersScreen } from './screens/AdminRegistersScreen';
 import { AdminUsersScreen } from './screens/AdminUsersScreen';
 import { BranchCatalogScreen } from './screens/BranchCatalogScreen';
@@ -30,6 +27,7 @@ import { LoginScreen } from './screens/LoginScreen';
 import { PosDesignPreviewScreen } from './screens/PosDesignPreviewScreen';
 import { PosScreen, type UncertainPosSaleState } from './screens/PosScreen';
 import { ReportsPreviewScreen } from './screens/ReportsPreviewScreen';
+import { AuditLogScreen } from './screens/AuditLogScreen';
 import { WorkstationScreen } from './screens/WorkstationScreen';
 import type { AppScreen, BranchCatalogProduct, MeResponse, SelectedWorkstation } from './types/api';
 import { isDevelopmentEnvironment, isLocalPosDesignPreviewRequested } from './utils/env';
@@ -40,13 +38,13 @@ import { normalizeScreen } from './utils/screens';
 const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
   'admin-receipts',
-  'admin-catalog-imports',
   'admin-qr-incidents',
   'admin-bank-settings',
   'admin-users',
   'admin-assignments',
   'admin-branches',
   'admin-registers',
+  'admin-audit-log',
 ]);
 
 function readPendingSaleSafe(userId: number): boolean {
@@ -56,13 +54,6 @@ function readPendingSaleSafe(userId: number): boolean {
     return true;
   }
 }
-
-const OFFLINE_SIMULATED_ADMIN: MeResponse = {
-  id: 1,
-  name: 'Administrador (Simulación Offline)',
-  email: 'simulacion.offline@mundo-juguete.local',
-  role: 'admin',
-};
 
 export function App() {
   const posPreviewRequested = isLocalPosDesignPreviewRequested();
@@ -90,7 +81,6 @@ export function App() {
     };
   }, [user?.id]);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
-  const [offlineImportPreview, setOfflineImportPreview] = useState(false);
 
   const [activeScreen, setActiveScreen] = useState<AppScreen>('dashboard');
   const [workstation, setWorkstation] = useState<SelectedWorkstation | null>(null);
@@ -110,7 +100,6 @@ export function App() {
   }
 
   // Parámetros de navegación cruzada entre pantallas
-  const [targetUserIdForAssignment, setTargetUserIdForAssignment] = useState<number | null>(null);
   const [targetBranchIdForRegisters, setTargetBranchIdForRegisters] = useState<number | null>(null);
   const [targetProductIdForEdit, setTargetProductIdForEdit] = useState<number | null>(null);
   // Administración: ficha unificada (datos, precios, stock y kárdex) de un producto.
@@ -218,7 +207,6 @@ export function App() {
       loggedUser.role === 'cashier'
         ? await resolveCashierLanding()
         : { screen: 'dashboard' as AppScreen, ws: null };
-    setOfflineImportPreview(false);
     setUser(loggedUser);
     setWorkstation(landing.ws);
     restoreSale(loggedUser.id);
@@ -232,7 +220,6 @@ export function App() {
     setUser(null);
     setWorkstation(null);
     setUncertainPosSale(null);
-    setTargetUserIdForAssignment(null);
     setTargetBranchIdForRegisters(null);
     setTargetProductIdForEdit(null);
     setTargetProductIdForOpen(null);
@@ -241,9 +228,6 @@ export function App() {
   }
 
   function handleNavigate(screen: AppScreen) {
-    if (screen !== 'admin-assignments') {
-      setTargetUserIdForAssignment(null);
-    }
     if (screen !== 'admin-registers') {
       setTargetBranchIdForRegisters(null);
     }
@@ -255,11 +239,6 @@ export function App() {
       setTargetInventoryItem(null);
     }
     setActiveScreen(user ? normalizeScreen(screen, user.role, uncertainPosSale !== null) : screen);
-  }
-
-  function handleOpenAssignmentsForUser(userId: number) {
-    setTargetUserIdForAssignment(userId);
-    setActiveScreen('admin-assignments');
   }
 
   function handleOpenRegistersForBranch(branchId: number) {
@@ -325,19 +304,6 @@ export function App() {
 
   const isDevEnv = isDevelopmentEnvironment();
 
-  // Modo especial de previsualización offline claramente identificada, limitado estrictamente a entorno de desarrollo
-  if (!user && isDevEnv && offlineImportPreview) {
-    return (
-      <main className="mj-main">
-        <AdminCatalogImportScreen
-          user={OFFLINE_SIMULATED_ADMIN}
-          forceSimulationOnly={true}
-          onExitOfflinePreview={() => setOfflineImportPreview(false)}
-        />
-      </main>
-    );
-  }
-
   if (!user) {
     return (
       <>
@@ -355,19 +321,9 @@ export function App() {
                 <div className="mj-sim-banner-title">
                   ENTORNO DE DESARROLLO — Servidor temporal / base de datos no conectada
                 </div>
-                <div style={{ fontSize: 13, marginBottom: 10 }}>
-                  Solo en entorno de desarrollo local (`DEV`): si el servidor temporal está
-                  detenido, puedes revisar la vista previa administrativa del Sprint 05 con datos
-                  simulados claramente identificados. Este acceso sin sesión no existe en
-                  compilaciones de producción:
+                <div style={{ fontSize: 13 }}>
+                  Inicia el servidor local y vuelve a cargar la página para iniciar sesión.
                 </div>
-                <button
-                  type="button"
-                  className="mj-btn mj-btn-secondary mj-btn-sm"
-                  onClick={() => setOfflineImportPreview(true)}
-                >
-                  Abrir vista previa simulada — Sprint 05 (Sin conexión) · Solo desarrollo
-                </button>
               </div>
             )}
           </div>
@@ -481,11 +437,14 @@ export function App() {
 
           {activeScreen === 'admin-receipts' && <AdminReceiptsScreen />}
 
-          {activeScreen === 'admin-catalog-imports' && <AdminCatalogImportScreen user={user} />}
-
-          {activeScreen === 'admin-qr-incidents' && <AdminQrIncidentsScreen user={user} />}
-
-          {activeScreen === 'admin-bank-settings' && <BankSettingsScreen simulatedBank={qrSimulated} />}
+          {(activeScreen === 'admin-qr-incidents' || activeScreen === 'admin-bank-settings') && (
+            <QrPaymentsScreen
+              key={activeScreen}
+              user={user}
+              initialTab={activeScreen === 'admin-bank-settings' ? 'bank' : 'review'}
+              simulatedBank={qrSimulated}
+            />
+          )}
 
           {activeScreen === 'admin-reports' && (
             <ReportsPreviewScreen
@@ -498,14 +457,15 @@ export function App() {
           {activeScreen === 'admin-users' && (
             <AdminUsersScreen
               currentUser={user}
-              onAssignBranchesForUser={handleOpenAssignmentsForUser}
             />
           )}
 
-          {activeScreen === 'admin-assignments' && (
-            <AdminAssignmentsScreen
-              initialUserId={targetUserIdForAssignment}
-              onBack={() => handleNavigate('admin-users')}
+          {activeScreen === 'admin-audit-log' && (
+            <AuditLogScreen
+              onOpenProduct={(productId) => {
+                setTargetProductIdForOpen(productId);
+                setActiveScreen('admin-products');
+              }}
             />
           )}
 

@@ -88,8 +88,14 @@ class ReceiptService {
                 }
                 if ($updateCost && $line['unit_cost_cents'] !== null && (int)($p->cost_cents ?? -1) !== $line['unit_cost_cents']) {
                     DB::table('products')->where('id',$p->id)->update(['cost_cents'=>$line['unit_cost_cents'],'updated_at'=>$now]);
+                    AuditLog::record('product.cost_from_receipt',['type'=>'product','id'=>(int)$p->id,'label'=>$p->name.' ('.$p->sku.')'],
+                        [['field'=>'cost_cents','from'=>$p->cost_cents === null ? null : (int)$p->cost_cents,'to'=>$line['unit_cost_cents']]],
+                        ['receipt_id'=>$id],$branch,$user);
                 }
             }
+            AuditLog::record('receipt.created',['type'=>'receipt','id'=>$id,'label'=>'Recepción #'.$id],[],
+                array_filter(['units'=>$totalUnits,'lines'=>count($resolved),'supplier'=>$header['supplier'],'container'=>$header['container'],
+                    'update_cost'=>$updateCost ?: null],fn($v)=>$v !== null),$branch,$user);
             return $id;
         },3);
     }

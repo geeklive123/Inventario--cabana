@@ -2,17 +2,19 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   createAdminProduct,
   getAdminProduct,
+  getAdminProductStocks,
+  listProductAuditLogs,
   listAdminProducts,
   updateAdminProduct,
   uploadAdminProductImage,
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { AdminDialog } from '../components/AdminDialog';
-import { CameraIcon, EditIcon, EyeOpenIcon, LinkIcon, TableIcon, WarningIcon } from '../components/AdminIcons';
+import { CameraIcon, EditIcon, LinkIcon, TableIcon, WarningIcon } from '../components/AdminIcons';
+import { AuditTimeline } from '../components/AuditTimeline';
 import { BulkProductSheet } from '../components/BulkProductSheet';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
-  BranchIcon,
   ChevronLeftIcon,
   ImageIcon,
   InventoryIcon,
@@ -28,9 +30,11 @@ import { useAdminBranch } from '../hooks/adminBranch';
 import { InventoryScreen, type InitialInventoryTarget } from './InventoryScreen';
 import type {
   AdminProduct,
+  AuditLogEntry,
   AdminProductPayload,
   AppScreen,
   MeResponse,
+  ProductBranchStockRow,
   ProductStockFilter,
   SelectedWorkstation,
 } from '../types/api';
@@ -182,8 +186,8 @@ function FieldErrors({ messages }: { messages?: string[] }) {
 
 function ProductThumb({ url, onError }: { url: string | null; onError: () => void }) {
   return (
-    <div className="mj-row-thumb">
-      {url ? <img src={url} alt="" loading="lazy" onError={onError} /> : <ImageIcon size={18} />}
+    <div className="mj-row-thumb is-lg">
+      {url ? <img src={url} alt="" loading="lazy" onError={onError} /> : <ImageIcon size={22} />}
     </div>
   );
 }
@@ -191,7 +195,6 @@ function ProductThumb({ url, onError }: { url: string | null; onError: () => voi
 export function AdminProductsScreen({
   initialEditProductId,
   onConsumeInitialEdit,
-  onNavigate,
   user,
   workstation = null,
   initialOpenProductId = null,
@@ -580,8 +583,14 @@ export function AdminProductsScreen({
       if (formMode === 'create') {
         const created = await createAdminProduct(payload);
         setFormMode('closed');
-        setSuccessMsg(`Producto «${created.name}» creado. Ábrelo para configurar su stock.`);
         await loadProducts(appliedQuery, 1, perPage);
+        if (user && branchId !== null) {
+          // Se abre su ficha: lo siguiente es configurar su stock.
+          setOpenProduct(created);
+          setSuccessMsg(`Producto «${created.name}» creado. Configura su stock en cada sucursal.`);
+        } else {
+          setSuccessMsg(`Producto «${created.name}» creado.`);
+        }
       } else if (formMode === 'edit' && editingId !== null) {
         const updated = await updateAdminProduct(editingId, payload);
         setFormMode('closed');
@@ -656,14 +665,6 @@ export function AdminProductsScreen({
         </div>
 
         <div className="mj-page-actions">
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('catalog-products')}
-          >
-            <BranchIcon size={16} />
-            <span>Ver en sucursales</span>
-          </button>
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm"
@@ -790,8 +791,19 @@ export function AdminProductsScreen({
                       p.cost_cents !== null &&
                       p.cost_cents > 0 &&
                       (p.cost_cents > p.wholesale_cents || p.cost_cents > p.retail_cents);
+                    const openRow = () =>
+                      user && branchId !== null ? void openProductById(p.id) : void handleViewDetail(p.id);
                     return (
-                      <tr key={p.id}>
+                      <tr
+                        key={p.id}
+                        className="is-clickable"
+                        onClick={(e) => {
+                          // Los botones de la fila hacen lo suyo; el resto de la fila abre el producto.
+                          if ((e.target as HTMLElement).closest('button, a, input, select, label')) return;
+                          if (loadingModalProduct) return;
+                          openRow();
+                        }}
+                      >
                         <td className="is-stack-title">
                           <div className="mj-product-cell">
                             <ProductThumb
@@ -799,7 +811,15 @@ export function AdminProductsScreen({
                               onError={() => setBrokenThumbs((prev) => ({ ...prev, [p.id]: true }))}
                             />
                             <div style={{ minWidth: 0 }}>
-                              <div className="mj-product-cell-name">{p.name}</div>
+                              <button
+                                type="button"
+                                className="mj-product-cell-name mj-product-open-link"
+                                onClick={openRow}
+                                disabled={loadingModalProduct}
+                                aria-label={`Abrir ${p.name}`}
+                              >
+                                {p.name}
+                              </button>
                               <div className="mj-product-cell-meta">
                                 {[p.category, p.brand].filter(Boolean).join(' · ') || 'Sin categoría'}
                               </div>
@@ -830,17 +850,30 @@ export function AdminProductsScreen({
                           <ProductPresentationsBadges product={p} />
                         </td>
 
-                        <td data-label="Precios y costo">
+                        <td data-label="Precios y costo" className="is-stack-prices">
                           <div className="mj-price-cell">
-                            <div style={{ fontWeight: 800 }}>{formatCentsToBolivianos(p.retail_cents)}</div>
-                            <div className="mj-price-cell-wholesale">
-                              <span className="mj-badge mj-badge-wholesale">Mayorista</span>
-                              <span>{formatCentsToBolivianos(p.wholesale_cents)}</span>
-                              <span className="mj-product-cell-meta">desde {p.wholesale_min_units ?? 3} u.</span>
-                            </div>
-                            <div className="mj-product-cell-meta">
-                              {p.cost_cents !== null ? `Costo ${formatCentsToBolivianos(p.cost_cents)}` : 'Sin costo'}
-                            </div>
+                            <dl className="mj-price-ladder">
+                              <dt>Público</dt>
+                              <dd className="is-retail">{formatCentsToBolivianos(p.retail_cents)}</dd>
+                              <dd className="mj-price-ladder-note" aria-hidden="true" />
+
+                              <dt>Mayor</dt>
+                              <dd>{formatCentsToBolivianos(p.wholesale_cents)}</dd>
+                              <dd className="mj-price-ladder-note">
+                                desde {p.wholesale_min_units ?? 3} u.
+                                {p.retail_cents > 0 && p.wholesale_cents > 0 && p.wholesale_cents < p.retail_cents && (
+                                  <span className="mj-price-ladder-off">
+                                    −{Math.round((1 - p.wholesale_cents / p.retail_cents) * 100)}%
+                                  </span>
+                                )}
+                              </dd>
+
+                              <dt>Costo</dt>
+                              <dd className="is-cost">
+                                {p.cost_cents !== null ? formatCentsToBolivianos(p.cost_cents) : '—'}
+                              </dd>
+                              <dd className="mj-price-ladder-note" aria-hidden="true" />
+                            </dl>
                             {zeroPrice && (
                               <span className="mj-badge mj-badge-danger">
                                 <WarningIcon />
@@ -870,20 +903,6 @@ export function AdminProductsScreen({
 
                         <td className="is-stack-actions">
                           <div className="mj-row-actions">
-                            <button
-                              type="button"
-                              className="mj-btn mj-btn-ghost mj-btn-sm"
-                              onClick={() =>
-                                user && branchId !== null
-                                  ? void openProductById(p.id)
-                                  : void handleViewDetail(p.id)
-                              }
-                              disabled={loadingModalProduct}
-                              aria-label={`Abrir ${p.name}`}
-                            >
-                              <EyeOpenIcon />
-                              <span>Abrir</span>
-                            </button>
                             <button
                               type="button"
                               className="mj-btn mj-btn-secondary mj-btn-sm"
@@ -1406,15 +1425,49 @@ function ProductWorkspace({
   onDismissSuccess,
 }: ProductWorkspaceProps) {
   const [brokenPhoto, setBrokenPhoto] = useState(false);
+  // La sucursal del stock se elige aquí y no cambia la sucursal del menú. Empieza en la del menú.
+  const [stockBranchId, setStockBranchId] = useState<number | null>(branchId);
+  const [branchStocks, setBranchStocks] = useState<ProductBranchStockRow[] | null>(null);
+  const loadBranchStocks = useCallback(() => {
+    getAdminProductStocks(product.id)
+      .then(setBranchStocks)
+      .catch(() => setBranchStocks(null));
+  }, [product.id]);
+  useEffect(() => {
+    loadBranchStocks();
+  }, [loadBranchStocks]);
   const photo = brokenPhoto ? null : resolveImageUrl(product.image_urls?.[0]);
   const photoCount = (product.image_urls ?? []).length;
   const target = useMemo<InitialInventoryTarget | null>(
     () =>
-      branchId === null
+      stockBranchId === null
         ? null
-        : { branchId, productId: product.id, sku: product.sku, name: product.name, active: product.active },
-    [branchId, product.id, product.sku, product.name, product.active],
+        : { branchId: stockBranchId, productId: product.id, sku: product.sku, name: product.name, active: product.active },
+    [stockBranchId, product.id, product.sku, product.name, product.active],
   );
+  const branchTabs =
+    branchStocks && branchStocks.length > 1 ? (
+      <div className="mj-stock-branch-tabs" role="tablist" aria-label="Sucursal del stock">
+        {branchStocks.map((row) => {
+          const isActive = row.branch_id === stockBranchId;
+          return (
+            <button
+              key={row.branch_id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              className={`mj-stock-branch-tab ${isActive ? 'is-active' : ''}`}
+              onClick={() => setStockBranchId(row.branch_id)}
+            >
+              <span className="mj-stock-branch-name">{row.branch_name}</span>
+              <span className="mj-stock-branch-units">
+                {!row.configured ? 'Sin configurar' : row.mode === 'unlimited' ? 'Ilimitado' : `${row.units ?? 0} u.`}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
   const facts: Array<[string, React.ReactNode]> = [
     ['Precio al público', formatCentsToBolivianos(product.retail_cents)],
     [
@@ -1449,7 +1502,7 @@ function ProductWorkspace({
         <div className="mj-page-actions">
           <button type="button" className="mj-btn mj-btn-primary" onClick={onEdit} disabled={busy}>
             <EditIcon />
-            <span>Editar datos y precios</span>
+            <span>Editar producto</span>
           </button>
         </div>
       </div>
@@ -1461,7 +1514,7 @@ function ProductWorkspace({
         <div className="mj-card-header">
           <h2 className="mj-card-title" id="ws-catalog-title">
             <PackageIcon size={18} />
-            <span>Datos y precios</span>
+            <span>Datos del producto</span>
           </h2>
           <span className="mj-product-cell-meta">Iguales en todas las sucursales</span>
         </div>
@@ -1492,8 +1545,11 @@ function ProductWorkspace({
         {product.description && <p className="mj-workspace-description">{product.description}</p>}
       </section>
 
+
       {user && target ? (
         <InventoryScreen
+          onStockChanged={loadBranchStocks}
+          embeddedHeader={branchTabs}
           key={`${target.branchId}-${target.productId}`}
           user={user}
           workstation={workstation}
@@ -1509,6 +1565,73 @@ function ProductWorkspace({
           <p>Selecciona la sucursal activa en el menú para ver el stock y el kárdex.</p>
         </div>
       )}
+
+      <ProductChangeHistory product={product} />
     </div>
+  );
+}
+
+const HISTORY_PAGE = 5;
+
+/** Cambios de datos y precios del producto (la bitácora filtrada a este producto). */
+function ProductChangeHistory({ product }: { product: AdminProduct }) {
+  const [entries, setEntries] = useState<AuditLogEntry[] | null>(null);
+  const [page, setPage] = useState(1);
+  const [lastPage, setLastPage] = useState(1);
+  const [error, setError] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const load = useCallback(
+    (next: number) => {
+      if (next > 1) setLoadingMore(true);
+      listProductAuditLogs(product.id, next, HISTORY_PAGE)
+        .then((res) => {
+          const rows = Array.isArray(res?.data) ? res.data : [];
+          setEntries((prev) => (next === 1 || !prev ? rows : [...prev, ...rows]));
+          setPage(res?.current_page ?? 1);
+          setLastPage(res?.last_page ?? 1);
+          setError(null);
+        })
+        .catch((err) => setError(err instanceof ApiError ? err.message : 'No se pudo cargar el historial.'))
+        .finally(() => setLoadingMore(false));
+    },
+    [product.id],
+  );
+
+  // Se recarga cuando el producto cambia (por ejemplo, después de editarlo).
+  useEffect(() => {
+    load(1);
+  }, [load, product]);
+
+  return (
+    <section className="mj-card mj-product-history" aria-labelledby="product-history-title">
+      <div className="mj-product-history-head">
+        <h2 id="product-history-title">Historial de cambios</h2>
+        <p className="mj-product-cell-meta">Precios, datos y estado del producto: quién los cambió y cuándo.</p>
+      </div>
+      {error ? (
+        <p className="mj-product-cell-meta">{error}</p>
+      ) : entries === null ? (
+        <p className="mj-product-cell-meta">Cargando…</p>
+      ) : entries.length === 0 ? (
+        <p className="mj-product-cell-meta">
+          Sin cambios registrados. Los cambios aparecen aquí desde que se activó la bitácora.
+        </p>
+      ) : (
+        <>
+          <AuditTimeline entries={entries} hideSubject />
+          {page < lastPage && (
+            <button
+              type="button"
+              className="mj-btn mj-btn-ghost mj-btn-sm mj-product-history-more"
+              onClick={() => load(page + 1)}
+              disabled={loadingMore}
+            >
+              {loadingMore ? 'Cargando…' : 'Ver cambios anteriores'}
+            </button>
+          )}
+        </>
+      )}
+    </section>
   );
 }

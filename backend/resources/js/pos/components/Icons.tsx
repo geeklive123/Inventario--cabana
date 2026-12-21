@@ -401,3 +401,14 @@ export function ClockIcon({ size = 16 }: IconProps) {
     </svg>
   );
 }
+
+/** Bitácora: reloj con flecha hacia atrás (historial). */
+export function HistoryIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6" />
+      <path d="M3.5 4.5V8.5h4" />
+      <path d="M12 8v4.2l2.8 1.8" />
+    </svg>
+  );
+}

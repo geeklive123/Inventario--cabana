@@ -14,14 +14,13 @@ import {
   CloseIcon,
   ChartBarIcon,
   HomeIcon,
-  ImportReviewIcon,
+  HistoryIcon,
   ReceiptIcon,
   LogoutIcon,
   MoreIcon,
   PackageIcon,
   QrCodeIcon,
   RegisterIcon,
-  ShieldIcon,
   SidebarCollapseIcon,
   UsersIcon,
 } from './Icons';
@@ -102,29 +101,16 @@ const ADMIN_OPERATION_ITEMS: NavItem[] = [
 /** Breve descripción de cada sección en la hoja "Más" del móvil. */
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'admin-receipts': 'Mercadería que llega por contenedor',
-  'admin-catalog-imports': 'Importar y revisar el catálogo',
-  'admin-qr-incidents': 'Cobros QR por revisar',
+  'admin-qr-incidents': 'Cobros por revisar y conexión del banco',
   'admin-users': 'Cuentas del personal',
   'admin-branches': 'Sucursales, cajas y asignaciones',
-  'admin-bank-settings': 'Credenciales y conexión del banco',
-};
-
-/** Solo quien tiene el permiso bancario ve la configuración de cobros QR. */
-const BANK_SETTINGS_ITEM: NavItem = {
-  screen: 'admin-bank-settings',
-  label: 'Pagos QR',
-  icon: <ShieldIcon />,
+  'admin-audit-log': 'Quién cambió qué y cuándo',
 };
 
 const ADMIN_ITEMS: NavItem[] = [
   {
-    screen: 'admin-catalog-imports',
-    label: 'Migración de catálogo',
-    icon: <ImportReviewIcon />,
-  },
-  {
     screen: 'admin-qr-incidents',
-    label: 'Incidencias QR',
+    label: 'Cobros QR',
     icon: <QrCodeIcon />,
   },
   { screen: 'admin-users', label: 'Usuarios', icon: <UsersIcon /> },
@@ -133,6 +119,7 @@ const ADMIN_ITEMS: NavItem[] = [
     label: 'Sucursales y cajas',
     icon: <BranchIcon />,
   },
+  { screen: 'admin-audit-log', label: 'Bitácora', icon: <HistoryIcon /> },
 ];
 
 interface RailTip {
@@ -166,9 +153,8 @@ export function AppShell({
   const isAdmin = user.role === 'admin';
 
   const currentNav = navOwner(activeScreen, isAdmin);
-  const adminItems = user.can_manage_bank_settings
-    ? [...ADMIN_ITEMS, BANK_SETTINGS_ITEM]
-    : ADMIN_ITEMS;
+  // «Cobros QR» incluye la configuración del banco para quien tiene ese permiso.
+  const adminItems = ADMIN_ITEMS;
 
   const quickItems: {
     screen: AppScreen;

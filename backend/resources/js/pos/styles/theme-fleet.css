@@ -658,25 +658,96 @@ body {
   }
 }
 
-/* ==================== MÓVIL ==================== */
+/* ==================== MÓVIL ====================
+   Las mismas piezas que en escritorio: menú inferior en el azul marino del riel con la sección
+   activa en amarillo, y el contenido en una hoja blanca sobre el lienzo tintado. */
 @media (max-width: 960px) {
+  body {
+    background: var(--fl-canvas);
+  }
+
+  /* La barra superior queda blanca: el azul marino va en el menú inferior. */
   .mj-mobile-topbar {
     background: var(--fl-sheet);
     border-bottom: 1px solid var(--fl-line);
     box-shadow: none;
   }
 
+  .mj-mobile-topbar .mj-brand-wordmark {
+    display: inline-flex;
+  }
+
+  .mj-mobile-topbar .mj-brand-wordmark .mj-word-top {
+    display: none;
+  }
+
+  .mj-mobile-topbar .mj-brand-wordmark .mj-word-bottom {
+    font-size: 20px;
+    color: var(--fl-ink);
+  }
+
   .mj-main-wrapper {
+    background: var(--fl-canvas);
+  }
+
+  /* Hoja blanca redondeada, como en escritorio. Ancho automático: con width:100% los márgenes
+     la empujaban 8 px fuera de la pantalla. */
+  .mj-main {
+    width: auto;
+    max-width: none;
+    align-self: stretch;
+    margin: 8px 8px 0;
+    padding: 20px 16px calc(96px + env(safe-area-inset-bottom));
     background: var(--fl-sheet);
+    border: 1px solid #d8e1ea;
+    border-bottom: 0;
+    border-radius: 20px 20px 0 0;
+    min-height: calc(100dvh - 60px);
   }
 
   .mj-sidebar {
     background: var(--fl-rail);
   }
 
+  .mj-bottom-nav {
+    background: var(--fl-rail);
+    border-top: 0;
+    box-shadow: none;
+  }
+
+  .mj-bottom-nav-btn {
+    color: rgba(255, 255, 255, 0.72);
+    font-weight: 600;
+  }
+
   .mj-bottom-nav-btn.is-active {
-    background: var(--fl-ink);
-    color: #ffffff;
+    background: var(--fl-yellow);
+    color: var(--fl-ink);
+    font-weight: 700;
+  }
+
+  .mj-bottom-nav-btn:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.45);
+    outline-offset: -4px;
+  }
+
+  /* Pestañas en una sola fila que se desliza, en vez de partirse en dos. */
+  .mj-subtabs {
+    display: flex;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mj-subtabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mj-subtab-btn {
+    flex: none;
+    white-space: nowrap;
   }
 
   .mj-page-title {

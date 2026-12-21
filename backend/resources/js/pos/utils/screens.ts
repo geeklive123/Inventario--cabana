@@ -22,6 +22,12 @@ export function normalizeScreen(
     if (screen === 'cash-sessions') return 'admin-reports';
     // Productos e Inventario son una sola vista para administración.
     if (screen === 'inventory') return 'admin-products';
+    // Las sucursales de cada persona se eligen en su propio formulario de Usuarios.
+    if (screen === 'admin-assignments') return 'admin-users';
+    // «Precios y stock por sucursal» quedó dentro de Productos (columna de stock y ficha).
+    if (screen === 'catalog-products') return 'admin-products';
+    // «Migración de catálogo» se eliminó: el catálogo ya está cargado; los productos se crean en Productos.
+    if (screen === 'admin-catalog-imports') return 'admin-products';
     return screen;
   }
   if (screen === 'dashboard') return 'pos';
@@ -41,6 +47,8 @@ export function navOwner(screen: AppScreen, isAdmin: boolean): AppScreen {
       return 'admin-branches';
     case 'admin-assignments':
       return 'admin-users';
+    case 'admin-bank-settings':
+      return 'admin-qr-incidents';
     case 'inventory':
       return isAdmin ? 'admin-products' : 'catalog-products';
     case 'catalog-products':

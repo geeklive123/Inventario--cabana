@@ -175,7 +175,7 @@ Propuesta sobre la rama consolidada, sin publicar ni fusionar. Se revisaron fluj
   - desplegables con diseño propio.
 - **Navegación:**
   - la cajera tiene **Vender** (abrir caja + cobrar), **Mi turno** (efectivo, ingresos, retiros y cierre) y **Productos** (precios, stock e historial);
-  - administración supervisa y no vende: Panel con ventas del día y cajas en uso, Inventario, Reportes, Productos, Migración de catálogo, Incidencias QR, Usuarios (con asignación) y Sucursales y cajas.
+  - administración supervisa y no vende: Panel con ventas del día y cajas en uso, Inventario, Reportes, Productos, Incidencias QR, Usuarios (con asignación) y Sucursales y cajas.
 
   El servidor sigue permitiendo que un administrador asignado venda: ocultarlo es una decisión de menú pendiente de validar con el negocio.
 
@@ -252,3 +252,7 @@ Verificación de esta preparación: 112 pruebas PHP aprobadas con SQLite en memo
 La configuración real permanece cifrada en la SQLite privada existente, con su APP_KEY original y QR deshabilitado. Se creó un respaldo coherente antes de los cambios y se verificó la integridad de ambas bases y la igualdad del contenido cifrado. La carpeta, los archivos existentes y los nuevos respaldos están restringidos al usuario Windows, Administradores y SYSTEM; los permisos anteriores se conservaron en la carpeta protegida. Se creó un administrador privado con permiso bancario y se retiró ese permiso de las cuentas demo. Laravel verificó localmente su contraseña y el descifrado sin revelar valores. El simulador tiene base y clave independientes.
 
 No se contactó al banco. La autenticación real continúa bloqueada: el botón solo admite producción con debug desactivado, MySQL dedicado y caché compartida con bloqueo; esta SQLite no cumple esas condiciones. El protocolo de autenticación envía datos sensibles en la consulta HTTPS del proveedor de cifrado: antes de autorizar tráfico se debe confirmar que cliente, proxy, observabilidad y banco no registren URL o parámetros, y preparar un entorno privado compatible sin tocar MariaDB original. No habilitar la opción de servidor ni los cobros antes de comprobarlo. La autenticación y la posterior prueba de cobro requieren autorizaciones separadas.
+
+## 2026-12-21 — Migración de catálogo eliminada
+
+Se eliminó la pantalla «Migración de catálogo», su API `/api/admin/catalog-imports`, sus servicios, scripts Python y pruebas. La confirmación nunca estuvo habilitada y el catálogo real ya está cargado; los productos se crean en Productos y la mercadería se registra en Recepciones. Las tablas `catalog_import*` quedan sin uso y no se borraron. Detalle en [IMPORTACION.md](IMPORTACION.md).
