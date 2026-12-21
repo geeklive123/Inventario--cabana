@@ -20,16 +20,19 @@ class QrAttemptService {
 
     public function __construct(private readonly PosService $pos) {}
 
-    public function create(int $user, int $session, array $items, string $key, int $cashAmountCents=0): QrPaymentAttempt {
-        return DB::transaction(function () use ($user,$session,$items,$key,$cashAmountCents) {
+    public function create(int $user, int $session, array $items, string $key, int $cashAmountCents=0, ?int $expectedTotalCents=null): QrPaymentAttempt {
+        return DB::transaction(function () use ($user,$session,$items,$key,$cashAmountCents,$expectedTotalCents) {
             abort_unless(DB::table('users')->where('id',$user)->where('active',true)->exists(),403);
             $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) abort(403);
             $register=DB::table('registers')->where('id',$s->register_id)->first();
             abort_unless($register && DB::table('branch_user')->where('user_id',$user)->where('branch_id',$register->branch_id)->exists(),403);
             if (QrPaymentAttempt::where('active_session_id',$session)->exists()) abort(409,'Ya existe un intento QR sin resolver en esta caja.');
-            $quote=$this->pos->quote((int)$register->branch_id,$items,true);
+            $quote=$this->pos->quote((int)$register->branch_id,$items,true,true);
             $saleTotalCents=(int)$quote['total_cents'];
+            if ($expectedTotalCents !== null && $expectedTotalCents !== $saleTotalCents) {
+                throw new \App\Exceptions\PriceChangedException(PosService::stripInternalQuoteFields($quote));
+            }
             if ($saleTotalCents < 1) throw ValidationException::withMessages(['items'=>'El total QR debe ser positivo.']);
             if ($cashAmountCents < 0) throw ValidationException::withMessages(['cash_amount_cents'=>'El monto en efectivo no puede ser negativo.']);
             if ($cashAmountCents > 0) {
@@ -58,6 +61,9 @@ class QrAttemptService {
             $payloadForHash=$cashAmountCents > 0
                 ? ['session_id'=>$session,'items'=>$items,'cash_amount_cents'=>$cashAmountCents]
                 : ['session_id'=>$session,'items'=>$items];
+            if ($expectedTotalCents !== null) {
+                $payloadForHash['expected_total_cents']=$expectedTotalCents;
+            }
             // Referencia numérica de 16 dígitos, siguiendo el formato observado en el POS de referencia.
             $reference=now()->format('ymdHis').str_pad((string)random_int(0,9999),4,'0',STR_PAD_LEFT);
             $attempt=QrPaymentAttempt::create([
@@ -124,7 +130,16 @@ class QrAttemptService {
             'payment_time'=>$payer['payment_time'] ?? null,
             'transaction_id'=>is_string($txId) && $txId!=='' ? $txId : null,
         ] : null;
-        return array_replace($attempt->toArray(),[
+        $rawArray=$attempt->toArray();
+        if (isset($rawArray['cart_snapshot']['lines']) && is_array($rawArray['cart_snapshot']['lines'])) {
+            $rawArray['cart_snapshot']['lines']=array_map(function ($line) {
+                if (is_array($line)) {
+                    unset($line['base_usd_cents'],$line['exchange_rate_scaled']);
+                }
+                return $line;
+            },$rawArray['cart_snapshot']['lines']);
+        }
+        return array_replace($rawArray,[
             'payment_mode'=>$attempt->payment_mode ?? 'qr',
             'sale_total_cents'=>(int)($attempt->sale_total_cents ?? $attempt->total_cents),
             'cash_amount_cents'=>(int)($attempt->cash_amount_cents ?? 0),

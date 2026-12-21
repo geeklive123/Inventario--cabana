@@ -31,7 +31,16 @@ class PosService {
             return DB::table('register_sessions')->insertGetId(['register_id'=>$register,'user_id'=>$user,'opening_cents'=>$opening,'opened_at'=>now()]);
         });
     }
-    public function quote(int $branch, array $items, bool $lockProducts=false): array {
+    public static function stripInternalQuoteFields(array $quote): array {
+        if (isset($quote['lines']) && is_array($quote['lines'])) {
+            $quote['lines']=array_map(function (array $line): array {
+                unset($line['base_usd_cents'],$line['exchange_rate_scaled']);
+                return $line;
+            },$quote['lines']);
+        }
+        return $quote;
+    }
+    public function quote(int $branch, array $items, bool $lockProducts=false, bool $includeInternalSnapshot=false): array {
         if (!$items) $this->fail('La venta está vacía.');
         if (count($items) > (int)config('pos.max_sale_items',100)) $this->fail('La venta supera el máximo de '.(int)config('pos.max_sale_items',100).' líneas.');
         $maxQuantity=(int)config('pos.max_line_quantity',100000);
@@ -60,12 +69,21 @@ class PosService {
             if ($group[$id]['units'] > 1000000) $this->fail('Cantidad excedida para '.self::label($p->name).'.');
         }
         ksort($group); $lines=[]; $total=0; $totalBeforeDiscount=0; $totalDiscount=0;
+        $ratesScaled=$includeInternalSnapshot ? app(ExchangeRateService::class)->getScaledMap() : null;
         foreach ($group as $id=>$entry) {
             $p=$entry['product']; $units=$entry['units']; $isWholesale=$units >= 3; $applyDiscount=(bool)$entry['apply_discount'];
+            $priceTier=$isWholesale ? 'wholesale' : 'retail';
             if ($applyDiscount && $isWholesale) {
                 $this->fail('El descuento individual del 10% no se acumula con el precio mayorista (3 o más unidades) para '.self::label($p->name).'. Quita el descuento del 10% para aplicar tarifa mayorista.','discount');
             }
-            $basePrice=(int)($isWholesale ? $p->wholesale_cents : $p->retail_cents);
+            $rawBasePrice=$isWholesale ? $p->wholesale_cents : $p->retail_cents;
+            if ($rawBasePrice === null || (int)$rawBasePrice < 1) {
+                if ($isWholesale) {
+                    $this->fail(self::label($p->name).' (SKU '.self::label($p->sku).') no tiene Precio mayorista configurado para 3 o más unidades. Solicita a administración configurarlo antes de cobrar.','price');
+                }
+                $this->fail(self::label($p->name).' (SKU '.self::label($p->sku).') aún no tiene Precio público configurado. Solicita a administración asignarle precio antes de vender.','price');
+            }
+            $basePrice=(int)$rawBasePrice;
             if ($basePrice < 0 || $basePrice > intdiv(PHP_INT_MAX,$units)) $this->fail('Total excedido.');
             $baseSubtotal=$units*$basePrice;
             if ($baseSubtotal > self::MAX_CENTS-$totalBeforeDiscount) $this->fail('Total excedido.');
@@ -81,14 +99,22 @@ class PosService {
             $mode=$stock->mode ?? 'controlled';
             // Si la misma línea mezcla presentaciones, se registra en unidades.
             [$presentation,$presentationQuantity]=count($entry['presentations']) === 1 ? [array_key_first($entry['presentations']),reset($entry['presentations'])] : ['unit',$units];
-            $lines[]=[
+            $line=[
                 'product_id'=>$id,'sku'=>$p->sku,'name'=>$p->name,'units'=>$units,
                 'presentation'=>$presentation,'presentation_quantity'=>$presentationQuantity,
+                'price_tier'=>$priceTier,
                 'base_unit_price_cents'=>$basePrice,'discount_percent'=>$discountPercent,'discount_cents'=>$discountCents,
                 'unit_price_cents'=>$unitPrice,'subtotal_cents'=>$subtotal,
                 'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : ($stock->units ?? 0),
                 'stock_label'=>$mode === 'unlimited' ? 'Ilimitado' : (string)($stock->units ?? 0),
             ];
+            if ($includeInternalSnapshot) {
+                $usdCol=$isWholesale ? 'wholesale_usd_cents' : 'retail_usd_cents';
+                $baseUsd=property_exists($p,$usdCol) && $p->{$usdCol} !== null ? (int)$p->{$usdCol} : null;
+                $line['base_usd_cents']=$baseUsd;
+                $line['exchange_rate_scaled']=$baseUsd !== null && isset($ratesScaled[$priceTier]) ? (int)$ratesScaled[$priceTier] : null;
+            }
+            $lines[]=$line;
         }
         return ['lines'=>$lines,'subtotal_before_discount_cents'=>$totalBeforeDiscount,'discount_cents'=>$totalDiscount,'total_cents'=>$total];
     }
@@ -99,9 +125,9 @@ class PosService {
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) $this->fail('Sesión de caja no disponible.');
             if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->whereIn('status',['generating','pending','unknown','review'])->exists()) $this->fail('Hay un cobro QR sin resolver en esta caja.');
             $r=DB::table('registers')->where('id',$s->register_id)->first(); $this->authorized($user,$r->branch_id);
-            $quote=$this->quote($r->branch_id,$items,true);
+            $quote=$this->quote($r->branch_id,$items,true,true);
             // La excepción revierte la transacción: no se registra la venta ni se reserva la clave idempotente.
-            if ($expectedTotal !== null && $expectedTotal !== $quote['total_cents']) throw new \App\Exceptions\PriceChangedException($quote);
+            if ($expectedTotal !== null && $expectedTotal !== $quote['total_cents']) throw new \App\Exceptions\PriceChangedException(self::stripInternalQuoteFields($quote));
             if ($received < $quote['total_cents']) $this->fail('El efectivo recibido es insuficiente.','received_cents');
             $margin=(int)config('pos.max_received_over_total_cents',200000);
             if ($received > $quote['total_cents']+$margin) $this->fail('El efectivo recibido no puede superar el total en más de Bs '.number_format($margin/100,0,',','.').'. Revisa el monto ingresado.','received_cents');
@@ -192,8 +218,14 @@ class PosService {
                 $lineDiscountPercent=(int)($line['discount_percent'] ?? 0);
                 $lineDiscountCents=(int)($line['discount_cents'] ?? 0);
                 $lineDiscountUserId=$lineDiscountCents > 0 ? (int)($line['discount_user_id'] ?? $user) : null;
+                $priceTier=in_array($line['price_tier'] ?? null,['retail','wholesale'],true)
+                    ? $line['price_tier']
+                    : ((int)$line['units'] >= 3 ? 'wholesale' : 'retail');
+                $baseUsdCents=isset($line['base_usd_cents']) && is_int($line['base_usd_cents']) ? $line['base_usd_cents'] : null;
+                $exchangeRateScaled=isset($line['exchange_rate_scaled']) && is_int($line['exchange_rate_scaled']) ? $line['exchange_rate_scaled'] : null;
                 DB::table('sale_lines')->insert(['sale_id'=>$sale,'product_id'=>$line['product_id'],'sku'=>$line['sku'],'name'=>$line['name'],
-                    'units'=>$line['units'],'base_unit_price_cents'=>$lineBaseUnitPrice,
+                    'units'=>$line['units'],'price_tier'=>$priceTier,'base_usd_cents'=>$baseUsdCents,'exchange_rate_scaled'=>$exchangeRateScaled,
+                    'base_unit_price_cents'=>$lineBaseUnitPrice,
                     'discount_percent'=>$lineDiscountPercent,'discount_cents'=>$lineDiscountCents,'discount_user_id'=>$lineDiscountUserId,
                     'unit_price_cents'=>$line['unit_price_cents'],'subtotal_cents'=>$line['subtotal_cents'],
                     'presentation'=>$presentation,'presentation_quantity'=>$presentation === null ? null : $presentationQuantity]);

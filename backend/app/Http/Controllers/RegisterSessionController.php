@@ -75,30 +75,41 @@ class RegisterSessionController extends Controller {
         $page=DB::table('sales')->where('register_session_id',$session)->orderByDesc('id')
             ->paginate((int)($data['per_page'] ?? 25),['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','received_cents','change_cents','payment_method','created_at'],'page',(int)($data['page'] ?? 1));
         $page->appends($request->query()); $this->integers($page,['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','received_cents','change_cents']);
-        $lines=$this->lines($page->getCollection()->pluck('id')->all())->groupBy('sale_id');
+        $isAdmin=$request->user()->role === 'admin';
+        $lines=$this->lines($page->getCollection()->pluck('id')->all(),$isAdmin)->groupBy('sale_id');
         $page->setCollection($page->getCollection()->map(function ($row) use ($lines) {
             $row->lines=($lines->get($row->id) ?? collect())->map(function ($line) { $line=clone $line; unset($line->sale_id); return $line; })->values();
             return $row;
         }));
         return response()->json($page);
     }
-    private function lines(array $saleIds) {
+    private function lines(array $saleIds, bool $isAdmin=false) {
+        $columns=['sale_id','product_id','sku','name','units','price_tier','base_unit_price_cents','discount_percent','discount_cents','discount_user_id','unit_price_cents','subtotal_cents','presentation','presentation_quantity'];
+        if ($isAdmin) {
+            $columns[]='base_usd_cents';
+            $columns[]='exchange_rate_scaled';
+        }
         return DB::table('sale_lines')->whereIn('sale_id',$saleIds)
-            ->select('sale_id','product_id','sku','name','units','base_unit_price_cents','discount_percent','discount_cents','discount_user_id','unit_price_cents','subtotal_cents','presentation','presentation_quantity')->orderBy('id')->get()
-            ->map(function ($line) {
+            ->select($columns)->orderBy('id')->get()
+            ->map(function ($line) use ($isAdmin) {
                 foreach (['sale_id','product_id','units','unit_price_cents','subtotal_cents'] as $field) $line->$field=(int)$line->$field;
                 $line->base_unit_price_cents=$line->base_unit_price_cents === null ? null : (int)$line->base_unit_price_cents;
                 $line->discount_percent=(int)($line->discount_percent ?? 0);
                 $line->discount_cents=(int)($line->discount_cents ?? 0);
                 $line->discount_user_id=$line->discount_user_id === null ? null : (int)$line->discount_user_id;
                 $line->presentation_quantity=$line->presentation_quantity === null ? null : (int)$line->presentation_quantity;
+                if ($isAdmin) {
+                    $line->base_usd_cents=$line->base_usd_cents === null ? null : (int)$line->base_usd_cents;
+                    $line->exchange_rate_scaled=$line->exchange_rate_scaled === null ? null : (int)$line->exchange_rate_scaled;
+                }
                 return $line;
             });
     }
     public function sale(Request $request, PosService $pos, int $sale) {
         $row=DB::table('sales')->where('id',$sale)->first(); abort_unless($row,404);
         $pos->sessionForRead($request->user()->id,(int)$row->register_session_id);
-        $lines=$this->lines([$sale])->map(function ($line) { unset($line->sale_id); return $line; })->values();
+        $isAdmin=$request->user()->role === 'admin';
+        $lines=$this->lines([$sale],$isAdmin)->map(function ($line) { unset($line->sale_id); return $line; })->values();
         $discountUserId=$row->discount_user_id === null ? null : (int)$row->discount_user_id;
         return response()->json(['id'=>(int)$row->id,'register_session_id'=>(int)$row->register_session_id,
             'subtotal_before_discount_cents'=>$row->subtotal_before_discount_cents === null ? null : (int)$row->subtotal_before_discount_cents,

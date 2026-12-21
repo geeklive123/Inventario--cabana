@@ -824,6 +824,36 @@ export function PosScreen({
       return;
     }
 
+    const unitsAdded = quantityToAdd * presentationUnits(pres, product.units_per_box);
+    const existingProductUnits = cart
+      .filter((r) => r.productId === product.id)
+      .reduce((acc, r) => acc + r.quantity * presentationUnits(r.presentation, r.unitsPerBox), 0);
+    const projectedUnits = existingProductUnits + unitsAdded;
+
+    if (
+      (product.retail_cents === null || product.retail_cents <= 0) &&
+      (product.wholesale_cents === null || product.wholesale_cents <= 0)
+    ) {
+      setSkuError(
+        `«${product.name}» · ${product.sku} aún no tiene precios configurados. Solicita a administración asignarle precio antes de vender.`,
+      );
+      return;
+    }
+
+    if (projectedUnits < 3 && (product.retail_cents === null || product.retail_cents <= 0)) {
+      setSkuError(
+        `«${product.name}» · ${product.sku} aún no tiene Precio público configurado. Solicita a administración asignarle precio antes de vender.`,
+      );
+      return;
+    }
+
+    if (projectedUnits >= 3 && (product.wholesale_cents === null || product.wholesale_cents <= 0)) {
+      setSkuError(
+        `«${product.name}» · ${product.sku} no tiene Precio mayorista configurado para 3 o más unidades. Solicita a administración configurarlo antes de cobrar.`,
+      );
+      return;
+    }
+
     const rowId = `${product.sku}::${pres}`;
     setCart((prev) => {
       const existing = prev.find((r) => r.rowId === rowId);
@@ -1210,6 +1240,31 @@ export function PosScreen({
       const resolvedSaleTotal =
         created.sale_total_cents ?? resolvedCashCents + created.total_cents;
 
+      // Protección §15: si el servidor cotizó un total diferente al que veía la cajera antes de emitir el QR bancario,
+      // cancelar el intento preparado localmente, refrescar el carrito y pedir confirmación del nuevo importe.
+      if (resolvedSaleTotal !== quote.total_cents && created.status === 'prepared') {
+        qrCreateSlotRef.current = null;
+        try {
+          const cancelSlot = resolveIdempotentSlot(
+            null,
+            'qr-cancel-price-change',
+            { attempt_id: created.id },
+            'qrc',
+          );
+          await cancelPreparedQrAttempt(created.id, cancelSlot.key);
+        } catch {
+          // Si falla la cancelación local, la consulta de sesión lo mostrará para resolución segura.
+        }
+        if (selectedBranchId !== null && cart.length > 0) {
+          void refreshServerQuote(selectedBranchId, cart);
+        }
+        setPriceChangedNotice(
+          `Los precios cambiaron y el QR no fue emitido. Nuevo total: ${formatCentsToBolivianos(resolvedSaleTotal)}. Revisa el carrito con el cliente y vuelve a cobrar.`,
+        );
+        setQrGenerating(false);
+        return;
+      }
+
       setActiveQrAttempt({
         publicId: created.id,
         status: created.status,
@@ -1232,6 +1287,23 @@ export function PosScreen({
       setQrModalOpen(true);
       await handleGenerateQrForAttempt(created.id);
     } catch (err) {
+      if (err instanceof ApiError && isPriceChangedError(err) && !err.isUncertainNetwork) {
+        qrCreateSlotRef.current = null;
+        const fresh = priceChangedQuote(err);
+        if (fresh) {
+          quoteSeqRef.current += 1;
+          setQuote(fresh);
+        } else if (selectedBranchId !== null && cart.length > 0) {
+          void refreshServerQuote(selectedBranchId, cart);
+        }
+        setPriceChangedNotice(
+          fresh
+            ? `Los precios cambiaron y el QR no se generó. Nuevo total: ${formatCentsToBolivianos(fresh.total_cents)}. Revísalo con el cliente y vuelve a cobrar.`
+            : 'Los precios cambiaron y el QR no se generó. Revisa el nuevo total con el cliente y vuelve a cobrar.',
+        );
+        setQrGenerating(false);
+        return;
+      }
       if (!(err instanceof ApiError) || err.isUncertainNetwork || err.status >= 500) {
         setQrRecoveryError('No se confirmó la creación del intento. Consulta la sesión antes de emitir otro QR.');
       }
