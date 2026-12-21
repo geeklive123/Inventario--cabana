@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][ValidateSet('init','serve','verify','seed')][string]$Accion,
-    [ValidateRange(1024,65535)][int]$Puerto = 8000
+    [ValidateRange(1024,65535)][int]$Puerto = 8000,
+    [switch]$SimuladorQr
 )
 $ErrorActionPreference = 'Stop'
 $base = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -33,7 +34,11 @@ if ($Accion -eq 'init') {
     }
     $key = [System.IO.File]::ReadAllText($keyFile)
 }
-$env:APP_ENV = 'local'
+if ($SimuladorQr -and ($Accion -ne 'serve' -or $Puerto -ne 8087)) { throw 'El simulador QR solo puede servir el entorno temporal en 8087.' }
+$env:CABANA_QR_BROWSER_DEMO = if ($SimuladorQr) { '1' } else { '0' }
+$env:BANECO_ENABLED = if ($SimuladorQr) { 'true' } else { 'false' }
+$env:QR_POS_ENABLED = if ($SimuladorQr) { 'true' } else { 'false' }
+$env:APP_ENV = if ($SimuladorQr) { 'testing' } else { 'local' }
 $env:APP_DEBUG = 'true'
 $env:APP_KEY = $key
 $env:APP_URL = "http://127.0.0.1:$Puerto"

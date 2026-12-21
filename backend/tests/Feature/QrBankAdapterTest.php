@@ -341,6 +341,12 @@ class QrBankAdapterTest extends TestCase {
         $this->assertSame(2,$this->authCount); $this->travelBack();
     }
 
+    public function test_browser_simulator_cannot_be_constructed_in_cli(): void {
+        putenv('CABANA_QR_BROWSER_DEMO=1');
+        try { new \App\Services\LocalBrowserQrBank(); $this->fail('El simulador no debe iniciarse desde CLI.'); }
+        catch (\LogicException $e) { $this->assertSame('Simulador QR no permitido.',$e->getMessage()); }
+        finally { putenv('CABANA_QR_BROWSER_DEMO'); }
+    }
     public function test_network_is_disabled_outside_testing_even_when_enabled(): void {
         $f=$this->setupBank(); app()->detectEnvironment(fn ()=>'production');
         try { app(BancoEconomicoAdapter::class)->generate(QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail()); $this->fail('La red bancaria debe estar bloqueada.'); }

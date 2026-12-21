@@ -52,18 +52,18 @@ export function BankSettingsScreen() {
     <p>QR: {settings?.enabled ? 'Habilitado' : 'Deshabilitado'} · Estado de validación: {settings?.validation_status ?? 'Sin validar'} · Fecha: {settings?.validated_at ?? 'No disponible'}</p>
     <p>Guardar la configuración no prueba la conexión ni habilita cobros. La prueba real requiere autorización.</p>
     {message && <p role="status">{message}</p>}
-    <form onSubmit={save} autoComplete="off">
-      <label>Ambiente <select value={environment} onChange={(e) => setEnvironment(e.target.value as Environment)}><option value="production">Producción</option><option value="certification">Certificación</option></select></label>
+    <form className="mj-card mj-form-grid" onSubmit={save} autoComplete="off">
+      <label className="mj-field">Ambiente <select className="mj-input" value={environment} onChange={(e) => setEnvironment(e.target.value as Environment)}><option value="production">Producción</option><option value="certification">Certificación</option></select></label>
       <p>URL: {urls[environment]}</p>
-      <label>Usuario API <input value={username} autoComplete="off" onChange={(e) => setUsername(e.target.value)} /></label>
-      <label>Contraseña API <input type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.target.value)} /></label>
-      <label>Clave AES <input type="password" value={aesKey} autoComplete="new-password" onChange={(e) => setAesKey(e.target.value)} /></label>
-      <label>Cuenta receptora <input type="password" value={account} autoComplete="off" onChange={(e) => setAccount(e.target.value)} /></label>
-      <label>Código de sucursal opcional <input maxLength={5} value={branch} onChange={(e) => setBranch(e.target.value)} /></label>
-      <label>Confirma tu contraseña de administrador <input type="password" required value={identity} autoComplete="current-password" onChange={(e) => setIdentity(e.target.value)} /></label>
-      <button type="submit" disabled={busy || !settings}>Guardar configuración</button>
-      <button type="button" disabled title="La habilitación requiere validación y autorización posterior">Habilitar cobros QR</button>
-      <button type="button" disabled={busy || !settings?.configured || !identity} onClick={testConnection}>Probar conexión bancaria</button>
+      <label className="mj-field">Usuario API <input className="mj-input" value={username} autoComplete="off" onChange={(e) => setUsername(e.target.value)} /></label>
+      <label className="mj-field">Contraseña API <input className="mj-input" type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.target.value)} /></label>
+      <label className="mj-field">Clave AES <input className="mj-input" type="password" value={aesKey} autoComplete="new-password" onChange={(e) => setAesKey(e.target.value)} /></label>
+      <label className="mj-field">Cuenta receptora <input className="mj-input" type="password" value={account} autoComplete="off" onChange={(e) => setAccount(e.target.value)} /></label>
+      <label className="mj-field">Código de sucursal opcional <input className="mj-input" maxLength={5} value={branch} onChange={(e) => setBranch(e.target.value)} /></label>
+      <label className="mj-field">Confirma tu contraseña de administrador <input className="mj-input" type="password" required value={identity} autoComplete="current-password" onChange={(e) => setIdentity(e.target.value)} /></label>
+      <button className="mj-btn mj-btn-primary" type="submit" disabled={busy || !settings}>Guardar configuración</button>
+      <button className="mj-btn mj-btn-secondary" type="button" disabled title="La habilitación requiere validación y autorización posterior">Habilitar cobros QR</button>
+      <button className="mj-btn mj-btn-secondary" type="button" disabled={busy || !settings?.configured || !identity} onClick={testConnection}>Probar conexión bancaria</button>
     </form>
   </section>;
 }

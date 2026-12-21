@@ -41,3 +41,13 @@ El menú **Configuración · Pagos QR** conserva credenciales cifradas y exige c
 El backend tiene cancelación QR simulada, conciliación administrativa por API, ventas y piloto de un ticket; el panel bancario guarda configuración cifrada. Las pruebas más recientes constan en `backend/ESTADO.md`. La migración bancaria y el permiso aún no se aplicaron a una base persistente. No se han hecho solicitudes reales al banco.
 
 Pendientes: prueba completa navegador–Laravel con proveedor simulado, interfaz de cancelación y conciliación, concurrencia con seis cajas en InnoDB dedicado, revisión de trazas y proxies, validación de autenticación y habilitación únicamente tras autorización expresa, y agente de impresión definitivo. La primera prueba de Bs 1 requiere autorización separada y acuerdo con el banco. No importar los 814 productos hasta conciliar el stock. Para el contrato del panel y su coordinación con Antigravity consultar `backend/CONTRATO_API.md` y `docs/CONFIGURACION_BANCARIA_QR.md`.
+## Simulación QR integrada
+
+Con la SQLite temporal existente, migraciones aplicadas y 8087 libre, el proveedor ficticio se inicia con:
+
+```powershell
+cd C:\Dev\Mundo-Juguete-integracion\backend
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\sqlite_temporal.ps1 -Accion serve -Puerto 8087 -SimuladorQr
+```
+
+El proveedor usa un estado ficticio local, confirma automáticamente tras consultas de prueba y nunca emite HTTP al banco ni imprime. El cuadro del QR indica que es ficticio y no debe escanearse. El proceso registra ventas e inventario ficticios en la SQLite temporal, y crea trabajos de impresión pendientes sin enviarlos: usar solo datos de demostración. Para el modo local ordinario omitir `-SimuladorQr`. No habilitar este modo en un sitio público o producción. No se ha autorizado ninguna comunicación bancaria real.

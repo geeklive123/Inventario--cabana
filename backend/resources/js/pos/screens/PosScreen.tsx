@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  apiRequest,
   cancelPreparedQrAttempt,
   checkQrAttempt,
   createCashSale,
@@ -131,6 +132,7 @@ interface PosScreenProps {
    * en suites de pruebas aisladas.
    */
   qrCheckoutEnabled?: boolean;
+  qrSimulated?: boolean;
 }
 
 function defaultPresentation(p: BranchCatalogProduct): ProductPresentation | null {
@@ -163,6 +165,7 @@ export function PosScreen({
   onChangeUncertainSale,
   recoveryError,
   qrCheckoutEnabled = false,
+  qrSimulated = false,
 }: PosScreenProps) {
   const isAdmin = user.role === 'admin';
 
@@ -968,10 +971,20 @@ export function PosScreen({
 
   // Solo consulta mientras la cajera espera; ante error se pausa hasta reintento manual.
   useQrPolling(
-    Boolean(qrCheckoutEnabled && qrModalOpen && activeQrAttempt?.status === 'pending' && !activeQrAttempt.communicationError),
+    Boolean(qrCheckoutEnabled && qrModalOpen && !qrCancelling && activeQrAttempt?.status === 'pending' && !activeQrAttempt.communicationError),
     () => { void handleCheckQrStatus(); },
   );
 
+  async function handleCancelBankQr() {
+    if (!activeQrAttempt || activeQrAttempt.status !== 'pending' || qrCancelling || qrChecking) return;
+    const id=activeQrAttempt.publicId; setQrCancelling(true);
+    try {
+      const result=await apiRequest<{status: QrAttemptStatus; issue_code: string | null}>(`/api/qr-attempts/${encodeURIComponent(id)}/cancel-bank`,{method:'POST'});
+      setActiveQrAttempt((prev)=>prev && prev.publicId===id ? {...prev,status:result.status,issueCode:result.issue_code,communicationError:null} : prev);
+    } catch {
+      setActiveQrAttempt((prev)=>prev && prev.publicId===id ? {...prev,status:'unknown',communicationError:'La cancelación es incierta. Consulta el estado antes de cobrar de nuevo.'} : prev);
+    } finally { setQrCancelling(false); }
+  }
   async function handleCancelPreparedQr() {
     if (!activeQrAttempt || activeQrAttempt.status !== 'prepared' || qrCancelling) return;
     const targetId = activeQrAttempt.publicId;
@@ -2427,7 +2440,9 @@ export function PosScreen({
           bankPaymentConfirmed={activeQrAttempt.bankPaymentConfirmed}
           bankReportedPaid={activeQrAttempt.bankReportedPaid}
           saleId={activeQrAttempt.saleId}
+          simulatedBank={qrSimulated}
           onCheckNow={() => void handleCheckQrStatus()}
+          onCancelBank={activeQrAttempt.status === 'pending' ? () => void handleCancelBankQr() : undefined}
           onGenerate={
             activeQrAttempt.status === 'prepared'
               ? () => void handleGenerateQrForAttempt(activeQrAttempt.publicId)

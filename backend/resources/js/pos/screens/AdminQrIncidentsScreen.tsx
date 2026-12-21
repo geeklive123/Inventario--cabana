@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  apiRequest,
   getAdminQrIncidentDetail,
   listAdminQrIncidents,
   listAssignedBranches,
@@ -43,6 +44,7 @@ type LabQrScenario =
   | 'recovered'
   | 'review_paid';
 
+const reconciliationLabels: Record<string,string> = {pending:'Pendiente',late:'Tardío',duplicate:'Duplicado',unassociated:'Sin asociación',mismatch:'Datos no coinciden',registered:'Registrado'};
 function statusBadge(status: string) {
   if (status === 'review') {
     return <span className="mj-badge mj-badge-red">▲ En revisión</span>;
@@ -59,6 +61,11 @@ function statusBadge(status: string) {
 export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
   const allowDesignLab = isLocalQrDesignPreviewEnabled();
 
+  const [reconcileDate, setReconcileDate] = useState('');
+  const [reconcileReason, setReconcileReason] = useState('');
+  const [reconcileItems, setReconcileItems] = useState<Array<{qr_id:string; classification:string; amount:string; currency:string}>>([]);
+  const [reconcileMessage, setReconcileMessage] = useState('');
+  const [reconciling, setReconciling] = useState(false);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
   const [loadingBranches, setLoadingBranches] = useState(true);
@@ -225,6 +232,16 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
     }
   }
 
+  async function reconcileByDate() {
+    if (!selectedBranchId || !reconcileDate || !reconcileReason.trim() || reconciling) return;
+    setReconciling(true); setReconcileMessage('');
+    try {
+      const result=await apiRequest<{id:number; items:Array<{qr_id:string;classification:string;amount:string;currency:string}>}>(
+        `/api/admin/branches/${selectedBranchId}/qr-reconciliations`,{method:'POST',body:{date:reconcileDate,reason:reconcileReason.trim()}});
+      setReconcileItems(result.items); setReconcileMessage(`Consulta registrada #${result.id}. No se modificaron ventas.`);
+    } catch { setReconcileMessage('No se pudo consultar la conciliación. Verifica permisos y el estado del servidor.'); }
+    finally { setReconciling(false); }
+  }
   return (
     <div>
       <div className="mj-page-header">
@@ -252,6 +269,15 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
         </div>
       </div>
 
+      <section className="mj-card mj-form-grid" aria-label="Conciliación por fecha">
+        <h2>Conciliación por fecha</h2>
+        <p>Consulta para revisión administrativa; no registra ventas ni devoluciones.</p>
+        <label className="mj-field">Fecha <input className="mj-input" type="date" value={reconcileDate} onChange={(e)=>setReconcileDate(e.target.value)} /></label>
+        <label className="mj-field">Motivo <input className="mj-input" value={reconcileReason} maxLength={255} onChange={(e)=>setReconcileReason(e.target.value)} /></label>
+        <button className="mj-btn mj-btn-secondary" type="button" onClick={()=>void reconcileByDate()} disabled={reconciling || !selectedBranchId || !reconcileDate || !reconcileReason.trim()}>Consultar pagos por fecha</button>
+        {reconcileMessage && <p role="status">{reconcileMessage}</p>}
+        {reconcileItems.map((item,index)=><p key={`${item.qr_id}-${index}`}>{item.qr_id} · {reconciliationLabels[item.classification] ?? item.classification} · {item.currency} {item.amount}</p>)}
+      </section>
       {/* LABORATORIO VISUAL EXCLUSIVO DE PRUEBAS / PREVIEW LOCAL (?qr_preview=1) */}
       {allowDesignLab && (
         <div className="mj-sim-banner">

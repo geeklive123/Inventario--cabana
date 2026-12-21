@@ -60,11 +60,12 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [user, setUser] = useState<MeResponse | null>(null);
   const [qrCheckoutEnabled, setQrCheckoutEnabled] = useState(false);
+  const [qrSimulated, setQrSimulated] = useState(false);
   useEffect(() => {
     let live = true;
-    setQrCheckoutEnabled(false);
+    setQrCheckoutEnabled(false); setQrSimulated(false);
     if (user) void getPosCapabilities().then((capabilities) => {
-      if (live) setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
+      if (live) { setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true); setQrSimulated(capabilities.qr_simulated === true); }
     }).catch(() => { if (live) setQrCheckoutEnabled(false); });
     return () => { live = false; };
   }, [user?.id]);
@@ -291,6 +292,7 @@ export function App() {
       workstation={workstation}
       hasUncertainPosSale={uncertainPosSale !== null}
     >
+      {qrSimulated && <div role="status" className="mj-card">PRUEBA LOCAL: banco QR simulado. No genera cobros reales ni impresión física.</div>}
       {isForbiddenScreen ? (
         <div className="mj-card mj-empty-state">
           <h3>Acceso restringido a administración (403)</h3>
@@ -327,6 +329,7 @@ export function App() {
               onChangeUncertainSale={setUncertainPosSale}
               recoveryError={recoveryError}
               qrCheckoutEnabled={qrCheckoutEnabled}
+              qrSimulated={qrSimulated}
             />
           )}
 
