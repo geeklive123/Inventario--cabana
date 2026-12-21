@@ -16,6 +16,7 @@ import { FeedbackBanner } from './components/FeedbackBanner';
 import { AdminAssignmentsScreen } from './screens/AdminAssignmentsScreen';
 import { AdminBranchesScreen } from './screens/AdminBranchesScreen';
 import { AdminCatalogImportScreen } from './screens/AdminCatalogImportScreen';
+import { AdminExchangeRatesScreen } from './screens/AdminExchangeRatesScreen';
 import { AdminProductsScreen } from './screens/AdminProductsScreen';
 import { AdminQrIncidentsScreen } from './screens/AdminQrIncidentsScreen';
 import { BankSettingsScreen } from './screens/BankSettingsScreen';
@@ -39,6 +40,8 @@ import { normalizeScreen } from './utils/screens';
 
 const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
+  'admin-exchange-rates',
+  'admin-bulk-prices',
   'admin-catalog-imports',
   'admin-qr-incidents',
   'admin-bank-settings',
@@ -505,6 +508,10 @@ export function App() {
               onConsumeInitialEdit={clearTargetEditProduct}
               onNavigate={handleNavigate}
             />
+          )}
+
+          {activeScreen === 'admin-exchange-rates' && (
+            <AdminExchangeRatesScreen onNavigate={handleNavigate} />
           )}
 
           {activeScreen === 'admin-catalog-imports' && <AdminCatalogImportScreen user={user} />}

@@ -22,6 +22,7 @@ import {
   QrCodeIcon,
   RegisterIcon,
   SidebarCollapseIcon,
+  TagIcon,
   UsersIcon,
 } from './Icons';
 
@@ -101,6 +102,8 @@ const ADMIN_OPERATION_ITEMS: NavItem[] = [
 
 /** Breve descripción de cada sección en la hoja "Más" del móvil. */
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
+  'admin-exchange-rates': 'Tipos de cambio Compra, Público y Mayorista',
+  'admin-bulk-prices': 'Edición masiva e importación Excel de precios USD',
   'admin-catalog-imports': 'Importar y revisar el catálogo',
   'admin-qr-incidents': 'Cobros QR por revisar',
   'admin-bank-settings': 'Conexión y activación de Banco Económico',
@@ -110,6 +113,7 @@ const MORE_HINTS: Partial<Record<AppScreen, string>> = {
 
 const ADMIN_ITEMS: NavItem[] = [
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
+  { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
   {
     screen: 'admin-catalog-imports',
     label: 'Migración de catálogo',
@@ -180,13 +184,13 @@ export function AppShell({
 
   const adminManageNavItems: NavItem[] = user.can_manage_bank_settings
     ? [
-        ...ADMIN_ITEMS.slice(0, 3),
+        ...ADMIN_ITEMS.slice(0, 4),
         {
           screen: 'admin-bank-settings',
           label: 'Configuración · Pagos QR',
           icon: <QrCodeIcon />,
         },
-        ...ADMIN_ITEMS.slice(3),
+        ...ADMIN_ITEMS.slice(4),
       ]
     : ADMIN_ITEMS;
 

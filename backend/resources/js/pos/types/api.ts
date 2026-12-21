@@ -856,6 +856,8 @@ export type AppScreen =
   | 'inventory'
   | 'admin-reports'
   | 'admin-products'
+  | 'admin-exchange-rates'
+  | 'admin-bulk-prices'
   | 'admin-catalog-imports'
   | 'admin-qr-incidents'
   | 'admin-bank-settings'
@@ -878,4 +880,96 @@ export interface RegisterSessionDetailExtended extends RegisterSessionDetail {
   difference_note?: string | null;
   forced_close?: boolean;
   close_reason?: string | null;
+}
+
+// ============================================================================
+// Tipos de cambio comerciales y Precios USD — Importadora Cabana
+// ============================================================================
+
+export type ExchangeRateType = 'purchase' | 'retail' | 'wholesale';
+export type ProductPriceStatus = 'unpriced' | 'incomplete' | 'configured';
+
+export interface ExchangeRateInfo {
+  rate_type: ExchangeRateType;
+  label: string;
+  rate_scaled: number;
+  rate_decimal: string;
+  updated_at: string | null;
+  updated_by_user_id: number | null;
+  updated_by_user_name: string | null;
+  linked_products_count: number;
+}
+
+export interface ExchangeRatesMap {
+  purchase: ExchangeRateInfo;
+  retail: ExchangeRateInfo;
+  wholesale: ExchangeRateInfo;
+}
+
+export interface ExchangeRateHistoryRecord {
+  id: number;
+  batch_id: string | null;
+  rate_type: ExchangeRateType;
+  rate_label: string;
+  previous_rate_scaled: number | null;
+  previous_rate_decimal: string | null;
+  new_rate_scaled: number;
+  new_rate_decimal: string;
+  affected_products_count: number;
+  user_id: number | null;
+  user_name: string;
+  note: string | null;
+  created_at: string | null;
+}
+
+export interface ExchangeRatesOverviewResponse {
+  rates: ExchangeRatesMap;
+  catalog_summary: {
+    total_products: number;
+    usd_linked_products: number;
+    legacy_or_unpriced_products: number;
+  };
+  history: PaginatedResponse<ExchangeRateHistoryRecord>;
+}
+
+export interface ExchangeRatesPayload {
+  purchase_rate: string;
+  retail_rate: string;
+  wholesale_rate: string;
+  note?: string | null;
+}
+
+export interface ExchangeRatePreviewSample {
+  product_id: number;
+  sku: string;
+  name: string;
+  usd_cents: number;
+  previous_bs_cents: number;
+  new_bs_cents: number;
+}
+
+export interface ExchangeRatePreviewItem {
+  rate_type: ExchangeRateType;
+  label: string;
+  changed: boolean;
+  previous_rate_scaled: number;
+  previous_rate_decimal: string;
+  new_rate_scaled: number;
+  new_rate_decimal: string;
+  affected_products_count: number;
+  samples: ExchangeRatePreviewSample[];
+}
+
+export interface ExchangeRatesPreviewResponse {
+  has_changes: boolean;
+  changed_types: ExchangeRateType[];
+  total_distinct_affected_products: number;
+  rates: Record<ExchangeRateType, ExchangeRatePreviewItem>;
+}
+
+export interface UpdateExchangeRatesResponse extends ExchangeRatesOverviewResponse {
+  batch_id: string;
+  updated_types: ExchangeRateType[];
+  affected_by_type: Record<ExchangeRateType, number>;
+  total_distinct_updated_products: number;
 }

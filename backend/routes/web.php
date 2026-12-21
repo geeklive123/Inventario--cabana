@@ -90,6 +90,9 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
         Route::get('/catalog-imports/{import}/rows/{row}', [CatalogImportController::class, 'showRow']);
         Route::put('/catalog-imports/{import}/rows/{row}/stock-proposals/{branch}', [CatalogImportController::class, 'propose']);
         Route::post('/catalog-imports/{import}/confirm', [CatalogImportController::class, 'confirm']);
+        Route::get('/exchange-rates', [\App\Http\Controllers\ExchangeRateController::class, 'show']);
+        Route::post('/exchange-rates/preview', [\App\Http\Controllers\ExchangeRateController::class, 'preview']);
+        Route::put('/exchange-rates', [\App\Http\Controllers\ExchangeRateController::class, 'update']);
         Route::get('/products', [ProductController::class, 'index']);
         Route::get('/products/{product}', [ProductController::class, 'show']);
         Route::post('/products', [ProductController::class, 'create']);

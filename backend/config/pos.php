@@ -18,4 +18,11 @@ return [
     // Inicio de sesión.
     'login_failed_per_minute' => 5,
     'login_ip_per_minute' => 60,
+    // Semilla inicial configurable para la tabla exchange_rates (escala 10^-4 Bs/USD: 122000 = 12.20 Bs/USD).
+    // Una vez inicializada la base de datos, los valores vigentes se leen y modifican exclusivamente desde BD.
+    'initial_exchange_rates_scaled' => [
+        'purchase' => (int) env('POS_INITIAL_FX_PURCHASE_SCALED', 122000),
+        'retail' => (int) env('POS_INITIAL_FX_RETAIL_SCALED', 136000),
+        'wholesale' => (int) env('POS_INITIAL_FX_WHOLESALE_SCALED', 124000),
+    ],
 ];

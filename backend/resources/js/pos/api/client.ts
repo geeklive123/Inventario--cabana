@@ -30,6 +30,9 @@ import type {
   CreateSalePayload,
   CreateSaleResponse,
   CreateUserPayload,
+  ExchangeRatesOverviewResponse,
+  ExchangeRatesPayload,
+  ExchangeRatesPreviewResponse,
   IdempotentResult,
   ImportReviewFilter,
   ImportRowClassification,
@@ -60,6 +63,7 @@ import type {
   StageCatalogImportResponse,
   StockMode,
   StockModeChangeRecord,
+  UpdateExchangeRatesResponse,
   UpdateUserPayload,
   UploadProductImageResponse,
 } from '../types/api';
@@ -1144,4 +1148,39 @@ export function closeRegisterSessionWithNote(
     `/api/register-sessions/${sessionId}/close`,
     { method: 'POST', idempotencyKey, body },
   );
+}
+
+// ============================================================================
+// Tipos de cambio comerciales — Administración (Importadora Cabana)
+// ============================================================================
+
+export function getAdminExchangeRates(
+  page = 1,
+  perPage = 15,
+): Promise<ExchangeRatesOverviewResponse> {
+  return apiRequest<ExchangeRatesOverviewResponse>(
+    `/api/admin/exchange-rates?page=${page}&per_page=${perPage}`,
+  );
+}
+
+export function previewAdminExchangeRates(
+  payload: ExchangeRatesPayload,
+): Promise<ExchangeRatesPreviewResponse> {
+  return apiRequest<ExchangeRatesPreviewResponse>('/api/admin/exchange-rates/preview', {
+    method: 'POST',
+    body: {
+      purchase_rate: payload.purchase_rate,
+      retail_rate: payload.retail_rate,
+      wholesale_rate: payload.wholesale_rate,
+    },
+  });
+}
+
+export function updateAdminExchangeRates(
+  payload: ExchangeRatesPayload,
+): Promise<UpdateExchangeRatesResponse> {
+  return apiRequest<UpdateExchangeRatesResponse>('/api/admin/exchange-rates', {
+    method: 'PUT',
+    body: payload,
+  });
 }
