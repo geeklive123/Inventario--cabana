@@ -689,3 +689,11 @@ body {
     transition: none;
   }
 }
+
+/* Con el menú flotante el contenido es más angosto: la lista de incidencias QR y su detalle
+   van uno debajo del otro hasta que hay espacio real para ambos. */
+@media (max-width: 1600px) {
+  .mj-qr-admin-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

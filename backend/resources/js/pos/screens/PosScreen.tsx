@@ -1943,12 +1943,13 @@ export function PosScreen({
                     <table className="mj-table mj-table-compact mj-cart-table">
                       <thead>
                         <tr>
-                          <th>SKU</th>
                           <th>Producto</th>
                           <th>Cantidad</th>
-                          <th>Precio aplicado</th>
+                          <th>Precio</th>
                           <th style={{ textAlign: 'right' }}>Subtotal</th>
-                          <th style={{ textAlign: 'right' }}>Acción</th>
+                          <th>
+                            <span className="mj-sr-only">Acción</span>
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1980,21 +1981,6 @@ export function PosScreen({
 
                             return (
                               <tr key={row.rowId}>
-                                <td>
-                                  <span className="mj-sku-pill">{row.sku}</span>
-                                  {row.factoryCode && row.factoryCode !== row.sku && (
-                                    <div
-                                      style={{
-                                        fontSize: 11,
-                                        color: 'var(--mj-ink-muted)',
-                                        marginTop: 2,
-                                      }}
-                                    >
-                                      Fáb: {row.factoryCode}
-                                    </div>
-                                  )}
-                                </td>
-
                                 <td>
                                   <div className="mj-pos-product-cell">
                                     {row.imageUrl && !brokenImageUrls[row.imageUrl] ? (
@@ -2033,8 +2019,16 @@ export function PosScreen({
                                       </span>
                                     )}
                                     <div style={{ minWidth: 0 }}>
-                                      <div style={{ fontWeight: 700, color: 'var(--mj-ink)' }}>
+                                      <div className="mj-cart-name">
                                         {quoteLine?.name ?? row.name}
+                                      </div>
+                                      <div className="mj-cart-codes">
+                                        <span className="mj-sku-pill">{row.sku}</span>
+                                        {row.factoryCode && row.factoryCode !== row.sku && (
+                                          <span className="mj-cart-factory">
+                                            Fáb: {row.factoryCode}
+                                          </span>
+                                        )}
                                       </div>
                                   <div
                                     style={{
@@ -2201,15 +2195,16 @@ export function PosScreen({
                                     : '—'}
                                 </td>
 
-                                <td style={{ textAlign: 'right' }}>
+                                <td className="mj-cart-remove-cell">
                                   <button
                                     type="button"
-                                    className="mj-btn mj-btn-ghost mj-btn-sm"
+                                    className="mj-btn mj-btn-ghost mj-btn-sm mj-cart-remove"
+                                    title={`Quitar ${quoteLine?.name ?? row.name}`}
                                     onClick={() => updateRowQuantity(row.rowId, 0)}
                                     disabled={saleUncertain || selling || hasActiveQrLock}
                                   >
-                                    <TrashIcon size={15} />
-                                    <span>Quitar</span>
+                                    <TrashIcon size={16} />
+                                    <span className="mj-cart-remove-label">Quitar</span>
                                   </button>
                                 </td>
                               </tr>

@@ -57,6 +57,7 @@ const STATUS_LABELS: Record<string, string> = {
 
 const EVENT_LABELS: Record<string, string> = {
   created: 'Intento creado',
+  transition: 'Cambio de estado',
   generation_claimed: 'Generación iniciada',
   generation_result: 'QR generado',
   generation_uncertain: 'Generación sin respuesta',
@@ -115,6 +116,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
   // Administración usa la sucursal activa del menú.
   const branchScope = useAdminBranch();
   const scopedBranchId = branchScope?.branchId ?? null;
+  const detailPanelRef = useRef<HTMLDivElement>(null);
   const scopedBranchRef = useRef(scopedBranchId);
   scopedBranchRef.current = scopedBranchId;
 
@@ -216,6 +218,16 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
     setSelectedDetail(SIMULATED_QR_INCIDENT_DETAILS.qri_sim_review_stock_01);
   }
 
+  // Con la lista y el detalle apilados, «Revisar» lleva al detalle para que no quede fuera de vista.
+  function revealDetail() {
+    const panel = detailPanelRef.current;
+    if (!panel || typeof panel.scrollIntoView !== 'function') return;
+    const rect = panel.getBoundingClientRect();
+    if (rect.top > window.innerHeight * 0.6) {
+      panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
   async function handleInspectIncident(publicId: string) {
     setDetailError(null);
     setSuccessMsg(null);
@@ -223,7 +235,10 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
 
     if (usingSimulatedIncidents && allowDesignLab) {
       const sim = SIMULATED_QR_INCIDENT_DETAILS[publicId];
-      if (sim) setSelectedDetail(sim);
+      if (sim) {
+        setSelectedDetail(sim);
+        requestAnimationFrame(revealDetail);
+      }
       return;
     }
 
@@ -231,6 +246,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
     try {
       const detail = await getAdminQrIncidentDetail(publicId);
       setSelectedDetail(detail);
+      requestAnimationFrame(revealDetail);
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
@@ -570,7 +586,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
             </div>
 
             {/* PANEL DE DETALLE, EVIDENCIA BANCARIA, EVENTOS Y REINTENTO AUDITADO */}
-            <div className="mj-card" style={{ marginBottom: 0 }}>
+            <div className="mj-card" style={{ marginBottom: 0 }} ref={detailPanelRef}>
               {!selectedDetail ? (
                 <div className="mj-empty-state" style={{ padding: '32px 16px' }}>
                   <QrCodeIcon size={28} />
