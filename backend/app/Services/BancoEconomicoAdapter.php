@@ -23,7 +23,7 @@ class BancoEconomicoAdapter implements QrBankAdapter {
     }
     private function ready(): void {
         $testingAllowed=app()->environment('testing') && config('baneco.enabled');
-        $realAllowed=app(QrRuntimeGate::class)->isRealQrActive();
+        $realAllowed=app(QrRuntimeGate::class)->isRealQrResolutionAllowed();
         if (!$testingAllowed && !$realAllowed) throw new QrBankException('bank_disabled');
         $url=(string)$this->setting('base_url');
         if (!str_starts_with($url,'https://') || parse_url($url,PHP_URL_USER) || parse_url($url,PHP_URL_PASS)) throw new QrBankException('invalid_bank_url');
@@ -91,6 +91,8 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         return $data;
     }
     public function generate(QrPaymentAttempt $attempt): array {
+        $testingAllowed=app()->environment('testing') && config('baneco.enabled');
+        if (!$testingAllowed && !app(QrRuntimeGate::class)->isRealQrActive()) throw new QrBankException('bank_disabled');
         $this->ready();
         if (!$attempt->expires_at) throw new QrBankException('missing_expiry');
         $account=$this->encryptForBank((string)$this->setting('account_credit'));

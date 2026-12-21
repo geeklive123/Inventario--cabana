@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 class QrManualReconciliation {
     public function __construct(private readonly BancoEconomicoAdapter $bank) {}
     public function run(int $user,int $branch,string $date,string $reason): array {
-        abort_unless((app()->environment('testing') && config('baneco.enabled')) || app(QrRuntimeGate::class)->isRealQrActive(),503,'La integración bancaria está deshabilitada.');
+        abort_unless((app()->environment('testing') && config('baneco.enabled')) || app(QrRuntimeGate::class)->isRealQrResolutionAllowed(),503,'La integración bancaria está deshabilitada.');
         abort_unless(DB::table('users')->where('id',$user)->where('role','admin')->where('active',true)->exists(),403);
         abort_unless(DB::table('branch_user')->where('user_id',$user)->where('branch_id',$branch)->exists(),403);
         // paidQR es de cuenta, no de sucursal. Exigir acceso a todas evita filtrar pagos de otra sucursal.

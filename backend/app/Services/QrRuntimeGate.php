@@ -41,10 +41,34 @@ class QrRuntimeGate {
         }
     }
 
+    /**
+     * Permite consultar, cancelar, finalizar y conciliar intentos QR ya emitidos
+     * incluso después de deshabilitar nuevos cobros QR (enabled = false), siempre que
+     * la configuración bancaria validada y el entorno autorizado sigan vigentes.
+     */
+    public function isRealQrResolutionAllowed(): bool {
+        if (!$this->isRealPilotAuthorized()) return false;
+        try {
+            $setting = BankSetting::find(1);
+            return $setting !== null
+                && $setting->validation_status === 'success'
+                && in_array($setting->environment, ['production', 'certification'], true);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     public function isPosQrEnabled(): bool {
         if (app()->environment('testing')) {
             return (bool) config('baneco.enabled') && (bool) config('baneco.pos_enabled');
         }
         return $this->isRealQrActive();
+    }
+
+    public function isPosQrResolutionEnabled(): bool {
+        if (app()->environment('testing')) {
+            return (bool) config('baneco.enabled');
+        }
+        return $this->isRealQrResolutionAllowed();
     }
 }

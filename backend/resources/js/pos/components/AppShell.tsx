@@ -33,6 +33,7 @@ interface AppShellProps {
   workstation: SelectedWorkstation | null;
   hasUncertainPosSale?: boolean;
   qrCheckoutEnabled?: boolean;
+  qrReconciliationEnabled?: boolean;
   children: React.ReactNode;
 }
 
@@ -141,6 +142,7 @@ export function AppShell({
   workstation,
   hasUncertainPosSale = false,
   qrCheckoutEnabled = false,
+  qrReconciliationEnabled = false,
   children,
 }: AppShellProps) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -158,7 +160,7 @@ export function AppShell({
 
   const isAdmin = user.role === 'admin';
 
-  const cashierNavItems: NavItem[] = qrCheckoutEnabled
+  const cashierNavItems: NavItem[] = qrCheckoutEnabled || qrReconciliationEnabled
     ? [
         { screen: 'pos', label: 'Vender', icon: <CartIcon /> },
         { screen: 'qr-payments', label: 'Pagos QR de caja', icon: <QrCodeIcon /> },

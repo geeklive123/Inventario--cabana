@@ -1075,7 +1075,11 @@ export function retryAdminQrIncident(
   );
 }
 
-export function getPosCapabilities(): Promise<{ qr_checkout_enabled: boolean; qr_simulated?: boolean }> {
+export function getPosCapabilities(): Promise<{
+  qr_checkout_enabled: boolean;
+  qr_reconciliation_enabled?: boolean;
+  qr_simulated?: boolean;
+}> {
   return apiRequest('/api/pos-capabilities');
 }
 

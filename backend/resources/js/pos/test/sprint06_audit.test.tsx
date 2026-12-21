@@ -301,6 +301,9 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     fireEvent.change(screen.getByLabelText('Efectivo recibido'), {
       target: { value: '20.00' },
     });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Cobrar Bs\./ })).not.toBeDisabled();
+    });
     fireEvent.click(screen.getByRole('button', { name: /^Cobrar Bs\./ }));
 
     await waitFor(() => {
@@ -388,6 +391,9 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     });
     fireEvent.change(screen.getByLabelText('Efectivo recibido'), {
       target: { value: '20.00' },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Cobrar Bs\./ })).not.toBeDisabled();
     });
     fireEvent.click(screen.getByRole('button', { name: /^Cobrar Bs\./ }));
     await waitFor(() => {

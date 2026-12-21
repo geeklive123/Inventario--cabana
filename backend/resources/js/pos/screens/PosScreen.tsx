@@ -147,6 +147,7 @@ interface PosScreenProps {
    * en suites de pruebas aisladas.
    */
   qrCheckoutEnabled?: boolean;
+  qrReconciliationEnabled?: boolean;
   qrSimulated?: boolean;
 }
 
@@ -263,8 +264,10 @@ export function PosScreen({
   onChangeUncertainSale,
   recoveryError,
   qrCheckoutEnabled = false,
+  qrReconciliationEnabled = false,
   qrSimulated = false,
 }: PosScreenProps) {
+  const canResolvePendingQr = qrCheckoutEnabled || qrReconciliationEnabled;
   const isAdmin = user.role === 'admin';
 
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -369,7 +372,7 @@ export function PosScreen({
   const [activeQrAttempt, setActiveQrAttempt] = useState<ActiveQrAttemptState | null>(null);
   const [qrRecoveryError, setQrRecoveryError] = useState<string | null>(null);
   const [qrRecoveryLoading, setQrRecoveryLoading] = useState(false);
-  const qrRecoveryBlocked = qrCheckoutEnabled && (qrRecoveryLoading || qrRecoveryError !== null);
+  const qrRecoveryBlocked = canResolvePendingQr && (qrRecoveryLoading || qrRecoveryError !== null);
   const [qrRecoveryRetrySeq, setQrRecoveryRetrySeq] = useState(0);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [qrGenerating, setQrGenerating] = useState(false);
@@ -596,9 +599,9 @@ export function PosScreen({
     }
   }, [cart, hasActiveQrLock, refreshServerQuote, saleUncertain, selectedBranchId]);
 
-  // Recuperar automáticamente cualquier intento QR pendiente de la sesión activa (cuando el cobro QR está habilitado)
+  // Recuperar automáticamente cualquier intento QR pendiente de la sesión activa (incluso si se deshabilitó emitir nuevos QR)
   useEffect(() => {
-    if (!qrCheckoutEnabled || !currentSession) {
+    if (!canResolvePendingQr || !currentSession) {
       setQrRecoveryError(null);
       setQrRecoveryLoading(false);
       return;
@@ -666,7 +669,7 @@ export function PosScreen({
     return () => {
       cancelled = true;
     };
-  }, [currentSession, qrCheckoutEnabled, qrRecoveryRetrySeq]);
+  }, [canResolvePendingQr, currentSession, qrRecoveryRetrySeq]);
 
   // Si se edita el precio o nombre de un producto en otra pestaña y se regresa al POS, recotizar automáticamente
   useEffect(() => {
@@ -822,7 +825,6 @@ export function PosScreen({
     }
 
     const rowId = `${product.sku}::${pres}`;
-    let clearedDiscountNames: string[] = [];
     setCart((prev) => {
       const existing = prev.find((r) => r.rowId === rowId);
       const rawNext = existing
@@ -852,14 +854,16 @@ export function PosScreen({
             },
           ];
       const normalized = normalizeWholesaleDiscounts(rawNext);
-      clearedDiscountNames = normalized.clearedNames;
+      if (normalized.clearedNames.length > 0) {
+        const names = normalized.clearedNames.join(', ');
+        queueMicrotask(() => {
+          setSkuInfo(
+            `Al llegar a 3+ unidades en «${names}» se aplica Precio Mayorista (no acumulable con el 10% individual).`,
+          );
+        });
+      }
       return normalized.rows;
     });
-    if (clearedDiscountNames.length > 0) {
-      setSkuInfo(
-        `Al llegar a 3+ unidades en «${clearedDiscountNames.join(', ')}» se aplica Precio Mayorista (no acumulable con el 10% individual).`,
-      );
-    }
     skuInputRef.current?.focus();
   }
 
@@ -1000,24 +1004,24 @@ export function PosScreen({
       return;
     }
     const clamped = Math.min(MAX_QTY, Math.trunc(nextQuantity));
-    let clearedDiscountNames: string[] = [];
     setCart((prev) => {
       const rawNext = prev.map((r) => (r.rowId === rowId ? { ...r, quantity: clamped } : r));
       const normalized = normalizeWholesaleDiscounts(rawNext);
-      clearedDiscountNames = normalized.clearedNames;
+      if (normalized.clearedNames.length > 0) {
+        const names = normalized.clearedNames.join(', ');
+        queueMicrotask(() => {
+          setSkuInfo(
+            `Al llegar a 3+ unidades en «${names}» se aplica Precio Mayorista (no acumulable con el 10% individual).`,
+          );
+        });
+      }
       return normalized.rows;
     });
-    if (clearedDiscountNames.length > 0) {
-      setSkuInfo(
-        `Al llegar a 3+ unidades en «${clearedDiscountNames.join(', ')}» se aplica Precio Mayorista (no acumulable con el 10% individual).`,
-      );
-    }
   }
 
   function updateRowPresentation(row: PosCartRow, nextPres: ProductPresentation) {
     if (saleUncertain || selling || hasActiveQrLock || row.presentation === nextPres) return;
     const targetRowId = `${row.sku}::${nextPres}`;
-    let clearedDiscountNames: string[] = [];
     setCart((prev) => {
       const duplicate = prev.find((r) => r.rowId === targetRowId);
       const rawNext = duplicate
@@ -1032,14 +1036,16 @@ export function PosScreen({
             r.rowId === row.rowId ? { ...r, rowId: targetRowId, presentation: nextPres } : r,
           );
       const normalized = normalizeWholesaleDiscounts(rawNext);
-      clearedDiscountNames = normalized.clearedNames;
+      if (normalized.clearedNames.length > 0) {
+        const names = normalized.clearedNames.join(', ');
+        queueMicrotask(() => {
+          setSkuInfo(
+            `Al llegar a 3+ unidades en «${names}» se aplica Precio Mayorista (no acumulable con el 10% individual).`,
+          );
+        });
+      }
       return normalized.rows;
     });
-    if (clearedDiscountNames.length > 0) {
-      setSkuInfo(
-        `Al llegar a 3+ unidades en «${clearedDiscountNames.join(', ')}» se aplica Precio Mayorista (no acumulable con el 10% individual).`,
-      );
-    }
   }
 
   function toggleRowDiscount(row: PosCartRow) {
@@ -1148,11 +1154,11 @@ export function PosScreen({
   }
 
   async function handleStartQrCheckout(cashAmountCents = 0) {
-    if (!qrCheckoutEnabled || !activeBranch || selling || saleUncertain) return;
     if (activeQrAttempt && hasActiveQrLock) {
       setQrModalOpen(true);
       return;
     }
+    if (!qrCheckoutEnabled || !activeBranch || selling || saleUncertain) return;
     if (qrRecoveryLoading || qrRecoveryError) return;
     if (!currentSession) {
       setSaleError('Debes tener una sesión de caja abierta para iniciar un cobro QR.');
@@ -1304,7 +1310,7 @@ export function PosScreen({
 
   // Solo consulta mientras la cajera espera; ante error se pausa hasta reintento manual.
   useQrPolling(
-    Boolean(qrCheckoutEnabled && qrModalOpen && !qrCancelling && activeQrAttempt?.status === 'pending' && !activeQrAttempt.communicationError),
+    Boolean(canResolvePendingQr && qrModalOpen && !qrCancelling && activeQrAttempt?.status === 'pending' && !activeQrAttempt.communicationError),
     () => { void handleCheckQrStatus(); },
     6500,
   );
@@ -1725,7 +1731,7 @@ export function PosScreen({
               <span>Abrir caja</span>
             </button>
           )}
-          {qrCheckoutEnabled && (
+          {canResolvePendingQr && (
             <button
               type="button"
               className="mj-btn mj-btn-secondary mj-btn-sm"
@@ -2719,7 +2725,7 @@ export function PosScreen({
                 </div>
               </div>
 
-              {qrCheckoutEnabled && qrRecoveryError && !hasActiveQrLock && (
+              {canResolvePendingQr && qrRecoveryError && !hasActiveQrLock && (
                 <div className="mj-qr-locked-banner" role="alert">
                   <div style={{ fontWeight: 800, marginBottom: 4 }}>
                     Verificación de cobros QR pendientes requerida

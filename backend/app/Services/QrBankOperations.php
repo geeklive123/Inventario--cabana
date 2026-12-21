@@ -9,8 +9,11 @@ use Illuminate\Support\Facades\Cache;
 class QrBankOperations {
     public function __construct(private readonly QrAttemptService $attempts,private readonly BancoEconomicoAdapter $bank,private readonly QrReferenceVerifier $references,private readonly QrSaleFinalizer $finalizer) {}
 
-    private function enabled(): void {
-        abort_unless((app()->environment('testing') && config('baneco.enabled')) || app(QrRuntimeGate::class)->isRealQrActive(),503,'La integración bancaria está deshabilitada.');
+    private function newCheckoutEnabled(): void {
+        abort_unless((app()->environment('testing') && config('baneco.enabled')) || app(QrRuntimeGate::class)->isRealQrActive(),503,'La emisión de nuevos cobros QR está deshabilitada.');
+    }
+    private function resolutionEnabled(): void {
+        abort_unless((app()->environment('testing') && config('baneco.enabled')) || app(QrRuntimeGate::class)->isRealQrResolutionAllowed(),503,'La integración bancaria está deshabilitada.');
     }
     private function owner(int $user,string $id): QrPaymentAttempt {
         $attempt=$this->attempts->getForUser($user,$id);
@@ -21,7 +24,7 @@ class QrBankOperations {
         QrAttemptEvent::create(['qr_payment_attempt_id'=>$a->id,'user_id'=>$user,'event'=>$event,'from_status'=>$from,'to_status'=>$a->status,'reason'=>$reason,'created_at'=>now()]);
     }
     public function generate(int $user,string $id): QrPaymentAttempt {
-        $this->enabled(); $candidate=$this->owner($user,$id);
+        $this->newCheckoutEnabled(); $candidate=$this->owner($user,$id);
         $claimed=DB::transaction(function () use ($candidate,$user) {
             $session=DB::table('register_sessions')->where('id',$candidate->register_session_id)->lockForUpdate()->first();
             $a=QrPaymentAttempt::whereKey($candidate->id)->lockForUpdate()->firstOrFail();
@@ -76,7 +79,7 @@ class QrBankOperations {
     }
     /** Consulta antes y después de anular; cualquier resultado incierto conserva la caja bloqueada. */
     public function cancelBank(int $user,string $id): QrPaymentAttempt {
-        $this->enabled(); $candidate=$this->owner($user,$id);
+        $this->resolutionEnabled(); $candidate=$this->owner($user,$id);
         $lock=Cache::lock('cabana:qr:check:'.$candidate->id,120);
         abort_unless($lock->get(),409,'Existe una operación bancaria en curso.');
         try {
@@ -117,7 +120,7 @@ class QrBankOperations {
         } finally { $lock->release(); }
     }
     public function check(int $user,string $id): QrPaymentAttempt {
-        $this->enabled(); $candidate=$this->owner($user,$id);
+        $this->resolutionEnabled(); $candidate=$this->owner($user,$id);
         $lock=Cache::lock('cabana:qr:check:'.$candidate->id,120);
         if (!$lock->get()) return $candidate->refresh();
         try {
@@ -148,7 +151,7 @@ class QrBankOperations {
         }
         $candidate->refresh();
         $late=$candidate->expires_at && $candidate->expires_at->isPast();
-        $correlated=($result['status'] ?? null)==='paid' && (app()->environment('testing') || app(QrRuntimeGate::class)->isRealQrActive()) && $candidate->expires_at && !$late && $this->references->verify($candidate,$result);
+        $correlated=($result['status'] ?? null)==='paid' && (app()->environment('testing') || app(QrRuntimeGate::class)->isRealQrResolutionAllowed()) && $candidate->expires_at && !$late && $this->references->verify($candidate,$result);
         try { $observed=DB::transaction(function () use ($candidate,$user,$result,$correlated,$late) {
             $a=QrPaymentAttempt::whereKey($candidate->id)->lockForUpdate()->firstOrFail(); $from=$a->status;
             if (!in_array($from,['pending','unknown'],true)) return $a;

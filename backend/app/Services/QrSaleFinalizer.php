@@ -11,7 +11,7 @@ class QrSaleFinalizer {
 
     public function finalize(int $attemptId,?int $actorId=null): QrPaymentAttempt {
         // La correlación comercial real sigue sin garantías: nunca vender fuera de pruebas.
-        if (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrActive()) throw new \LogicException('La finalización QR real permanece bloqueada.');
+        if (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrResolutionAllowed()) throw new \LogicException('La finalización QR real permanece bloqueada.');
         try {
             return DB::transaction(function () use ($attemptId,$actorId) {
                 $candidate=QrPaymentAttempt::findOrFail($attemptId);

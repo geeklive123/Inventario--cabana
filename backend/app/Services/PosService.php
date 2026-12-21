@@ -115,8 +115,8 @@ class PosService {
             if (DB::transactionLevel()===0
                 || !in_array($method,['cash','qr','mixed'],true)
                 || ($method==='cash' && ($received===null || $attemptId!==null))
-                || ($method==='qr' && ($received!==null || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrActive())))
-                || ($method==='mixed' && ($received===null || $received<1 || $received>=$total || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrActive())))) {
+                || ($method==='qr' && ($received!==null || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrResolutionAllowed())))
+                || ($method==='mixed' && ($received===null || $received<1 || $received>=$total || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrResolutionAllowed())))) {
                 $this->fail('Operación de venta inválida.');
             }
             if (in_array($method,['qr','mixed'],true)) {

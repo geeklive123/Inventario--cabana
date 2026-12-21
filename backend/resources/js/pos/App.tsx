@@ -69,36 +69,45 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [user, setUser] = useState<MeResponse | null>(null);
   const [qrCheckoutEnabled, setQrCheckoutEnabled] = useState(false);
+  const [qrReconciliationEnabled, setQrReconciliationEnabled] = useState(false);
   const [qrSimulated, setQrSimulated] = useState(false);
   const refreshPosCapabilities = useCallback(() => {
     if (!user) {
       setQrCheckoutEnabled(false);
+      setQrReconciliationEnabled(false);
       setQrSimulated(false);
       return;
     }
     void getPosCapabilities()
       .then((capabilities) => {
         setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
+        setQrReconciliationEnabled(capabilities.qr_reconciliation_enabled === true);
         setQrSimulated(capabilities.qr_simulated === true);
       })
       .catch(() => {
         setQrCheckoutEnabled(false);
+        setQrReconciliationEnabled(false);
       });
   }, [user]);
   useEffect(() => {
     let live = true;
     setQrCheckoutEnabled(false);
+    setQrReconciliationEnabled(false);
     setQrSimulated(false);
     if (user) {
       void getPosCapabilities()
         .then((capabilities) => {
           if (live) {
             setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
+            setQrReconciliationEnabled(capabilities.qr_reconciliation_enabled === true);
             setQrSimulated(capabilities.qr_simulated === true);
           }
         })
         .catch(() => {
-          if (live) setQrCheckoutEnabled(false);
+          if (live) {
+            setQrCheckoutEnabled(false);
+            setQrReconciliationEnabled(false);
+          }
         });
     }
     return () => {
@@ -402,6 +411,7 @@ export function App() {
       workstation={workstation}
       hasUncertainPosSale={uncertainPosSale !== null}
       qrCheckoutEnabled={qrCheckoutEnabled}
+      qrReconciliationEnabled={qrReconciliationEnabled}
     >
       {qrSimulated && <div role="status" className="mj-card">PRUEBA LOCAL: banco QR simulado. No genera cobros reales ni impresión física.</div>}
       {isForbiddenScreen ? (
@@ -438,6 +448,7 @@ export function App() {
                 onChangeUncertainSale={setUncertainPosSale}
                 recoveryError={recoveryError}
                 qrCheckoutEnabled={qrCheckoutEnabled}
+                qrReconciliationEnabled={qrReconciliationEnabled}
                 qrSimulated={qrSimulated}
               />
             ) : (
@@ -454,6 +465,7 @@ export function App() {
               user={user}
               workstation={workstation}
               qrCheckoutEnabled={qrCheckoutEnabled}
+              qrReconciliationEnabled={qrReconciliationEnabled}
               onNavigate={handleNavigate}
             />
           )}

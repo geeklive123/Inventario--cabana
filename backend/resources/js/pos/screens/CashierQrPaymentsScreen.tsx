@@ -36,6 +36,7 @@ interface CashierQrPaymentsScreenProps {
   user: MeResponse;
   workstation: SelectedWorkstation | null;
   qrCheckoutEnabled?: boolean;
+  qrReconciliationEnabled?: boolean;
   onNavigate: (screen: AppScreen) => void;
 }
 
@@ -66,8 +67,10 @@ export function CashierQrPaymentsScreen({
   user,
   workstation,
   qrCheckoutEnabled = false,
+  qrReconciliationEnabled = false,
   onNavigate,
 }: CashierQrPaymentsScreenProps) {
+  const canVerifyExistingQr = qrCheckoutEnabled || qrReconciliationEnabled;
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(
     workstation?.branchId ?? null,
@@ -182,7 +185,7 @@ export function CashierQrPaymentsScreen({
   }, [loadBranchContext, workstation?.branchId, workstation?.sessionId]);
 
   async function handleVerifyAttemptNow(attempt: QrAttemptRecord) {
-    if (!qrCheckoutEnabled || checkingId) return;
+    if (!canVerifyExistingQr || checkingId) return;
     setCheckingId(attempt.public_id);
     setErrorMsg(null);
     setInfoMsg(null);
@@ -740,7 +743,7 @@ export function CashierQrPaymentsScreen({
                           }}
                         >
                           {(item.status === 'pending' || item.status === 'unknown') &&
-                            qrCheckoutEnabled && (
+                            canVerifyExistingQr && (
                               <button
                                 type="button"
                                 className="mj-btn mj-btn-primary mj-btn-sm"
@@ -753,7 +756,7 @@ export function CashierQrPaymentsScreen({
                               </button>
                             )}
 
-                          {item.status === 'pending' && qrCheckoutEnabled && (
+                          {item.status === 'pending' && canVerifyExistingQr && (
                             <button
                               type="button"
                               className="mj-btn mj-btn-secondary mj-btn-sm"
