@@ -40,7 +40,14 @@ class AdminController extends Controller {
             'password'=>Hash::make($data['password']),'active'=>true,'created_at'=>now(),'updated_at'=>now()]);
         return response()->json($this->userData($id),201);
     }
+    /** La cuenta con acceso a la configuración bancaria solo la toca ella misma u otra cuenta bancaria. */
+    private function protectBankAdmin(Request $request, int $user): void {
+        if ((int)$request->user()->id === $user) return;
+        $flag=(bool)DB::table('users')->where('id',$user)->value('can_manage_bank_settings');
+        abort_if($flag && !$request->user()->can_manage_bank_settings,403,'Solo un administrador bancario puede modificar esta cuenta.');
+    }
     public function updateUser(Request $request, int $user) {
+        $this->protectBankAdmin($request,$user);
         $current=DB::table('users')->where('id',$user)->value('email');
         abort_unless($current !== null,404);
         if (is_string($request->input('email'))) {
@@ -66,6 +73,7 @@ class AdminController extends Controller {
         return response()->json($this->userData($user));
     }
     public function assignBranches(Request $request, int $user) {
+        $this->protectBankAdmin($request,$user);
         abort_unless(DB::table('users')->where('id',$user)->exists(),404);
         $data=$request->validate(['branch_ids'=>'present|array','branch_ids.*'=>'required|integer|distinct|exists:branches,id']);
         $branchIds=array_map('intval',$data['branch_ids']);
@@ -136,6 +144,7 @@ class AdminController extends Controller {
         DB::table($table)->where('user_id',$user)->when($keep !== null,fn($q)=>$q->where('id','!=',$keep))->delete();
     }
     public function resetPassword(Request $request, int $user) {
+        $this->protectBankAdmin($request,$user);
         abort_unless(DB::table('users')->where('id',$user)->exists(),404);
         $data=$request->validate(['password'=>self::passwordRules()]);
         DB::table('users')->where('id',$user)->update(['password'=>Hash::make($data['password']),'remember_token'=>null,'updated_at'=>now()]);

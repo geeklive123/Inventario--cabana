@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 
 class QrIncidentController extends Controller {
     public function reconcile(Request $request,\App\Services\QrManualReconciliation $service,int $branch) {
-        $data=$request->validate(['date'=>'required|date_format:Y-m-d','reason'=>'required|string|max:255']);
+        $data=$request->validate(['date'=>'required|date_format:Y-m-d','reason'=>['required','string','max:255',\App\Support\TextInput::plain()]]);
         abort_unless(trim($data['reason'])!=='',422);
         return response()->json($service->run((int)$request->user()->id,$branch,str_replace('-','',$data['date']),$data['reason']));
     }
@@ -25,7 +25,7 @@ class QrIncidentController extends Controller {
             'events'=>$a->events()->orderBy('id')->paginate(25)]);
     }
     public function retry(Request $request,QrAttemptService $attempts,QrSaleFinalizer $finalizer,string $id) {
-        $data=$request->validate(['reason'=>'required|string|max:255']);
+        $data=$request->validate(['reason'=>['required','string','max:255',\App\Support\TextInput::plain()]]);
         abort_unless(trim($data['reason'])!=='',422);
         $a=$attempts->getForUser((int)$request->user()->id,$id);
         abort_unless(app()->environment('testing'),503,'La finalización QR real permanece bloqueada.');

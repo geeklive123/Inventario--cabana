@@ -86,7 +86,7 @@ class CatalogImportController extends Controller {
         abort_unless(DB::table('branches')->where('id',$branch)->exists(),404);
         $data=$request->validate(['quantity_units'=>['present','nullable',function ($attribute,$value,$fail) {
             if (!is_int($value) || $value<0 || $value>4294967295) $fail('Debe ser un entero JSON no negativo o null.');
-        }], 'note'=>'required|string|max:255','mode'=>'prohibited','approved'=>'prohibited']);
+        }], 'note'=>['required','string','max:255',\App\Support\TextInput::plain()],'mode'=>'prohibited','approved'=>'prohibited']);
         $result=DB::transaction(function () use ($request,$import,$row,$branch,$data) {
             $source=DB::table('catalog_import_rows')->where('catalog_import_id',$import)->where('id',$row)->lockForUpdate()->first();
             abort_unless($source,404);

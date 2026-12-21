@@ -10,7 +10,7 @@ abstract class TestCase extends BaseTestCase
     // Los casos de idempotencia y de ausencia de clave usan json() directamente.
     public function postJson($uri, array $data = [], array $headers = [], $options = 0)
     {
-        if (preg_match('~^/api/(sales|register-sessions(?:/[^/]+/(?:close|movements))?|branches/[^/]+/stocks/[^/]+/movements|admin/register-sessions/[^/]+/force-close)$~',(string)$uri)
+        if (preg_match('~^/api/(sales|register-sessions(?:/[^/]+/(?:close|movements))?|branches/[^/]+/stocks/[^/]+/movements|admin/branches/[^/]+/receipts|admin/register-sessions/[^/]+/force-close)$~',(string)$uri)
             && !array_key_exists('Idempotency-Key',$headers)) {
             $headers['Idempotency-Key']=(string) \Illuminate\Support\Str::uuid();
         }

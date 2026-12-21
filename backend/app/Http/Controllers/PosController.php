@@ -83,7 +83,7 @@ class PosController extends Controller {
         return response()->json($pos->quote((int)$data['branch_id'],$data['items']));
     }
     public function open(Request $request, PosService $pos, PosIdempotency $idempotency) {
-        $data=$request->validate(['register_id'=>'required|integer','opening_cents'=>['required',$this->exactMoney()]]);
+        $data=$request->validate(['register_id'=>'required|integer','opening_cents'=>['required',$this->exactMoney(),self::countedMoney()]]);
         $payload=['register_id'=>(int)$data['register_id'],'opening_cents'=>$data['opening_cents']];
         return $idempotency->execute($request,'open',$payload,201,fn()=>['session_id'=>$pos->open($request->user()->id,$payload['register_id'],$payload['opening_cents'])]);
     }

@@ -1,0 +1,25 @@
+<?php
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+/** Cabeceras de seguridad para toda respuesta: sin iframes ajenos, sin adivinar tipos y con CSP. */
+class SecurityHeaders {
+    public function handle(Request $request, Closure $next): Response {
+        $response=$next($request);
+        $headers=$response->headers;
+        $headers->set('X-Frame-Options','DENY');
+        $headers->set('X-Content-Type-Options','nosniff');
+        $headers->set('Referrer-Policy','same-origin');
+        $headers->set('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');
+        $headers->set('Cross-Origin-Opener-Policy','same-origin');
+        // Con el servidor de Vite (archivo public/hot) los scripts vienen de otro origen: ahí no se aplica CSP.
+        if (!$headers->has('Content-Security-Policy') && !is_file(public_path('hot'))) {
+            $headers->set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+        }
+        if ($request->isSecure()) $headers->set('Strict-Transport-Security','max-age=31536000');
+        return $response;
+    }
+}

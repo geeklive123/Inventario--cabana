@@ -29,6 +29,17 @@ class QrBankOperations {
             $this->owner($user,$a->public_id);
             if ($a->status!=='prepared') return false;
             abort_unless($session && $session->closed_at===null && (int)$session->user_id===$user,409);
+            // El stock pudo venderse en efectivo mientras el cobro estaba preparado: no se emite un QR que no podrá cerrarse.
+            $need=[];
+            foreach ($a->cart_snapshot['lines'] ?? [] as $line) {
+                $pid=(int)$line['product_id'];
+                $need[$pid]=['units'=>($need[$pid]['units'] ?? 0)+(int)$line['units'],'mode'=>$line['stock_mode'] ?? null];
+            }
+            ksort($need);
+            foreach ($need as $pid=>$n) {
+                $stock=DB::table('stocks')->where('branch_id',$a->branch_id)->where('product_id',$pid)->lockForUpdate()->first();
+                abort_unless($stock && $stock->mode===$n['mode'] && ($stock->mode==='unlimited' || (int)$stock->units>=$n['units']),409,'Stock insuficiente para este cobro: prepara uno nuevo.');
+            }
             abort_unless(is_string($a->commercial_reference) && preg_match('/\A[0-9]{16}\z/D',$a->commercial_reference),409,'La referencia guardada requiere revisión antes de emitir.');
             $a->expires_at=now()->timezone('America/La_Paz')->addDays((int)config('baneco.due_days'))->endOfDay()->utc();
             $a->status='generating'; $a->send_phase='send_armed'; $a->save();

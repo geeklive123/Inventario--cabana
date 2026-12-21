@@ -46,7 +46,17 @@ class ReceiptService {
                 if ($line['units'] > self::MAX_UNITS) $this->fail('Cantidad fuera de rango para '.$sku.'.','lines.'.$line['index'].'.units');
                 $resolved[]=['product'=>$p]+$line;
                 $totalUnits+=$line['units'];
-                if ($line['unit_cost_cents'] === null) $allCosted=false; else $totalCost+=$line['units']*$line['unit_cost_cents'];
+                // La columna total_units es entera sin signo de 32 bits.
+                if ($totalUnits > self::MAX_UNITS) $this->fail('La recepción supera el máximo de unidades permitido.','lines');
+                if ($line['unit_cost_cents'] === null) $allCosted=false;
+                else {
+                    // Sin desbordar a float: un total fuera de rango se rechaza antes de guardar nada.
+                    $cost=$line['unit_cost_cents'];
+                    if ($cost > 0 && $line['units'] > intdiv(PHP_INT_MAX,$cost)) $this->fail('Costo total fuera de rango para '.$sku.'.','lines.'.$line['index'].'.unit_cost_cents');
+                    $lineCost=$line['units']*$cost;
+                    if ($lineCost > PHP_INT_MAX-$totalCost) $this->fail('Costo total de la recepción fuera de rango.','lines');
+                    $totalCost+=$lineCost;
+                }
             }
 
             $now=now();

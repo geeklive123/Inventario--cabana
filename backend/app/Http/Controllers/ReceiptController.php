@@ -60,7 +60,7 @@ class ReceiptController extends Controller {
         return response()->json($summary+['lines'=>$lines->values()]);
     }
 
-    public function store(Request $request, ReceiptService $receipts, int $branch) {
+    public function store(Request $request, ReceiptService $receipts, \App\Services\PosIdempotency $idempotency, int $branch) {
         $this->branch($request,$branch);
         foreach (['supplier','container','document','note'] as $field)
             if (is_string($request->input($field))) $request->merge([$field=>TextInput::trim($request->input($field))]);
@@ -80,10 +80,14 @@ class ReceiptController extends Controller {
             'lines.*.unit_cost_cents'=>['nullable',$integer(0)],
         ],['lines.required'=>'Agrega al menos un producto.','lines.min'=>'Agrega al menos un producto.']);
         $lines=array_map(fn($l)=>['sku'=>(string)TextInput::trim($l['sku']),'units'=>$l['units'],'unit_cost_cents'=>$l['unit_cost_cents'] ?? null],$data['lines']);
-        $id=$receipts->receive($request->user()->id,$branch,[
-            'supplier'=>($data['supplier'] ?? null) ?: null,'container'=>($data['container'] ?? null) ?: null,
-            'document'=>($data['document'] ?? null) ?: null,'note'=>($data['note'] ?? null) ?: null,
-        ],$lines,(bool)($data['update_cost'] ?? false));
-        return $this->show($request,$branch,$id)->setStatusCode(201);
+        $header=['supplier'=>($data['supplier'] ?? null) ?: null,'container'=>($data['container'] ?? null) ?: null,
+            'document'=>($data['document'] ?? null) ?: null,'note'=>($data['note'] ?? null) ?: null];
+        $updateCost=(bool)($data['update_cost'] ?? false);
+        // Un doble clic o un reintento de red con la misma clave no vuelve a sumar stock.
+        $payload=['branch_id'=>$branch,'header'=>$header,'lines'=>$lines,'update_cost'=>$updateCost];
+        return $idempotency->execute($request,'receipt',$payload,201,function () use ($request,$receipts,$branch,$header,$lines,$updateCost) {
+            $id=$receipts->receive($request->user()->id,$branch,$header,$lines,$updateCost);
+            return $this->show($request,$branch,$id)->getData(true);
+        });
     }
 }

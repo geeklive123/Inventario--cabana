@@ -11,6 +11,7 @@ import { FeedbackBanner } from '../components/FeedbackBanner';
 import { PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from '../components/Icons';
 import { useAdminBranch } from '../hooks/adminBranch';
 import { confirmDiscard } from '../hooks/useDialog';
+import { generateIdempotencyKey } from '../utils/idempotency';
 import type {
   AdminProduct,
   PurchaseReceiptDetail,
@@ -459,6 +460,7 @@ function NewReceiptDialog({ branchId, branchName, onClose, onCreated }: NewRecei
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const lookupRef = useRef<HTMLInputElement>(null);
+  const submitKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const dirty =
     lines.length > 0 || Object.values(header).some((v) => v.trim() !== '') || lookup.trim() !== '';
@@ -548,7 +550,7 @@ function NewReceiptDialog({ branchId, branchName, onClose, onCreated }: NewRecei
     const opt = (v: string) => (v.trim() ? v.trim() : null);
     setSaving(true);
     try {
-      const created = await createPurchaseReceipt(branchId, {
+      const payload = {
         supplier: opt(header.supplier),
         container: opt(header.container),
         document: opt(header.document),
@@ -559,7 +561,13 @@ function NewReceiptDialog({ branchId, branchName, onClose, onCreated }: NewRecei
           units: lineUnits(l) as number,
           unit_cost_cents: lineCost(l).cents,
         })),
-      });
+      };
+      // Misma clave para el mismo contenido: un reintento tras un corte de red no duplica el stock.
+      const fingerprint = JSON.stringify(payload);
+      if (submitKeyRef.current?.fingerprint !== fingerprint) {
+        submitKeyRef.current = { fingerprint, key: generateIdempotencyKey('rcp') };
+      }
+      const created = await createPurchaseReceipt(branchId, payload, submitKeyRef.current.key);
       onCreated(created);
     } catch (err) {
       if (err instanceof ApiError) {

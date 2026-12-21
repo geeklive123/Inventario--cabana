@@ -51,7 +51,7 @@ class InventoryController extends Controller {
     }
     public function mode(Request $request, InventoryService $inventory, int $branch, int $product) {
         $inventory->authorize($request->user()->id,$branch,true);
-        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger()], 'reason'=>'sometimes|required|string|max:255']);
+        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger()], 'reason'=>['sometimes','required','string','max:255',TextInput::plain()]]);
         $inventory->changeMode($request->user()->id,$branch,$product,$data['mode'],$data['physical_units'] ?? null,$data['reason'] ?? 'Cambio de modalidad');
         return response()->noContent();
     }

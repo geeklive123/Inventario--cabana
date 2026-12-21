@@ -1177,10 +1177,12 @@ export function getPurchaseReceipt(
 export function createPurchaseReceipt(
   branchId: number,
   payload: CreatePurchaseReceiptPayload,
+  idempotencyKey: string,
 ): Promise<PurchaseReceiptDetail> {
   return apiRequest<PurchaseReceiptDetail>(`/api/admin/branches/${branchId}/receipts`, {
     method: 'POST',
     body: payload,
+    idempotencyKey,
   });
 }
 

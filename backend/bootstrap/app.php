@@ -18,6 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->trimStrings(except: ['password', 'password_confirmation', 'current_password']);
         // No existe una ruta "login" de servidor: la SPA muestra su propio acceso.
         $middleware->redirectGuestsTo(fn () => '/');
+        $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['username','password','aes_key','account_credit','current_password']);

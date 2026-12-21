@@ -53,6 +53,10 @@ class AppServiceProvider extends ServiceProvider
                     })->response($tooMany),
                 // Techo amplio por IP: varias cajeras pueden compartir la IP de la tienda.
                 Limit::perMinute((int) config('pos.login_ip_per_minute', 60))->by('ip|'.$request->ip())->response($tooMany),
+                // Por cuenta y desde cualquier IP: frena la fuerza bruta repartida. Solo suman los fallos.
+                Limit::perHour((int) config('pos.login_account_failed_per_hour', 30))
+                    ->by('acct|'.mb_strtolower(trim((string) $request->input('email')), 'UTF-8'))
+                    ->after(fn ($response) => $response->getStatusCode() === 422)->response($tooMany),
             ];
         });
 
