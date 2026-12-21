@@ -155,7 +155,7 @@ export function AdminRegistersScreen({ initialBranchId, onBack }: AdminRegisters
         <div className="mj-page-actions">
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() =>
               selectedBranchId !== null ? void loadRegistersForBranch(selectedBranchId) : void loadBranches()
             }

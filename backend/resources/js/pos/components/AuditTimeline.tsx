@@ -9,6 +9,7 @@ import {
   QrCodeIcon,
   ReceiptIcon,
   ShieldIcon,
+  TransferIcon,
   UsersIcon,
 } from './Icons';
 
@@ -36,6 +37,7 @@ const ACTIONS: Record<string, string> = {
   'register_session.force_closed': 'cerró desde administración la caja',
   'qr.dismissed': 'marcó como no cobrado un',
   'receipt.created': 'registró la',
+  'transfer.created': 'registró el',
   'bank.settings_saved': 'guardó la configuración del banco',
 };
 
@@ -86,6 +88,8 @@ const META_LABELS: Record<string, string> = {
   container: 'Contenedor',
   environment: 'Ambiente',
   receipt_id: 'Recepción',
+  from_branch: 'Desde',
+  to_branch: 'Hacia',
   update_cost: 'Actualizó costos',
 };
 
@@ -131,6 +135,8 @@ function subjectIcon(entry: AuditLogEntry) {
       return <CashIcon size={16} />;
     case 'qr':
       return <QrCodeIcon size={16} />;
+    case 'transfer':
+      return <TransferIcon size={16} />;
     case 'receipt':
       return <ReceiptIcon size={16} />;
     default:

@@ -136,11 +136,11 @@ async function openPos() {
   render(<App />);
   // La cajera entra directo a Vender: con su caja ya abierta, pasa al cobro sin pasos intermedios.
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument());
-  await waitFor(() => expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled());
+  await waitFor(() => expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled());
 }
 
 async function scan(sku: string, qty = '1') {
-  fireEvent.change(screen.getByLabelText('Código SKU exacto'), { target: { value: sku } });
+  fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), { target: { value: sku } });
   fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: qty } });
   fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
 }
@@ -294,7 +294,7 @@ describe('Caja QA — llegada después de iniciar sesión', () => {
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument());
     // Con la caja ya abierta entra al cobro, no al selector de cajas.
-    await waitFor(() => expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled());
     expect(screen.getByText(/Caja 2 · Sesión #88/)).toBeInTheDocument();
     const nav = screen.getByRole('complementary', { name: 'Navegación principal' });
     const items = within(nav)

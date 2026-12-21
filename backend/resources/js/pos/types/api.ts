@@ -142,6 +142,13 @@ export interface ProductBranchStockRow extends ProductStockSummary {
 }
 
 /** Filtro de stock del listado de Productos ('out' = controlado y agotado). */
+export type ProductSort = 'name' | 'newest' | 'price_asc' | 'price_desc' | 'stock_asc' | 'stock_desc';
+
+export interface ProductCategory {
+  name: string;
+  products: number;
+}
+
 export type ProductStockFilter = 'all' | 'controlled' | 'unlimited' | 'unconfigured' | 'out';
 
 export interface AdminProduct extends ProductBase {
@@ -240,6 +247,8 @@ export type InventoryMovementType =
   | 'adjustment'
   | 'count'
   | 'mode_change'
+  | 'transfer_in'
+  | 'transfer_out'
   | 'sale';
 
 export interface CreateInventoryMovementPayload {
@@ -421,6 +430,9 @@ export interface SaleDetailResponse {
   change_cents: number | null;
   payment_method: string;
   created_at: string;
+  branch_name?: string | null;
+  register_name?: string | null;
+  cashier_name?: string | null;
   lines: SaleDetailLine[];
 }
 
@@ -452,6 +464,8 @@ export interface BranchSalesReportResponse {
 
 export interface BranchProductsReportRow {
   sku: string;
+  /** Nombre con el que se vendió (instantánea de la línea de venta). */
+  name?: string | null;
   product_count: number;
   units: number;
   total_cents: number;
@@ -661,6 +675,8 @@ export type AppScreen =
   | 'catalog-products'
   | 'inventory'
   | 'admin-receipts'
+  | 'admin-stock-count'
+  | 'admin-transfers'
   | 'admin-reports'
   | 'admin-products'
   | 'admin-catalog-imports'
@@ -773,4 +789,77 @@ export interface AuditLogParams {
   to?: string;
   page?: number;
   perPage?: number;
+}
+
+// ============================================================================
+// Panel, conteo físico y traslados
+// ============================================================================
+
+export interface BranchAttention {
+  qr_to_review: number;
+  out_of_stock: number;
+  /** Agotados que se vendieron en los últimos 30 días. */
+  out_of_stock_selling: number;
+  /** Cierres con diferencia en los últimos 7 días. */
+  cash_differences: { count: number; total_cents: number };
+  /** Cajas abiertas desde un día anterior. */
+  stale_open_sessions: number;
+}
+
+export interface StockCountPayload {
+  product_id: number;
+  units: number;
+  /** Stock que se mostró al contar; null si no estaba configurado. */
+  expected_units: number | null;
+}
+
+export interface StockCountPendingRow {
+  product_id: number;
+  sku: string;
+  name: string;
+  category: string | null;
+  image_url: string | null;
+  units: number | null;
+}
+
+export interface StockCountRecentRow {
+  id: number;
+  product_id: number;
+  sku: string;
+  name: string;
+  user_name: string;
+  units_before: number | null;
+  units_after: number;
+  created_at: string;
+}
+
+export interface StockCountProgress {
+  since: string;
+  total: number;
+  counted: number;
+  recent: StockCountRecentRow[];
+  pending: PaginatedResponse<StockCountPendingRow>;
+}
+
+export interface StockTransferSummary {
+  id: number;
+  from_branch_id: number;
+  from_branch_name: string;
+  to_branch_id: number;
+  to_branch_name: string;
+  user_name: string;
+  note: string | null;
+  total_units: number;
+  line_count: number;
+  created_at: string;
+}
+
+export interface StockTransferDetail extends StockTransferSummary {
+  lines: Array<{ product_id: number; sku: string; name: string; units: number; image_url: string | null }>;
+}
+
+export interface CreateStockTransferPayload {
+  to_branch_id: number;
+  note: string | null;
+  lines: Array<{ sku: string; units: number }>;
 }

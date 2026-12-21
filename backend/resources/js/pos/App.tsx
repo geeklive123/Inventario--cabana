@@ -1,5 +1,5 @@
 import { clearLastScreen, readLastScreen, saveLastScreen } from './utils/lastScreen';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   checkCurrentSession,
   getCurrentRegisterSession,
@@ -21,23 +21,29 @@ import { AdminRegistersScreen } from './screens/AdminRegistersScreen';
 import { AdminUsersScreen } from './screens/AdminUsersScreen';
 import { BranchCatalogScreen } from './screens/BranchCatalogScreen';
 import { CashSessionsScreen } from './screens/CashSessionsScreen';
-import { DashboardScreen } from './screens/DashboardScreen';
+import { DashboardScreen, type AttentionTarget } from './screens/DashboardScreen';
 import { InventoryScreen, type InitialInventoryTarget } from './screens/InventoryScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { PosDesignPreviewScreen } from './screens/PosDesignPreviewScreen';
 import { PosScreen, type UncertainPosSaleState } from './screens/PosScreen';
 import { ReportsPreviewScreen } from './screens/ReportsPreviewScreen';
 import { AuditLogScreen } from './screens/AuditLogScreen';
+import { StockCountScreen } from './screens/StockCountScreen';
+import { StockTransfersScreen } from './screens/StockTransfersScreen';
 import { WorkstationScreen } from './screens/WorkstationScreen';
 import type { AppScreen, BranchCatalogProduct, MeResponse, SelectedWorkstation } from './types/api';
 import { isDevelopmentEnvironment, isLocalPosDesignPreviewRequested } from './utils/env';
 import { readPendingSale } from './utils/pendingSale';
 import { AdminBranchProvider } from './hooks/adminBranch';
+import { confirmNavigation } from './utils/navigationGuard';
+import { hashToRoute, routeToHash } from './utils/route';
 import { normalizeScreen } from './utils/screens';
 
 const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
   'admin-receipts',
+  'admin-stock-count',
+  'admin-transfers',
   'admin-qr-incidents',
   'admin-bank-settings',
   'admin-users',
@@ -103,7 +109,9 @@ export function App() {
   const [targetBranchIdForRegisters, setTargetBranchIdForRegisters] = useState<number | null>(null);
   const [targetProductIdForEdit, setTargetProductIdForEdit] = useState<number | null>(null);
   // Administración: ficha unificada (datos, precios, stock y kárdex) de un producto.
-  const [targetProductIdForOpen, setTargetProductIdForOpen] = useState<number | null>(null);
+  const [openProductId, setOpenProductId] = useState<number | null>(null);
+  // Qué mostrar al llegar desde «Por atender» del Panel.
+  const [attentionTarget, setAttentionTarget] = useState<AttentionTarget | null>(null);
   const [targetInventoryItem, setTargetInventoryItem] = useState<InitialInventoryTarget | null>(
     null,
   );
@@ -113,6 +121,8 @@ export function App() {
       setUser(null);
       setWorkstation(null);
       setUncertainPosSale(null);
+      setOpenProductId(null);
+      setAttentionTarget(null);
       setActiveScreen('dashboard');
       setSessionNotice(message);
     });
@@ -129,6 +139,59 @@ export function App() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [uncertainPosSale]);
 
+  // Cada pantalla tiene su dirección, para que funcionen Atrás, Adelante y los enlaces guardados.
+  const currentHash = routeToHash({ screen: activeScreen, productId: openProductId });
+  const historyReadyRef = useRef(false);
+  const replaceNextRef = useRef(false);
+  const signedIn = user !== null && !booting;
+
+  useEffect(() => {
+    if (!signedIn) {
+      historyReadyRef.current = false;
+      return;
+    }
+    // La primera dirección tras entrar, y las que se corrigen solas, no agregan un paso atrás.
+    const replace = !historyReadyRef.current || replaceNextRef.current;
+    historyReadyRef.current = true;
+    replaceNextRef.current = false;
+    if (window.location.hash === currentHash) return;
+    if (replace) window.history.replaceState(null, '', currentHash);
+    else window.history.pushState(null, '', currentHash);
+  }, [signedIn, currentHash]);
+
+  useEffect(() => {
+    if (!user || booting) return;
+    const role = user.role;
+    const handlePopState = () => {
+      if (window.location.hash === currentHash) return;
+      const route = hashToRoute(window.location.hash, role);
+      if (!route) {
+        window.history.replaceState(null, '', currentHash);
+        return;
+      }
+      if (!confirmNavigation()) {
+        window.history.pushState(null, '', currentHash);
+        return;
+      }
+      const screen = normalizeScreen(route.screen, role, uncertainPosSale !== null);
+      const productId = screen === 'admin-products' ? route.productId : null;
+      // Si nada cambia de pantalla, la dirección se corrige aquí porque no habrá otro render.
+      if (routeToHash({ screen, productId }) === currentHash) {
+        window.history.replaceState(null, '', currentHash);
+        return;
+      }
+      replaceNextRef.current = true;
+      setTargetBranchIdForRegisters(null);
+      setTargetProductIdForEdit(null);
+      setTargetInventoryItem(null);
+      setAttentionTarget(null);
+      setOpenProductId(productId);
+      setActiveScreen(screen);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [user, booting, currentHash, uncertainPosSale]);
+
   useEffect(() => {
     if (user) saveLastScreen(user.id, activeScreen, workstation);
   }, [user, activeScreen, workstation]);
@@ -143,14 +206,15 @@ export function App() {
         restoreSale(currentUser.id);
         // Tras recargar (F5), volver a la pantalla y caja en las que estaba.
         const last = readLastScreen(currentUser.id);
-        if (last) {
-          setWorkstation(last.workstation);
-          setActiveScreen(
-            normalizeScreen(last.screen, currentUser.role, readPendingSaleSafe(currentUser.id)),
-          );
-        } else {
-          setActiveScreen(normalizeScreen('dashboard', currentUser.role));
-        }
+        const route = hashToRoute(window.location.hash, currentUser.role);
+        if (last) setWorkstation(last.workstation);
+        const screen = normalizeScreen(
+          route?.screen ?? last?.screen ?? 'dashboard',
+          currentUser.role,
+          readPendingSaleSafe(currentUser.id),
+        );
+        setOpenProductId(screen === 'admin-products' ? (route?.productId ?? null) : null);
+        setActiveScreen(screen);
       }
     } catch (err) {
       if (err instanceof ApiError) {
@@ -222,18 +286,23 @@ export function App() {
     setUncertainPosSale(null);
     setTargetBranchIdForRegisters(null);
     setTargetProductIdForEdit(null);
-    setTargetProductIdForOpen(null);
+    setOpenProductId(null);
+    setAttentionTarget(null);
     setTargetInventoryItem(null);
     setActiveScreen('dashboard');
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 
   function handleNavigate(screen: AppScreen) {
+    // Volver a la lista desde la ficha también descarta lo que esté a medio escribir.
+    if (screen === activeScreen && openProductId !== null && !confirmNavigation()) return;
+    setOpenProductId(null);
+    setAttentionTarget(null);
     if (screen !== 'admin-registers') {
       setTargetBranchIdForRegisters(null);
     }
     if (screen !== 'admin-products') {
       setTargetProductIdForEdit(null);
-      setTargetProductIdForOpen(null);
     }
     if (screen !== 'inventory') {
       setTargetInventoryItem(null);
@@ -246,6 +315,17 @@ export function App() {
     setActiveScreen('admin-registers');
   }
 
+  function handleOpenAttention(target: AttentionTarget, branchId: number) {
+    if (target === 'stale-sessions') {
+      handleOpenRegistersForBranch(branchId);
+      return;
+    }
+    handleNavigate(
+      target === 'qr' ? 'admin-qr-incidents' : target === 'out-of-stock' ? 'admin-products' : 'admin-reports',
+    );
+    setAttentionTarget(target);
+  }
+
   function handleOpenEditProduct(productId: number) {
     setTargetProductIdForEdit(productId);
     setActiveScreen('admin-products');
@@ -254,7 +334,7 @@ export function App() {
   function handleOpenProductInventory(branchId: number, product: BranchCatalogProduct) {
     if (user?.role === 'admin') {
       // Productos e Inventario son una sola vista: se abre la ficha del producto.
-      setTargetProductIdForOpen(product.id);
+      setOpenProductId(product.id);
       setActiveScreen('admin-products');
       return;
     }
@@ -272,8 +352,9 @@ export function App() {
     setTargetProductIdForEdit(null);
   }, []);
 
-  const clearTargetOpenProduct = useCallback(() => {
-    setTargetProductIdForOpen(null);
+  const handleOpenProductChange = useCallback((productId: number | null, replace = false) => {
+    if (replace) replaceNextRef.current = true;
+    setOpenProductId(productId);
   }, []);
 
   const clearTargetInventoryItem = useCallback(() => {
@@ -369,6 +450,7 @@ export function App() {
               workstation={workstation}
               onSelectWorkstation={setWorkstation}
               onNavigate={handleNavigate}
+              onOpenAttention={handleOpenAttention}
             />
           )}
 
@@ -430,12 +512,17 @@ export function App() {
               onNavigate={handleNavigate}
               user={user}
               workstation={workstation}
-              initialOpenProductId={targetProductIdForOpen}
-              onConsumeInitialOpen={clearTargetOpenProduct}
+              initialStockFilter={attentionTarget === 'out-of-stock' ? 'out' : 'all'}
+              routeProductId={openProductId}
+              onOpenProductChange={handleOpenProductChange}
             />
           )}
 
           {activeScreen === 'admin-receipts' && <AdminReceiptsScreen />}
+
+          {activeScreen === 'admin-stock-count' && <StockCountScreen />}
+
+          {activeScreen === 'admin-transfers' && <StockTransfersScreen />}
 
           {(activeScreen === 'admin-qr-incidents' || activeScreen === 'admin-bank-settings') && (
             <QrPaymentsScreen
@@ -451,6 +538,7 @@ export function App() {
               user={user}
               workstation={workstation}
               onNavigate={handleNavigate}
+              showClosings={attentionTarget === 'cash-differences'}
             />
           )}
 
@@ -463,7 +551,7 @@ export function App() {
           {activeScreen === 'admin-audit-log' && (
             <AuditLogScreen
               onOpenProduct={(productId) => {
-                setTargetProductIdForOpen(productId);
+                setOpenProductId(productId);
                 setActiveScreen('admin-products');
               }}
             />

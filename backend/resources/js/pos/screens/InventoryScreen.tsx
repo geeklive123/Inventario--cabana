@@ -38,7 +38,7 @@ import type {
   StockMode,
   StockModeChangeRecord,
 } from '../types/api';
-import { formatCentsToBolivianos } from '../utils/money';
+import { formatCentsToBolivianos, formatUnits } from '../utils/money';
 import { formatServerDateTime } from '../utils/datetime';
 import { resolveIdempotentSlot, type PendingIdempotentSlot } from '../utils/idempotency';
 import { setNavigationGuard } from '../utils/navigationGuard';
@@ -230,6 +230,18 @@ function movementTypeMeta(type: InventoryMovementRecord['type']): {
       return {
         label: 'Ajuste',
         origin: 'Corrección manual',
+        badgeClass: 'mj-badge-warning',
+      };
+    case 'transfer_in':
+      return {
+        label: 'Traslado recibido',
+        origin: 'Llegó de otra sucursal',
+        badgeClass: 'mj-badge-success',
+      };
+    case 'transfer_out':
+      return {
+        label: 'Traslado enviado',
+        origin: 'Salió a otra sucursal',
         badgeClass: 'mj-badge-warning',
       };
     case 'count':
@@ -767,7 +779,7 @@ export function InventoryScreen({
     const resulting = mvType === 'count' ? qty : currentUnits + qty;
     let confirmMessage: string | null = null;
     if (mvType === 'entry' && qty >= LARGE_ENTRY_UNITS) {
-      confirmMessage = `Vas a registrar una entrada de ${qty.toLocaleString('es-BO')} unidades. ¿Es correcto?`;
+      confirmMessage = `Vas a registrar una entrada de ${formatUnits(qty)} unidades. ¿Es correcto?`;
     } else if (resulting === 0 && currentUnits > 0) {
       confirmMessage = `El stock quedará en 0 y el producto no se podrá vender en esta sucursal. ¿Continuar?`;
     } else if (mvType !== 'entry' && Math.abs(resulting - currentUnits) >= LARGE_MOVEMENT_UNITS) {
@@ -969,7 +981,7 @@ export function InventoryScreen({
           {(isAdmin || !selectedProductMeta) && (
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() =>
               selectedBranchId !== null
                 ? void fetchInventoryPage(selectedBranchId, appliedQuery, modeFilter, page, perPage)
@@ -1080,7 +1092,7 @@ export function InventoryScreen({
                 <div className="mj-inv-panel-actions">
                   <button
                     type="button"
-                    className="mj-btn mj-btn-ghost mj-btn-sm"
+                    className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
                     onClick={() =>
                       void openProductDetail(activeBranch.id, selectedProductMeta, false)
                     }

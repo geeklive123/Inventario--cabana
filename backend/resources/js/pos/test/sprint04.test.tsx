@@ -241,7 +241,7 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
     expect(screen.getByRole('button', { name: /Pago QR.*Aún no disponible/i })).toBeDisabled();
 
     // Agregar 2 unidades de DEMO-001 -> cotización servidor a Precio Público (Bs. 20.00)
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'DEMO-001' },
     });
     fireEvent.change(screen.getByLabelText('Cantidad'), {
@@ -256,7 +256,7 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
     // Quitar una línea vacía el carrito; se puede volver a escanear el SKU.
     fireEvent.click(screen.getByRole('button', { name: 'Quitar' }));
     expect(screen.getByText('El carrito está vacío')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'DEMO-001' },
     });
     fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '2' } });
@@ -434,11 +434,11 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled();
+      expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled();
     });
 
     // Escribir MD-1 en el campo principal -> sin error 404, despliega automáticamente las coincidencias con sus fotos
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'MD-1' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
@@ -449,14 +449,12 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
       expect(screen.getByText('Spiderman Rebotable')).toBeInTheDocument();
     });
 
-    expect(screen.getByAltText('HEROE SALTARIN')).toHaveAttribute(
-      'src',
-      'https://example.test/img/heroe-saltarin.jpg',
-    );
+    const option = screen.getByRole('option', { name: /HEROE SALTARIN/ });
+    expect(option.querySelector('img')).toHaveAttribute('src', 'https://example.test/img/heroe-saltarin.jpg');
 
-    // Agregar HEROE SALTARIN desde las coincidencias y ocultar el buscador -> la miniatura sigue visible en el carrito
-    fireEvent.click(screen.getAllByRole('button', { name: 'Agregar' })[0]);
-    fireEvent.click(screen.getByRole('button', { name: /Ocultar catálogo/i }));
+    // Elegir HEROE SALTARIN cierra las coincidencias y deja su miniatura en el carrito
+    fireEvent.click(option);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByAltText('HEROE SALTARIN')).toHaveAttribute(

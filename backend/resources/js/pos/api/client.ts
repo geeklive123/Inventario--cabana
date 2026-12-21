@@ -42,6 +42,14 @@ import type {
   PaginatedResponse,
   PosCartLineInput,
   PosRegister,
+  BranchAttention,
+  CreateStockTransferPayload,
+  ProductCategory,
+  ProductSort,
+  StockCountPayload,
+  StockCountProgress,
+  StockTransferDetail,
+  StockTransferSummary,
   ProductBranchStock,
   ProductHistoricalSaleRecord,
   QrAttemptCancelResponse,
@@ -492,6 +500,8 @@ export interface BranchCatalogParams {
   q?: string;
   page?: number;
   perPage?: number;
+  /** Primero lo que tiene stock para vender. */
+  availableFirst?: boolean;
 }
 
 export function listBranchCatalogProducts({
@@ -499,6 +509,7 @@ export function listBranchCatalogProducts({
   q,
   page = 1,
   perPage = 25,
+  availableFirst = false,
 }: BranchCatalogParams): Promise<PaginatedResponse<BranchCatalogProduct>> {
   const queryParts = [
     `branch_id=${encodeURIComponent(String(branchId))}`,
@@ -508,6 +519,7 @@ export function listBranchCatalogProducts({
   if (q !== undefined && q !== '') {
     queryParts.push(`q=${encodeURIComponent(q)}`);
   }
+  if (availableFirst) queryParts.push('available_first=1');
   return apiRequest<PaginatedResponse<BranchCatalogProduct>>(
     `/api/catalog/products?${queryParts.join('&')}`,
   );
@@ -528,6 +540,8 @@ export interface AdminProductsParams {
   /** Sucursal cuyo stock se incluye en cada producto. */
   branchId?: number | null;
   stock?: ProductStockFilter;
+  category?: string;
+  sort?: ProductSort;
 }
 
 export function listAdminProducts({
@@ -536,6 +550,8 @@ export function listAdminProducts({
   perPage = 25,
   branchId,
   stock,
+  category,
+  sort,
 }: AdminProductsParams = {}): Promise<PaginatedResponse<AdminProduct>> {
   const queryParts = [
     `page=${encodeURIComponent(String(page))}`,
@@ -548,6 +564,8 @@ export function listAdminProducts({
     queryParts.push(`branch_id=${encodeURIComponent(String(branchId))}`);
     if (stock !== undefined && stock !== 'all') queryParts.push(`stock=${encodeURIComponent(stock)}`);
   }
+  if (category) queryParts.push(`category=${encodeURIComponent(category)}`);
+  if (sort && sort !== 'name') queryParts.push(`sort=${sort}`);
   return apiRequest<PaginatedResponse<AdminProduct>>(`/api/admin/products?${queryParts.join('&')}`);
 }
 
@@ -1137,3 +1155,64 @@ export function createPurchaseReceipt(
   });
 }
 
+
+// ============================================================================
+// Panel, conteo físico y traslados
+// ============================================================================
+
+export function listProductCategories(): Promise<ProductCategory[]> {
+  return apiRequest<ProductCategory[]>('/api/admin/product-categories');
+}
+
+export function getBranchAttention(branchId: number): Promise<BranchAttention> {
+  return apiRequest<BranchAttention>(`/api/admin/branches/${branchId}/attention`);
+}
+
+export function getStockCountProgress(
+  branchId: number,
+  since: string,
+  page = 1,
+  perPage = 25,
+): Promise<StockCountProgress> {
+  return apiRequest<StockCountProgress>(
+    `/api/admin/branches/${branchId}/stock-count?since=${encodeURIComponent(since)}&page=${page}&per_page=${perPage}`,
+  );
+}
+
+export function saveStockCount(
+  branchId: number,
+  payload: StockCountPayload,
+  idempotencyKey: string,
+): Promise<ProductBranchStock> {
+  return apiRequest<ProductBranchStock>(`/api/admin/branches/${branchId}/stock-count`, {
+    method: 'POST',
+    body: payload,
+    idempotencyKey,
+  });
+}
+
+export function listStockTransfers(
+  branchId: number,
+  page = 1,
+  perPage = 25,
+): Promise<PaginatedResponse<StockTransferSummary>> {
+  return apiRequest<PaginatedResponse<StockTransferSummary>>(
+    `/api/admin/branches/${branchId}/transfers?page=${page}&per_page=${perPage}`,
+  );
+}
+
+export function getStockTransfer(branchId: number, transferId: number): Promise<StockTransferDetail> {
+  return apiRequest<StockTransferDetail>(`/api/admin/branches/${branchId}/transfers/${transferId}`);
+}
+
+export function createStockTransfer(
+  fromBranchId: number,
+  payload: CreateStockTransferPayload,
+  idempotencyKey: string,
+): Promise<StockTransferDetail> {
+  return apiRequest<StockTransferDetail>(`/api/admin/branches/${fromBranchId}/transfers`, {
+    method: 'POST',
+    body: payload,
+    idempotencyKey,
+  });
+}

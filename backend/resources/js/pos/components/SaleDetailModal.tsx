@@ -2,7 +2,9 @@ import { useDialog } from '../hooks/useDialog';
 import type { ProductPresentation, SaleDetailLine, SaleDetailResponse } from '../types/api';
 import { formatServerDateTime } from '../utils/datetime';
 import { formatCentsToBolivianos, formatNullableCents } from '../utils/money';
+import { printSale } from '../utils/printSale';
 import { XIcon } from './CashierIcons';
+import { PrintIcon } from './Icons';
 
 interface SaleDetailModalProps {
   sale: SaleDetailResponse | null;
@@ -137,6 +139,10 @@ function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose
         </div>
 
         <div className="mj-modal-footer">
+          <button type="button" className="mj-btn mj-btn-secondary" onClick={() => printSale(sale)}>
+            <PrintIcon size={16} />
+            <span>Imprimir</span>
+          </button>
           <button type="button" className="mj-btn mj-btn-primary" onClick={onClose}>
             Cerrar
           </button>

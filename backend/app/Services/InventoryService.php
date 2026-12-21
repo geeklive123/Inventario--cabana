@@ -88,4 +88,19 @@ class InventoryService {
             $this->record($user,$branch,$product,$type,$reason,'controlled','controlled',$before,$after,$after-$before,$type === 'adjustment' ? null : $quantity);
         },3);
     }
+    /** Conteo físico: fija lo contado. Si el producto no tenía stock en la sucursal, queda controlado. */
+    public function physicalCount(int $user,int $branch,int $product,int $units,?int $expected): void {
+        $this->authorize($user,$branch,true);
+        $units=$this->quantity($units);
+        DB::transaction(function () use ($user,$branch,$product,$units,$expected) {
+            $this->lockAuthorization($user,$branch);
+            $this->lockProduct($product); $stock=$this->lockStock($branch,$product);
+            if ($stock && $stock->mode !== 'controlled') $this->fail('Este producto tiene stock ilimitado: no se cuenta.');
+            $before=$stock ? (int)$stock->units : null;
+            if ($before !== $expected) abort(409,'El stock cambió mientras contabas: ahora el sistema tiene '.($before ?? 0).' u. Revisa la cantidad y guarda otra vez.');
+            if ($stock) DB::table('stocks')->where('branch_id',$branch)->where('product_id',$product)->update(['units'=>$units]);
+            else DB::table('stocks')->insert(['branch_id'=>$branch,'product_id'=>$product,'mode'=>'controlled','units'=>$units]);
+            $this->record($user,$branch,$product,'count','Conteo físico',$stock ? 'controlled' : null,'controlled',$before,$units,$before === null ? null : $units-$before,$units);
+        },3);
+    }
 }

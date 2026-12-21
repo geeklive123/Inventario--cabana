@@ -41,6 +41,10 @@ class ProductController extends Controller {
         abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
         $query=DB::table('products')->where('products.active',true);
         $this->search($query,$params['q'] ?? null);
+        // En caja conviene ver primero lo que se puede vender ahora.
+        if ($request->boolean('available_first'))
+            $query->leftJoin('stocks',fn($join)=>$join->on('stocks.product_id','=','products.id')->where('stocks.branch_id','=',$branch))
+                ->orderByRaw("CASE WHEN stocks.mode = 'unlimited' OR stocks.units > 0 THEN 0 ELSE 1 END");
         $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($params['per_page'] ?? 25),['products.*'],'page',(int)($params['page'] ?? 1));
         $page->appends($request->query());
         $stocks=DB::table('stocks')->where('branch_id',$branch)->whereIn('product_id',$page->getCollection()->pluck('id'))->get()->keyBy('product_id');
@@ -56,7 +60,8 @@ class ProductController extends Controller {
     public function index(Request $request) {
         $params=$this->filters($request);
         // Stock opcional de una sucursal asignada: Productos e Inventario son una sola vista.
-        $scope=$request->validate(['branch_id'=>'sometimes|integer|min:1','stock'=>'sometimes|in:controlled,unlimited,unconfigured,out']);
+        $scope=$request->validate(['branch_id'=>'sometimes|integer|min:1','stock'=>'sometimes|in:controlled,unlimited,unconfigured,out',
+            'category'=>'sometimes|nullable|string|max:255','sort'=>'sometimes|in:name,newest,price_asc,price_desc,stock_asc,stock_desc']);
         $branch=$scope['branch_id'] ?? null;
         if ($branch !== null)
             abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
@@ -72,6 +77,14 @@ class ProductController extends Controller {
             elseif ($filter === 'out') $query->where('stocks.mode','controlled')->where('stocks.units','<=',0);
             elseif ($filter !== null) $query->where('stocks.mode',$filter);
         }
+        if (($scope['category'] ?? '') !== '') $query->where('products.category',$scope['category']);
+        $sort=$scope['sort'] ?? 'name';
+        if ($sort === 'newest') $query->orderByDesc('products.created_at')->orderByDesc('products.id');
+        elseif ($sort === 'price_asc') $query->orderBy('products.retail_cents');
+        elseif ($sort === 'price_desc') $query->orderByDesc('products.retail_cents');
+        elseif (in_array($sort,['stock_asc','stock_desc'],true) && $branch !== null)
+            // Lo que no lleva unidades (ilimitado o sin configurar) va al final en ambos sentidos.
+            $query->orderByRaw("CASE WHEN stocks.mode = 'controlled' THEN 0 ELSE 1 END")->orderBy('stocks.units',$sort === 'stock_asc' ? 'asc' : 'desc');
         $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($params['per_page'] ?? 25),$columns,'page',(int)($params['page'] ?? 1));
         $page->appends($request->query());
         $page->setCollection($page->getCollection()->map(function ($p) use ($branch) {
@@ -85,6 +98,12 @@ class ProductController extends Controller {
             return $result;
         }));
         return response()->json($page);
+    }
+    /** Categorías en uso, para el filtro del listado. */
+    public function categories() {
+        return response()->json(DB::table('products')->whereNotNull('category')->where('category','!=','')
+            ->groupBy('category')->orderBy('category')->selectRaw('category as name, COUNT(*) as products')->get()
+            ->map(fn($c)=>['name'=>$c->name,'products'=>(int)$c->products]));
     }
     /** Stock de un producto en cada sucursal asignada a quien consulta. */
     public function stocks(Request $request, int $product) {

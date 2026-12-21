@@ -15,6 +15,7 @@ import { FeedbackBanner } from '../components/FeedbackBanner';
 import { InventoryStockBadge } from '../components/ProductBadges';
 import {
   BranchIcon,
+  DownloadIcon,
   CashIcon,
   ChartBarIcon,
   InventoryIcon,
@@ -42,8 +43,9 @@ import type {
   SelectedWorkstation,
   StockMode,
 } from '../types/api';
-import { formatCentsToBolivianos, formatNullableCents } from '../utils/money';
+import { formatCentsToBolivianos, formatNullableCents, formatUnits } from '../utils/money';
 import { formatServerDate, formatServerDateTime } from '../utils/datetime';
+import { downloadXlsx, type SheetColumn } from '../utils/xlsx';
 import {
   getTodayUtcDateString,
   getUtcDateDaysAgo,
@@ -69,12 +71,17 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+/** 20,000 filas por archivo: alcanza para un año y no bloquea el equipo. */
+const EXPORT_MAX_PAGES = 200;
+
 type ReportTab = 'sales' | 'products' | 'cash' | 'inventory' | 'inventory-movements';
 
 interface ReportsPreviewScreenProps {
   user: MeResponse;
   workstation: SelectedWorkstation | null;
   onNavigate: (screen: AppScreen) => void;
+  /** Abre directo en los cierres de caja (desde «Por atender» del Panel). */
+  showClosings?: boolean;
 }
 
 const CASH_EVENT_LABELS: Record<CashReportEventType, string> = {
@@ -92,6 +99,8 @@ const INVENTORY_MOVEMENT_LABELS: Record<InventoryMovementType, string> = {
   adjustment: 'Ajuste',
   count: 'Conteo',
   sale: 'Venta',
+  transfer_in: 'Traslado recibido',
+  transfer_out: 'Traslado enviado',
 };
 
 const MOVEMENT_BADGE: Record<InventoryMovementType, string> = {
@@ -101,6 +110,8 @@ const MOVEMENT_BADGE: Record<InventoryMovementType, string> = {
   adjustment: 'mj-badge-warning',
   count: 'mj-badge-info',
   sale: 'mj-badge-info',
+  transfer_in: 'mj-badge-success',
+  transfer_out: 'mj-badge-warning',
 };
 
 const CASH_EVENT_BADGE: Record<CashReportEventType, string> = {
@@ -200,6 +211,7 @@ export function ReportsPreviewScreen({
   user,
   workstation,
   onNavigate,
+  showClosings = false,
 }: ReportsPreviewScreenProps) {
   const isAdmin = user.role === 'admin';
   // Administración usa la sucursal activa del menú.
@@ -208,7 +220,9 @@ export function ReportsPreviewScreen({
   const scopedBranchRef = useRef(scopedBranchId);
   scopedBranchRef.current = scopedBranchId;
 
-  const [activeTab, setActiveTab] = useState<ReportTab>(isAdmin ? 'sales' : 'inventory');
+  const [activeTab, setActiveTab] = useState<ReportTab>(
+    isAdmin ? (showClosings ? 'cash' : 'sales') : 'inventory',
+  );
 
   // Sucursales autorizadas y catálogos auxiliares de filtros
   const [loadingBranches, setLoadingBranches] = useState(true);
@@ -226,7 +240,9 @@ export function ReportsPreviewScreen({
   // Filtros opcionales según endpoint
   const [registerIdFilter, setRegisterIdFilter] = useState<string>('');
   const [cashierIdFilter, setCashierIdFilter] = useState<string>('');
-  const [cashEventTypeFilter, setCashEventTypeFilter] = useState<CashReportEventType | ''>('');
+  const [cashEventTypeFilter, setCashEventTypeFilter] = useState<CashReportEventType | ''>(
+    showClosings ? 'closing' : '',
+  );
 
   const [inventoryModeFilter, setInventoryModeFilter] = useState<InventoryModeFilter>('all');
   const [inventorySearchInput, setInventorySearchInput] = useState<string>('');
@@ -243,6 +259,7 @@ export function ReportsPreviewScreen({
   useEffect(() => {
     if (!loadingReport) setManualRefresh(false);
   }, [loadingReport]);
+  const [exporting, setExporting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
 
   const [salesReport, setSalesReport] = useState<BranchSalesReportResponse | null>(null);
@@ -513,6 +530,149 @@ export function ReportsPreviewScreen({
 
   const activeBranch = branches.find((b) => b.id === selectedBranchId) ?? null;
 
+  /** Descarga todas las filas con los filtros en pantalla, no solo la página visible. */
+  async function exportToExcel() {
+    if (selectedBranchId === null || periodError || exporting) return;
+    const branchId = selectedBranchId;
+    const period = { branchId, from: dateFrom, to: dateTo };
+    const people = {
+      registerId: registerIdFilter ? Number(registerIdFilter) : undefined,
+      cashierId: cashierIdFilter ? Number(cashierIdFilter) : undefined,
+    };
+    const name = (title: string) =>
+      [title, activeBranch?.name ?? '', ...(isPeriodTab ? [dateFrom, 'a', dateTo] : [today])]
+        .join(' ')
+        .normalize('NFD')
+        .replace(/[^\w\s-]/g, '')
+        .trim()
+        .replace(/\s+/g, '-')
+        .toLowerCase();
+
+    async function save<T>(
+      title: string,
+      fetchPage: (page: number) => Promise<PaginatedResponse<T>>,
+      columns: Array<SheetColumn<T>>,
+    ) {
+      const rows: T[] = [];
+      let last = 1;
+      for (let p = 1; p <= last && p <= EXPORT_MAX_PAGES; p += 1) {
+        const res = await fetchPage(p);
+        rows.push(...res.data);
+        last = res.last_page;
+      }
+      if (rows.length === 0) {
+        setReportError('No hay filas para exportar con estos filtros.');
+        return;
+      }
+      downloadXlsx(name(title), title, columns, rows);
+      if (last > EXPORT_MAX_PAGES) {
+        setReportError(
+          `El archivo tiene las primeras ${formatUnits(rows.length)} filas. Elige un período más corto para exportar el resto.`,
+        );
+      }
+    }
+
+    setExporting(true);
+    setReportError(null);
+    try {
+      if (activeTab === 'sales') {
+        await save(
+          'Ventas',
+          async (p) => (await getBranchSalesReport({ ...period, ...people, page: p, perPage: 100 })).details,
+          [
+            { title: 'Fecha', width: 12, value: (r) => r.sale_date },
+            { title: 'Caja', width: 18, value: (r) => r.register_name },
+            { title: 'Cajera', width: 26, value: (r) => r.cashier_name },
+            { title: 'Ventas', width: 10, kind: 'integer', value: (r) => r.sales_count },
+            { title: 'Total Bs', width: 14, kind: 'money', value: (r) => r.total_cents },
+          ],
+        );
+      } else if (activeTab === 'products') {
+        await save(
+          'Productos vendidos',
+          async (p) => (await getBranchProductsReport({ ...period, ...people, page: p, perPage: 100 })).details,
+          [
+            { title: 'SKU', width: 18, value: (r) => r.sku },
+            { title: 'Producto', width: 44, value: (r) => r.name },
+            { title: 'Unidades', width: 11, kind: 'integer', value: (r) => r.units },
+            { title: 'Total Bs', width: 14, kind: 'money', value: (r) => r.total_cents },
+          ],
+        );
+      } else if (activeTab === 'cash') {
+        await save(
+          'Caja',
+          async (p) =>
+            (
+              await getBranchCashReport({
+                ...period,
+                ...people,
+                type: cashEventTypeFilter || undefined,
+                page: p,
+                perPage: 100,
+              })
+            ).events,
+          [
+            { title: 'Fecha y hora', width: 18, value: (r) => formatServerDateTime(r.occurred_at) },
+            { title: 'Evento', width: 22, value: (r) => CASH_EVENT_LABELS[r.event_type] },
+            { title: 'Caja', width: 18, value: (r) => r.register_name },
+            { title: 'Persona', width: 26, value: (r) => r.actor_name },
+            { title: 'Importe Bs', width: 14, kind: 'money', value: (r) => r.amount_cents },
+            { title: 'Esperado Bs', width: 14, kind: 'money', value: (r) => r.expected_cents },
+            { title: 'Diferencia Bs', width: 14, kind: 'money', value: (r) => r.difference_cents },
+            { title: 'Motivo', width: 36, value: (r) => r.reason },
+          ],
+        );
+      } else if (activeTab === 'inventory') {
+        await save(
+          'Inventario',
+          (p) =>
+            listBranchInventory({
+              branchId,
+              mode: inventoryModeFilter === 'all' ? undefined : inventoryModeFilter,
+              q: appliedInventorySearch || undefined,
+              page: p,
+              perPage: 100,
+            }),
+          [
+            { title: 'SKU', width: 18, value: (r) => r.sku },
+            { title: 'Producto', width: 44, value: (r) => r.name },
+            { title: 'Control', width: 16, value: (r) => formatModeLabel(r.mode) },
+            { title: 'Unidades', width: 11, kind: 'integer', value: (r) => r.units },
+          ],
+        );
+      } else {
+        await save(
+          'Movimientos',
+          async (p) =>
+            (
+              await getBranchInventoryMovementsReport({
+                ...period,
+                type: movementTypeFilter || undefined,
+                userId: movementUserIdFilter ? Number(movementUserIdFilter) : undefined,
+                page: p,
+                perPage: 100,
+              })
+            ).movements,
+          [
+            { title: 'Fecha y hora', width: 18, value: (r) => formatServerDateTime(r.created_at) },
+            { title: 'SKU', width: 18, value: (r) => r.sku },
+            { title: 'Producto', width: 44, value: (r) => r.product_name },
+            { title: 'Tipo', width: 20, value: (r) => INVENTORY_MOVEMENT_LABELS[r.type] },
+            { title: 'Cambio', width: 10, kind: 'integer', value: (r) => r.delta_units },
+            { title: 'Stock antes', width: 12, kind: 'integer', value: (r) => r.units_before },
+            { title: 'Stock después', width: 13, kind: 'integer', value: (r) => r.units_after },
+            { title: 'Persona', width: 26, value: (r) => r.user_name },
+            { title: 'Motivo', width: 36, value: (r) => r.reason },
+          ],
+        );
+      }
+    } catch (err) {
+      setReportError(err instanceof ApiError ? err.message : 'No se pudo preparar el archivo. Intenta de nuevo.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   function renderPagination(meta: {
     current_page: number;
     last_page: number;
@@ -575,7 +735,7 @@ export function ReportsPreviewScreen({
         <div className="mj-page-actions">
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() => {
               if (loadingReport) return;
               setManualRefresh(true);
@@ -586,6 +746,15 @@ export function ReportsPreviewScreen({
           >
             <RefreshIcon />
             <span>{manualRefresh ? 'Consultando…' : 'Actualizar'}</span>
+          </button>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary mj-btn-sm"
+            onClick={() => void exportToExcel()}
+            disabled={exporting || loadingBranches || selectedBranchId === null || Boolean(periodError)}
+          >
+            <DownloadIcon size={16} />
+            <span>{exporting ? 'Preparando…' : 'Exportar a Excel'}</span>
           </button>
         </div>
       </div>
@@ -618,9 +787,82 @@ export function ReportsPreviewScreen({
         </div>
       ) : (
         <>
-          {/* SUCURSAL, PERÍODO Y FILAS POR PÁGINA */}
-          <div className="mj-card" style={{ marginBottom: 16 }}>
-            <div className="mj-toolbar" style={{ marginBottom: 12 }}>
+          {/* PESTAÑAS, CONTEXTO Y FILTROS EN UNA SOLA TARJETA */}
+          <div className="mj-card mj-report-card">
+            <div className="mj-report-head">
+              <div
+                className="mj-subtabs"
+                role="tablist"
+                aria-label="Tipo de reporte"
+              >
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'sales'}
+                      className={`mj-subtab-btn ${activeTab === 'sales' ? 'is-active' : ''}`}
+                      onClick={() => handleSelectTab('sales')}
+                    >
+                      <ChartBarIcon size={16} />
+                      <span>Ventas</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'products'}
+                      className={`mj-subtab-btn ${activeTab === 'products' ? 'is-active' : ''}`}
+                      onClick={() => handleSelectTab('products')}
+                    >
+                      <PackageIcon size={16} />
+                      <span>Productos vendidos</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'cash'}
+                      className={`mj-subtab-btn ${activeTab === 'cash' ? 'is-active' : ''}`}
+                      onClick={() => handleSelectTab('cash')}
+                    >
+                      <CashIcon size={16} />
+                      <span>Caja</span>
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'inventory'}
+                  className={`mj-subtab-btn ${activeTab === 'inventory' ? 'is-active' : ''}`}
+                  onClick={() => handleSelectTab('inventory')}
+                >
+                  <InventoryIcon size={16} />
+                  <span>Inventario actual</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'inventory-movements'}
+                  className={`mj-subtab-btn ${
+                    activeTab === 'inventory-movements' ? 'is-active' : ''
+                  }`}
+                  onClick={() => handleSelectTab('inventory-movements')}
+                >
+                  <BranchIcon size={16} />
+                  <span>Movimientos de inventario</span>
+                </button>
+              </div>
+              <p className="mj-report-context">
+                {activeBranch?.name}
+                {isPeriodTab ? '' : ' · stock de hoy'}
+              </p>
+            </div>
+
+            <div className="mj-report-filters">
               <div className="mj-field" style={{ display: branchScope || branches.length === 1 ? 'none' : undefined, flex: '1 1 210px' }}>
                 <label className="mj-label" htmlFor="rep-branch-select">
                   Sucursal autorizada
@@ -640,7 +882,7 @@ export function ReportsPreviewScreen({
                 </select>
               </div>
 
-              {isPeriodTab ? (
+              {isPeriodTab && (
                 <>
                   <div className="mj-field" style={{ minWidth: 160 }}>
                     <label className="mj-label" htmlFor="rep-date-from">
@@ -681,121 +923,10 @@ export function ReportsPreviewScreen({
                     />
                   </div>
                 </>
-              ) : (
-                <div
-                  className="mj-field"
-                  style={{
-                    flex: '2 1 280px',
-                    justifyContent: 'center',
-                    fontSize: 13,
-                    color: 'var(--mj-ink-secondary)',
-                  }}
-                >
-                  Stock de hoy en <strong>{activeBranch?.name}</strong>.
-                </div>
               )}
 
-              <div className="mj-field" style={{ width: 140 }}>
-                <label className="mj-label" htmlFor="rep-per-page">
-                  Filas por página
-                </label>
-                <select
-                  id="rep-per-page"
-                  className="mj-select"
-                  value={perPage}
-                  onChange={(e) => {
-                    setPerPage(Number(e.target.value));
-                    setPage(1);
-                  }}
-                >
-                  <option value={10}>10 filas</option>
-                  <option value={25}>25 filas</option>
-                  <option value={50}>50 filas</option>
-                  <option value={100}>100 filas</option>
-                </select>
-              </div>
-            </div>
-
-            {isPeriodTab && periodError && (
-              <div id="rep-period-error" className="mj-field-error" role="alert">
-                {periodError}
-              </div>
-            )}
-          </div>
-
-          {/* PESTAÑAS DE REPORTES */}
-          <div className="mj-card">
-            <div
-              className="mj-subtabs"
-              role="tablist"
-              aria-label="Tipo de reporte"
-            >
-              {isAdmin && (
+              {(activeTab === 'sales' || activeTab === 'products' || activeTab === 'cash') && isAdmin && (
                 <>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'sales'}
-                    className={`mj-subtab-btn ${activeTab === 'sales' ? 'is-active' : ''}`}
-                    onClick={() => handleSelectTab('sales')}
-                  >
-                    <ChartBarIcon size={16} />
-                    <span>Ventas</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'products'}
-                    className={`mj-subtab-btn ${activeTab === 'products' ? 'is-active' : ''}`}
-                    onClick={() => handleSelectTab('products')}
-                  >
-                    <PackageIcon size={16} />
-                    <span>Productos vendidos</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'cash'}
-                    className={`mj-subtab-btn ${activeTab === 'cash' ? 'is-active' : ''}`}
-                    onClick={() => handleSelectTab('cash')}
-                  >
-                    <CashIcon size={16} />
-                    <span>Caja</span>
-                  </button>
-                </>
-              )}
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'inventory'}
-                className={`mj-subtab-btn ${activeTab === 'inventory' ? 'is-active' : ''}`}
-                onClick={() => handleSelectTab('inventory')}
-              >
-                <InventoryIcon size={16} />
-                <span>Inventario actual</span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'inventory-movements'}
-                className={`mj-subtab-btn ${
-                  activeTab === 'inventory-movements' ? 'is-active' : ''
-                }`}
-                onClick={() => handleSelectTab('inventory-movements')}
-              >
-                <BranchIcon size={16} />
-                <span>Movimientos de inventario</span>
-              </button>
-            </div>
-
-            {/* FILTROS SECUNDARIOS SEGÚN PESTAÑA */}
-            {(activeTab === 'sales' || activeTab === 'products' || activeTab === 'cash') &&
-              isAdmin && (
-                <div className="mj-toolbar" style={{ marginBottom: 16 }}>
                   <div className="mj-field" style={{ minWidth: 180 }}>
                     <label className="mj-label" htmlFor="rep-register-filter">
                       Caja
@@ -863,125 +994,143 @@ export function ReportsPreviewScreen({
                       </select>
                     </div>
                   )}
-                </div>
+                </>
               )}
 
-            {activeTab === 'inventory' && (
-              <form
-                onSubmit={handleApplyInventorySearch}
-                className="mj-toolbar"
-                style={{ marginBottom: 16 }}
-              >
-                <div className="mj-field" style={{ minWidth: 200 }}>
-                  <label className="mj-label" htmlFor="rep-inv-mode-filter">
-                    Control de stock
-                  </label>
-                  <select
-                    id="rep-inv-mode-filter"
-                    className="mj-select"
-                    value={inventoryModeFilter}
-                    onChange={(e) => {
-                      setInventoryModeFilter(e.target.value as InventoryModeFilter);
-                      setPage(1);
-                    }}
-                  >
-                    <option value="all">Todos</option>
-                    <option value="controlled">Controlado</option>
-                    <option value="unlimited">Ilimitado</option>
-                    <option value="unconfigured">Sin configurar</option>
-                  </select>
-                </div>
-
-                <div className="mj-field" style={{ flex: '1 1 240px' }}>
-                  <label className="mj-label" htmlFor="rep-inv-search">
-                    Buscar por SKU o nombre
-                  </label>
-                  <input
-                    id="rep-inv-search"
-                    type="text"
-                    className="mj-input"
-                    placeholder="SKU o nombre del producto"
-                    maxLength={255}
-                    value={inventorySearchInput}
-                    onChange={(e) => setInventorySearchInput(e.target.value)}
-                  />
-                </div>
-
-                <div className="mj-field" style={{ justifyContent: 'flex-end' }}>
-                  <span className="mj-label" aria-hidden="true">
-                    &nbsp;
-                  </span>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button type="submit" className="mj-btn mj-btn-secondary mj-btn-sm">
-                      <SearchIcon size={15} />
-                      <span>Buscar</span>
-                    </button>
-                    {appliedInventorySearch !== '' && (
-                      <button
-                        type="button"
-                        className="mj-btn mj-btn-ghost mj-btn-sm"
-                        onClick={() => {
-                          setInventorySearchInput('');
-                          setAppliedInventorySearch('');
-                          setPage(1);
-                        }}
-                      >
-                        Limpiar
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </form>
-            )}
-
-            {activeTab === 'inventory-movements' && (
-              <div className="mj-toolbar" style={{ marginBottom: 16 }}>
-                <div className="mj-field" style={{ minWidth: 200 }}>
-                  <label className="mj-label" htmlFor="rep-mov-type-filter">
-                    Tipo de movimiento
-                  </label>
-                  <select
-                    id="rep-mov-type-filter"
-                    className="mj-select"
-                    value={movementTypeFilter}
-                    onChange={(e) => {
-                      setMovementTypeFilter(e.target.value as InventoryMovementType | '');
-                      setPage(1);
-                    }}
-                  >
-                    <option value="">Todos los tipos</option>
-                    <option value="initial">Configuración inicial</option>
-                    <option value="mode_change">Cambio de control</option>
-                    <option value="entry">Entrada</option>
-                    <option value="adjustment">Ajuste</option>
-                    <option value="count">Conteo</option>
-                    <option value="sale">Venta</option>
-                  </select>
-                </div>
-
-                {isAdmin && adminUsers.length > 0 ? (
+              {activeTab === 'inventory' && (
+                <>
                   <div className="mj-field" style={{ minWidth: 200 }}>
-                    <label className="mj-label" htmlFor="rep-mov-user-filter">
-                      Responsable
+                    <label className="mj-label" htmlFor="rep-inv-mode-filter">
+                      Control de stock
                     </label>
                     <select
-                      id="rep-mov-user-filter"
+                      id="rep-inv-mode-filter"
                       className="mj-select"
-                      value={movementUserIdFilter}
+                      value={inventoryModeFilter}
                       onChange={(e) => {
-                        setMovementUserIdFilter(e.target.value);
+                        setInventoryModeFilter(e.target.value as InventoryModeFilter);
                         setPage(1);
                       }}
                     >
-                      <option value="">Todas las personas</option>
-                      {adminUsers.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name}
-                        </option>
-                      ))}
+                      <option value="all">Todos</option>
+                      <option value="controlled">Controlado</option>
+                      <option value="unlimited">Ilimitado</option>
+                      <option value="unconfigured">Sin configurar</option>
                     </select>
                   </div>
-                ) : null}
+                  <form className="mj-field mj-report-search" onSubmit={handleApplyInventorySearch}>
+                    <label className="mj-label" htmlFor="rep-inv-search">
+                      Buscar por SKU o nombre
+                    </label>
+                    <div className="mj-report-search-row">
+                      <input
+                        id="rep-inv-search"
+                        type="search"
+                        className="mj-input"
+                        placeholder="SKU o nombre del producto"
+                        maxLength={255}
+                        value={inventorySearchInput}
+                        onChange={(e) => setInventorySearchInput(e.target.value)}
+                      />
+                      <button type="submit" className="mj-btn mj-btn-secondary mj-btn-sm">
+                        <SearchIcon size={15} />
+                        <span>Buscar</span>
+                      </button>
+                      {appliedInventorySearch !== '' && (
+                        <button
+                          type="button"
+                          className="mj-btn mj-btn-ghost mj-btn-sm"
+                          onClick={() => {
+                            setInventorySearchInput('');
+                            setAppliedInventorySearch('');
+                            setPage(1);
+                          }}
+                        >
+                          Limpiar
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                </>
+              )}
+
+              {activeTab === 'inventory-movements' && (
+                <>
+                  <div className="mj-field" style={{ minWidth: 200 }}>
+                    <label className="mj-label" htmlFor="rep-mov-type-filter">
+                      Tipo de movimiento
+                    </label>
+                    <select
+                      id="rep-mov-type-filter"
+                      className="mj-select"
+                      value={movementTypeFilter}
+                      onChange={(e) => {
+                        setMovementTypeFilter(e.target.value as InventoryMovementType | '');
+                        setPage(1);
+                      }}
+                    >
+                      <option value="">Todos los tipos</option>
+                      <option value="initial">Configuración inicial</option>
+                      <option value="mode_change">Cambio de control</option>
+                      <option value="entry">Entrada</option>
+                      <option value="adjustment">Ajuste</option>
+                      <option value="count">Conteo</option>
+                      <option value="sale">Venta</option>
+                      <option value="transfer_in">Traslado recibido</option>
+                      <option value="transfer_out">Traslado enviado</option>
+                    </select>
+                  </div>
+
+                  {isAdmin && adminUsers.length > 0 ? (
+                    <div className="mj-field" style={{ minWidth: 200 }}>
+                      <label className="mj-label" htmlFor="rep-mov-user-filter">
+                        Responsable
+                      </label>
+                      <select
+                        id="rep-mov-user-filter"
+                        className="mj-select"
+                        value={movementUserIdFilter}
+                        onChange={(e) => {
+                          setMovementUserIdFilter(e.target.value);
+                          setPage(1);
+                        }}
+                      >
+                        <option value="">Todas las personas</option>
+                        {adminUsers.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : null}
+                </>
+              )}
+
+              <div className="mj-field mj-report-perpage">
+                <label className="mj-label" htmlFor="rep-per-page">
+                  Filas por página
+                </label>
+                <select
+                  id="rep-per-page"
+                  className="mj-select"
+                  value={perPage}
+                  onChange={(e) => {
+                    setPerPage(Number(e.target.value));
+                    setPage(1);
+                  }}
+                >
+                  <option value={10}>10 filas</option>
+                  <option value={25}>25 filas</option>
+                  <option value={50}>50 filas</option>
+                  <option value={100}>100 filas</option>
+                </select>
+              </div>
+            </div>
+
+            {isPeriodTab && periodError && (
+              <div id="rep-period-error" className="mj-field-error" role="alert" style={{ marginBottom: 12 }}>
+                {periodError}
               </div>
             )}
 
@@ -996,7 +1145,7 @@ export function ReportsPreviewScreen({
                 {/* 1) VENTAS POR FECHA, CAJA Y CAJERA */}
                 {activeTab === 'sales' && isAdmin && salesReport && (
                   <div>
-                    <div className="mj-stats-grid" style={{ marginBottom: 16 }}>
+                    <div className="mj-stats-grid mj-report-stats">
                       <div className="mj-stat-card">
                         <div>
                           <div className="mj-stat-label">Ventas en el período</div>
@@ -1043,8 +1192,8 @@ export function ReportsPreviewScreen({
                               <th>Fecha</th>
                               <th>Caja</th>
                               <th>Cajera</th>
-                              <th>Ventas</th>
-                              <th>Total vendido</th>
+                              <th className="is-num">Ventas</th>
+                              <th className="is-num">Total vendido</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1059,8 +1208,8 @@ export function ReportsPreviewScreen({
                                   <strong>{row.register_name}</strong>
                                 </td>
                                 <td data-label="Cajera">{row.cashier_name}</td>
-                                <td data-label="Ventas">{row.sales_count}</td>
-                                <td data-label="Total vendido" style={{ fontWeight: 800 }}>
+                                <td data-label="Ventas" className="is-num">{row.sales_count}</td>
+                                <td data-label="Total vendido" className="is-num" style={{ fontWeight: 800 }}>
                                   {formatCentsToBolivianos(row.total_cents)}
                                 </td>
                               </tr>
@@ -1077,7 +1226,7 @@ export function ReportsPreviewScreen({
                 {/* 2) PRODUCTOS VENDIDOS POR SKU HISTÓRICO */}
                 {activeTab === 'products' && isAdmin && productsReport && (
                   <div>
-                    <div className="mj-stats-grid" style={{ marginBottom: 16 }}>
+                    <div className="mj-stats-grid mj-report-stats">
                       <div className="mj-stat-card">
                         <div>
                           <div className="mj-stat-label">Unidades totales vendidas</div>
@@ -1122,9 +1271,9 @@ export function ReportsPreviewScreen({
                           <thead>
                             <tr>
                               <th>SKU</th>
-                              <th>Productos con este SKU</th>
-                              <th>Unidades vendidas</th>
-                              <th>Importe</th>
+                              <th>Producto</th>
+                              <th className="is-num">Unidades vendidas</th>
+                              <th className="is-num">Importe</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1135,11 +1284,11 @@ export function ReportsPreviewScreen({
                                     {row.sku}
                                   </span>
                                 </td>
-                                <td data-label="Productos con este SKU">{row.product_count}</td>
-                                <td data-label="Unidades vendidas" style={{ fontWeight: 700 }}>
+                                <td data-label="Producto">{row.name || '—'}</td>
+                                <td data-label="Unidades vendidas" className="is-num" style={{ fontWeight: 700 }}>
                                   {row.units} u.
                                 </td>
-                                <td data-label="Importe" style={{ fontWeight: 800 }}>
+                                <td data-label="Importe" className="is-num" style={{ fontWeight: 800 }}>
                                   {formatCentsToBolivianos(row.total_cents)}
                                 </td>
                               </tr>
@@ -1160,7 +1309,7 @@ export function ReportsPreviewScreen({
                       Los cierres son conteos del efectivo, no se suman a los ingresos.
                     </p>
 
-                    <div className="mj-stats-grid" style={{ marginBottom: 16 }}>
+                    <div className="mj-stats-grid mj-report-stats">
                       {(
                         [
                           ['opening', 'Aperturas de caja', cashReport.summary.opening],

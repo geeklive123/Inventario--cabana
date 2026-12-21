@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listAdminUsers, listAuditLogs } from '../api/client';
 import { ApiError } from '../api/errors';
 import { AuditTimeline } from '../components/AuditTimeline';
+import { formatUnits } from '../utils/money';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { RefreshIcon, SearchIcon } from '../components/Icons';
 import type { AdminUser, AuditCategory, AuditLogEntry } from '../types/api';
@@ -102,12 +103,12 @@ export function AuditLogScreen({ onOpenProduct }: AuditLogScreenProps) {
         <div className="mj-page-actions">
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() => void load(1)}
             disabled={loading}
           >
             <RefreshIcon size={16} />
-            Actualizar
+            <span>Actualizar</span>
           </button>
         </div>
       </div>
@@ -193,7 +194,7 @@ export function AuditLogScreen({ onOpenProduct }: AuditLogScreenProps) {
               ? 'Cargando…'
               : total === 0
                 ? 'Sin registros'
-                : `${total.toLocaleString('es-BO')} ${total === 1 ? 'registro' : 'registros'}`}
+                : `${formatUnits(total)} ${total === 1 ? 'registro' : 'registros'}`}
           </span>
           {filtered && (
             <button type="button" className="mj-btn mj-btn-ghost mj-btn-sm" onClick={clearFilters}>

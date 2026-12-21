@@ -109,8 +109,8 @@ class ReportController extends Controller
         return $this->snapshot(function () use ($request,$branch,$p) {
             $base=$this->salesQuery($branch,$p)->join('sale_lines as l','l.sale_id','=','sales.id');
             $total=(clone $base)->selectRaw('COALESCE(SUM(l.units),0) AS units, COALESCE(SUM(l.subtotal_cents),0) AS total_cents')->first();
-            $query=(clone $base)->selectRaw('l.sku, COUNT(DISTINCT l.product_id) AS product_count, SUM(l.units) AS units, SUM(l.subtotal_cents) AS total_cents')
-                ->groupBy('l.sku')->orderBy('l.sku');
+            $query=(clone $base)->selectRaw('l.sku, MAX(l.name) AS name, COUNT(DISTINCT l.product_id) AS product_count, SUM(l.units) AS units, SUM(l.subtotal_cents) AS total_cents')
+                ->groupBy('l.sku')->orderByDesc('units')->orderByDesc('total_cents')->orderBy('l.sku');
             return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
                 'summary'=>['units'=>$this->integer($total->units),'total_cents'=>$this->integer($total->total_cents)],
                 'details'=>$this->page($query,$request,$p,['product_count','units','total_cents'])]);
@@ -162,7 +162,7 @@ class ReportController extends Controller
     {
         $this->access($request,$branch);
         $p=$this->params($request,['product_id'=>'sometimes|integer|min:1','user_id'=>'sometimes|integer|min:1',
-            'type'=>'sometimes|in:initial,mode_change,entry,adjustment,count,sale']);
+            'type'=>'sometimes|in:initial,mode_change,entry,adjustment,count,sale,transfer_in,transfer_out']);
         $query=DB::table('inventory_movements as m')->join('products as p','m.product_id','=','p.id')->join('users as u','m.user_id','=','u.id')
             ->where('m.branch_id',$branch)->where('m.created_at','>=',$p['start'])->where('m.created_at','<',$p['end']);
         if ($request->user()->role !== 'admin') $query->where('p.active',true);

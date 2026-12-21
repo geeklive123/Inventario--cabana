@@ -101,6 +101,11 @@ export function centsToDecimalInput(cents: number | null | undefined): string {
   return `${whole}.${frac}`;
 }
 
+/** Cantidades con el mismo separador de miles que los importes: 25,619. */
+export function formatUnits(n: number): string {
+  return String(Math.trunc(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
 export function formatCentsToBolivianos(cents: number): string {
   const sign = cents < 0 ? '-' : '';
   const abs = Math.abs(Math.trunc(cents));

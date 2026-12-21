@@ -268,7 +268,7 @@ describe('Fase UI-09 — Flujo completo de cobro QR simulado en pruebas (espera,
       expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'DEMO-001' },
     });
     fireEvent.change(screen.getByLabelText('Cantidad'), {

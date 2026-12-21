@@ -13,6 +13,7 @@ import {
   ChevronRightIcon,
   CloseIcon,
   ChartBarIcon,
+  ClipboardCheckIcon,
   HomeIcon,
   HistoryIcon,
   ReceiptIcon,
@@ -22,6 +23,7 @@ import {
   QrCodeIcon,
   RegisterIcon,
   SidebarCollapseIcon,
+  TransferIcon,
   UsersIcon,
 } from './Icons';
 
@@ -94,13 +96,21 @@ const CASHIER_ITEMS: NavItem[] = [
 const ADMIN_OPERATION_ITEMS: NavItem[] = [
   { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
-  { screen: 'admin-receipts', label: 'Recepciones', icon: <ReceiptIcon /> },
   { screen: 'admin-reports', label: 'Reportes', icon: <ChartBarIcon /> },
+];
+
+/** Todo lo que mueve unidades fuera de una venta. */
+const ADMIN_STOCK_ITEMS: NavItem[] = [
+  { screen: 'admin-receipts', label: 'Recepciones', icon: <ReceiptIcon /> },
+  { screen: 'admin-stock-count', label: 'Conteo físico', icon: <ClipboardCheckIcon size={20} /> },
+  { screen: 'admin-transfers', label: 'Traslados', icon: <TransferIcon /> },
 ];
 
 /** Breve descripción de cada sección en la hoja "Más" del móvil. */
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'admin-receipts': 'Mercadería que llega por contenedor',
+  'admin-stock-count': 'Contar lo que hay y corregir el stock',
+  'admin-transfers': 'Enviar mercadería a otra sucursal',
   'admin-qr-incidents': 'Cobros por revisar y conexión del banco',
   'admin-users': 'Cuentas del personal',
   'admin-branches': 'Sucursales, cajas y asignaciones',
@@ -187,7 +197,7 @@ export function AppShell({
 
   // Secciones de administración que no caben en la barra inferior.
   const moreItems = isAdmin
-    ? [...ADMIN_OPERATION_ITEMS, ...adminItems].filter(
+    ? [...ADMIN_OPERATION_ITEMS, ...ADMIN_STOCK_ITEMS, ...adminItems].filter(
         (item) => !quickItems.some((quick) => quick.screen === item.screen),
       )
     : [];
@@ -376,6 +386,12 @@ export function AppShell({
             <>
               {!compact && <div className="mj-nav-section-label">Operación</div>}
               <div className="mj-nav-list">{ADMIN_OPERATION_ITEMS.map(renderNavItem)}</div>
+              {compact ? (
+                <div className="mj-nav-divider" aria-hidden="true" />
+              ) : (
+                <div className="mj-nav-section-label">Mercadería</div>
+              )}
+              <div className="mj-nav-list">{ADMIN_STOCK_ITEMS.map(renderNavItem)}</div>
               {compact ? (
                 <div className="mj-nav-divider" aria-hidden="true" />
               ) : (

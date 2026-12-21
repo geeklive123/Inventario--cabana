@@ -189,10 +189,10 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled();
+      expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled();
     });
 
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'SKU-LOCK' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
@@ -282,7 +282,7 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
 
     // Segundo escenario: si vuelve a cortarse la red y tras consultar ventas decide finalizar recuperación, se vacía el carrito para impedir reenviar con nueva clave
     failSaleNetwork = true;
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'SKU-LOCK' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
@@ -429,10 +429,10 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled();
+      expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled();
     });
 
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'SKU-RELOAD' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));

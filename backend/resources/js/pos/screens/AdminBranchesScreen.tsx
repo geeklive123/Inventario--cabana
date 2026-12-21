@@ -123,7 +123,7 @@ export function AdminBranchesScreen({ onManageBranchRegisters }: AdminBranchesSc
         <div className="mj-page-actions">
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() => void loadBranches()}
             disabled={loading}
           >

@@ -4,6 +4,7 @@ import {
   getAdminProduct,
   getAdminProductStocks,
   listProductAuditLogs,
+  listProductCategories,
   listAdminProducts,
   updateAdminProduct,
   uploadAdminProductImage,
@@ -35,6 +36,8 @@ import type {
   AppScreen,
   MeResponse,
   ProductBranchStockRow,
+  ProductCategory,
+  ProductSort,
   ProductStockFilter,
   SelectedWorkstation,
 } from '../types/api';
@@ -42,6 +45,7 @@ import { precheckImageFile, resolveImageUrl } from '../utils/imageUrl';
 import {
   centsToDecimalInput,
   formatCentsToBolivianos,
+  formatUnits,
   getUtf8ByteLength,
   parseMoneyInput,
 } from '../utils/money';
@@ -57,7 +61,22 @@ interface AdminProductsScreenProps {
   /** Abre directamente la ficha de un producto (por ejemplo desde Ver en sucursales). */
   initialOpenProductId?: number | null;
   onConsumeInitialOpen?: () => void;
+  /** Filtro con el que se abre la lista (por ejemplo «Agotados» desde el Panel). */
+  initialStockFilter?: ProductStockFilter;
+  /** Producto que pide la dirección del navegador; null muestra la lista. */
+  routeProductId?: number | null;
+  /** Avisa qué ficha está abierta. `replace`: no dejar rastro en el historial (no se pudo abrir). */
+  onOpenProductChange?: (productId: number | null, replace?: boolean) => void;
 }
+
+const SORT_OPTIONS: Array<[ProductSort, string]> = [
+  ['name', 'Nombre (A-Z)'],
+  ['newest', 'Más nuevos'],
+  ['stock_desc', 'Más stock'],
+  ['stock_asc', 'Menos stock'],
+  ['price_asc', 'Precio más bajo'],
+  ['price_desc', 'Precio más alto'],
+];
 
 const STOCK_FILTERS: Array<[ProductStockFilter, string]> = [
   ['all', 'Todo el stock'],
@@ -199,12 +218,18 @@ export function AdminProductsScreen({
   workstation = null,
   initialOpenProductId = null,
   onConsumeInitialOpen,
+  initialStockFilter = 'all',
+  routeProductId = null,
+  onOpenProductChange,
 }: AdminProductsScreenProps) {
   // Sucursal activa del menú: su stock se muestra junto a cada producto.
   const branchScope = useAdminBranch();
   const branchId = branchScope?.branchId ?? null;
   const branchName = branchScope?.branch?.name ?? null;
-  const [stockFilter, setStockFilter] = useState<ProductStockFilter>('all');
+  const [stockFilter, setStockFilter] = useState<ProductStockFilter>(initialStockFilter);
+  const [category, setCategory] = useState('');
+  const [sort, setSort] = useState<ProductSort>('name');
+  const [categories, setCategories] = useState<ProductCategory[]>([]);
   // Ficha unificada: datos, precios, stock y kárdex de un producto.
   const [openProduct, setOpenProduct] = useState<AdminProduct | null>(null);
   const [products, setProducts] = useState<AdminProduct[]>([]);
@@ -250,11 +275,17 @@ export function AdminProductsScreen({
     return () => setNavigationGuard(NAV_GUARD_KEY, null);
   }, [formDirty]);
 
-  const scopeRef = useRef({ branchId, stockFilter });
-  scopeRef.current = { branchId, stockFilter };
+  const scopeRef = useRef({ branchId, stockFilter, category, sort });
+  scopeRef.current = { branchId, stockFilter, category, sort };
 
   const loadProducts = useCallback(
-    async (q: string, targetPage: number, targetPerPage: number, filter?: ProductStockFilter) => {
+    async (
+      q: string,
+      targetPage: number,
+      targetPerPage: number,
+      change: Partial<{ stockFilter: ProductStockFilter; category: string; sort: ProductSort }> = {},
+    ) => {
+      const scope = { ...scopeRef.current, ...change };
       setLoading(true);
       setPageError(null);
       try {
@@ -262,8 +293,10 @@ export function AdminProductsScreen({
           q,
           page: targetPage,
           perPage: targetPerPage,
-          branchId: scopeRef.current.branchId,
-          stock: filter ?? scopeRef.current.stockFilter,
+          branchId: scope.branchId,
+          stock: scope.stockFilter,
+          category: scope.category || undefined,
+          sort: scope.sort,
         });
         setProducts(res.data);
         setPage(res.current_page);
@@ -285,13 +318,31 @@ export function AdminProductsScreen({
     void loadProducts(appliedQueryRef.current, 1, perPageRef.current);
   }, [loadProducts, branchId, branchScope?.loading]);
 
+  useEffect(() => {
+    listProductCategories()
+      .then((list) => setCategories(Array.isArray(list) ? list : []))
+      .catch(() => setCategories([]));
+  }, []);
+
+  // Ficha abierta o en camino: sincroniza la pantalla con la dirección del navegador.
+  const openIdRef = useRef<number | null>(null);
+  const onOpenProductChangeRef = useRef(onOpenProductChange);
+  onOpenProductChangeRef.current = onOpenProductChange;
+
   const openProductById = useCallback(async (productId: number) => {
+    openIdRef.current = productId;
     setLoadingModalProduct(true);
     setPageError(null);
     try {
-      setOpenProduct(await getAdminProduct(productId));
+      const product = await getAdminProduct(productId);
+      if (openIdRef.current !== productId) return;
+      setOpenProduct(product);
+      onOpenProductChangeRef.current?.(productId);
       document.documentElement.scrollTop = 0;
     } catch (err) {
+      if (openIdRef.current !== productId) return;
+      openIdRef.current = null;
+      onOpenProductChangeRef.current?.(null, true);
       setPageError(err instanceof ApiError ? err.message : 'No se pudo abrir el producto.');
     } finally {
       setLoadingModalProduct(false);
@@ -307,10 +358,24 @@ export function AdminProductsScreen({
   }, [initialOpenProductId, onConsumeInitialOpen, openProductById]);
 
   function closeOpenProduct() {
+    openIdRef.current = null;
     setOpenProduct(null);
+    onOpenProductChange?.(null);
     // El stock pudo cambiar en la ficha: se refresca la lista.
     void loadProducts(appliedQuery, page, perPage);
   }
+
+  // Atrás y Adelante del navegador abren o cierran la ficha.
+  useEffect(() => {
+    if (!onOpenProductChangeRef.current || routeProductId === openIdRef.current) return;
+    if (routeProductId === null) {
+      openIdRef.current = null;
+      setOpenProduct(null);
+      void loadProducts(appliedQueryRef.current, 1, perPageRef.current);
+    } else {
+      void openProductById(routeProductId);
+    }
+  }, [routeProductId, loadProducts, openProductById]);
 
   const openEditById = useCallback(async (productId: number) => {
     setLoadingModalProduct(true);
@@ -586,7 +651,9 @@ export function AdminProductsScreen({
         await loadProducts(appliedQuery, 1, perPage);
         if (user && branchId !== null) {
           // Se abre su ficha: lo siguiente es configurar su stock.
+          openIdRef.current = created.id;
           setOpenProduct(created);
+          onOpenProductChange?.(created.id);
           setSuccessMsg(`Producto «${created.name}» creado. Configura su stock en cada sucursal.`);
         } else {
           setSuccessMsg(`Producto «${created.name}» creado.`);
@@ -667,7 +734,7 @@ export function AdminProductsScreen({
         <div className="mj-page-actions">
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() => void loadProducts(appliedQuery, page, perPage)}
             disabled={loading || loadingModalProduct}
           >
@@ -713,23 +780,6 @@ export function AdminProductsScreen({
             </button>
           )}
 
-          <select
-            className="mj-select"
-            style={{ width: 'auto', minWidth: 135 }}
-            aria-label="Productos por página"
-            value={perPage}
-            onChange={(e) => {
-              const next = Number(e.target.value);
-              setPerPage(next);
-              void loadProducts(appliedQuery, 1, next);
-            }}
-          >
-            <option value={10}>10 por página</option>
-            <option value={25}>25 por página</option>
-            <option value={50}>50 por página</option>
-            <option value={100}>100 por página</option>
-          </select>
-
           {branchId !== null && (
             <select
               className="mj-select"
@@ -739,7 +789,7 @@ export function AdminProductsScreen({
               onChange={(e) => {
                 const next = e.target.value as ProductStockFilter;
                 setStockFilter(next);
-                void loadProducts(appliedQuery, 1, perPage, next);
+                void loadProducts(appliedQuery, 1, perPage, { stockFilter: next });
               }}
             >
               {STOCK_FILTERS.map(([value, label]) => (
@@ -749,6 +799,44 @@ export function AdminProductsScreen({
               ))}
             </select>
           )}
+
+          {categories.length > 0 && (
+            <select
+              className="mj-select"
+              style={{ width: 'auto', minWidth: 150 }}
+              aria-label="Filtrar por categoría"
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                void loadProducts(appliedQuery, 1, perPage, { category: e.target.value });
+              }}
+            >
+              <option value="">Todas las categorías</option>
+              {categories.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name} ({formatUnits(c.products)})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <select
+            className="mj-select"
+            style={{ width: 'auto', minWidth: 150 }}
+            aria-label="Ordenar productos"
+            value={sort}
+            onChange={(e) => {
+              const next = e.target.value as ProductSort;
+              setSort(next);
+              void loadProducts(appliedQuery, 1, perPage, { sort: next });
+            }}
+          >
+            {SORT_OPTIONS.filter(([value]) => branchId !== null || !value.startsWith('stock_')).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
         </form>
 
         {loading ? (
@@ -763,8 +851,8 @@ export function AdminProductsScreen({
             <p>
               {appliedQuery
                 ? `Sin resultados para «${appliedQuery}».`
-                : stockFilter !== 'all'
-                  ? 'Ningún producto coincide con este filtro de stock.'
+                : stockFilter !== 'all' || category
+                  ? 'Ningún producto coincide con estos filtros.'
                   : 'Registra el primer producto con «Nuevo producto».'}
             </p>
           </div>
@@ -924,9 +1012,24 @@ export function AdminProductsScreen({
 
             <div className="mj-pagination">
               <div>
-                Página <strong>{page}</strong> de <strong>{lastPage}</strong> · {total}{' '}
+                Página <strong>{page}</strong> de <strong>{lastPage}</strong> · {formatUnits(total)}{' '}
                 {total === 1 ? 'producto' : 'productos'}
               </div>
+                <select
+                  className="mj-select"
+                  aria-label="Productos por página"
+                  value={perPage}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setPerPage(next);
+                    void loadProducts(appliedQuery, 1, next);
+                  }}
+                >
+                  <option value={10}>10 por página</option>
+                  <option value={25}>25 por página</option>
+                  <option value={50}>50 por página</option>
+                  <option value={100}>100 por página</option>
+                </select>
               <div className="mj-pagination-controls">
                 <button
                   type="button"

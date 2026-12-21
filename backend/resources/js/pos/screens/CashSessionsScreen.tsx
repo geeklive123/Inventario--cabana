@@ -474,7 +474,7 @@ export function CashSessionsScreen({
           )}
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() =>
               activeBranch
                 ? void loadBranchOverview(

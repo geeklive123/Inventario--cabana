@@ -19,8 +19,8 @@ it('bloquea un QR nuevo durante la recuperación y ante creación incierta', asy
     return json({},404);
   }));
   render(<PosScreen user={{id:3,name:'Cajera',email:'cajera@example.test',role:'cashier'}} workstation={null} onSelectWorkstation={vi.fn()} onNavigate={vi.fn()} uncertainSale={null} onChangeUncertainSale={vi.fn()} qrCheckoutEnabled />);
-  await screen.findByLabelText('Código SKU exacto');
-  fireEvent.change(screen.getByLabelText('Código SKU exacto'),{target:{value:'FICT-001'}});
+  await screen.findByLabelText('Escanea o busca por nombre');
+  fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'),{target:{value:'FICT-001'}});
   fireEvent.click(screen.getByRole('button',{name:'Agregar al carrito'}));
   await screen.findByText('Prueba');
   fireEvent.change(screen.getByLabelText('Efectivo recibido'),{target:{value:'20.00'}});

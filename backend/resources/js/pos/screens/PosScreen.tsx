@@ -22,6 +22,7 @@ import { TagSmallIcon, XIcon } from '../components/CashierIcons';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   BarcodeIcon,
+  PrintIcon,
   BranchIcon,
   CartIcon,
   CashIcon,
@@ -35,12 +36,12 @@ import {
   QrCodeIcon,
   RefreshIcon,
   RegisterIcon,
-  SearchIcon,
   TrashIcon,
 } from '../components/Icons';
-import { ProductAvailabilityBadge } from '../components/ProductBadges';
 import { QrPaymentModal } from '../components/QrPaymentModal';
+import { ProductSearchResults, canSellNow, optionId } from '../components/ProductSearchResults';
 import { SaleDetailModal } from '../components/SaleDetailModal';
+import { printSale } from '../utils/printSale';
 import type {
   AppScreen,
   Branch,
@@ -213,6 +214,8 @@ function priceChangedQuote(err: ApiError): QuoteResponse | null {
   return q && Array.isArray(q.lines) && Number.isSafeInteger(q.total_cents) ? q : null;
 }
 
+const SEARCH_LIST_ID = 'pos-search-results';
+
 export function PosScreen({
   user,
   workstation,
@@ -242,7 +245,9 @@ export function PosScreen({
   // Entrada por SKU exacto o búsqueda rápida automática
   const [skuInput, setSkuInput] = useState('');
   const [addQtyInput, setAddQtyInput] = useState('1');
-  const [addingSku, setAddingSku] = useState(false);
+  // Búsquedas de código en curso: el campo sigue libre para no perder el siguiente escaneo.
+  const [pendingLookups, setPendingLookups] = useState(0);
+  const addingSku = pendingLookups > 0;
   const [skuError, setSkuError] = useState<string | null>(null);
   const [skuInfo, setSkuInfo] = useState<string | null>(null);
   const [addQtyError, setAddQtyError] = useState<string | null>(null);
@@ -257,13 +262,14 @@ export function PosScreen({
   const wholesaleSeenRef = useRef<Map<number, boolean> | null>(new Map());
   const wholesaleTimerRef = useRef<number | null>(null);
   const skuInputRef = useRef<HTMLInputElement | null>(null);
-  const manualSearchRef = useRef<HTMLInputElement | null>(null);
   const receivedInputRef = useRef<HTMLInputElement | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  // Buscador auxiliar de catálogo de sucursal e imágenes de referencia
+  // Coincidencias del buscador (código o nombre) mientras se escribe
   const [catalogOpen, setCatalogOpen] = useState(false);
-  const [catalogQuery, setCatalogQuery] = useState('');
+  const [catalogTerm, setCatalogTerm] = useState('');
+  const [catalogTotal, setCatalogTotal] = useState(0);
+  const [highlighted, setHighlighted] = useState(-1);
   const [catalogResults, setCatalogResults] = useState<BranchCatalogProduct[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const catalogSeqRef = useRef(0);
@@ -289,6 +295,8 @@ export function PosScreen({
   // Cobro en efectivo con Idempotency-Key
   const [receivedBs, setReceivedBs] = useState<string>(() => uncertainSale?.receivedBs ?? '');
   const [selling, setSelling] = useState(false);
+  // Un código que se terminó de buscar mientras ya se cobraba no debe entrar al carrito.
+  const cartLockedRef = useRef(false);
   const [saleError, setSaleError] = useState<string | null>(
     () => uncertainSale?.errorMessage ?? null,
   );
@@ -347,6 +355,8 @@ export function PosScreen({
     const timer = window.setInterval(() => setQrNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [activeQrAttempt?.expiresAt, hasActiveQrLock]);
+
+  cartLockedRef.current = saleUncertain || selling || hasActiveQrLock;
 
   const loadSessionForBranch = useCallback(
     async (branch: Branch) => {
@@ -463,23 +473,16 @@ export function PosScreen({
         if (previewImage) return;
         if (catalogOpen) {
           e.preventDefault();
-          setCatalogOpen(false);
+          closeSearch();
           skuInputRef.current?.focus();
           return;
         }
       }
       if (saleUncertain || selling) return;
-      if (e.key === 'F2') {
+      if (e.key === 'F2' || e.key === 'F3') {
         e.preventDefault();
         skuInputRef.current?.focus();
         skuInputRef.current?.select();
-      } else if (e.key === 'F3') {
-        e.preventDefault();
-        setCatalogOpen(true);
-        window.setTimeout(() => {
-          manualSearchRef.current?.focus();
-          manualSearchRef.current?.select();
-        }, 0);
       } else if (e.key === 'F4') {
         if (receivedInputRef.current && !receivedInputRef.current.disabled) {
           e.preventDefault();
@@ -736,7 +739,7 @@ export function PosScreen({
   }
 
   function addProductToCart(product: BranchCatalogProduct, quantityToAdd: number) {
-    if (saleUncertain || selling || hasActiveQrLock) return;
+    if (cartLockedRef.current) return;
     setSkuError(null);
     setSkuInfo(null);
     setSaleError(null);
@@ -801,10 +804,15 @@ export function PosScreen({
         branchId,
         q: queryText.trim(),
         page: 1,
-        perPage: 12,
+        perPage: 20,
+        availableFirst: true,
       });
       if (seq === catalogSeqRef.current) {
-        setCatalogResults(res.data);
+        setCatalogResults(Array.isArray(res?.data) ? res.data : []);
+        setCatalogTotal(res?.total ?? 0);
+        setCatalogTerm(queryText.trim());
+        setHighlighted(-1);
+        setCatalogOpen(true);
       }
       return res;
     } catch (err) {
@@ -819,27 +827,46 @@ export function PosScreen({
     }
   }, []);
 
+  /** Cierra las coincidencias y descarta cualquier búsqueda que siga en camino. */
+  function closeSearch() {
+    catalogSeqRef.current += 1;
+    setLoadingCatalog(false);
+    setCatalogOpen(false);
+    setCatalogResults([]);
+    setHighlighted(-1);
+  }
+
+  // Busca mientras se escribe. Un lector termina con Enter antes de la espera y no llega a buscar.
   useEffect(() => {
-    if (!catalogOpen || selectedBranchId === null || saleUncertain || selling) return;
+    const term = skuInput.trim();
+    if (term.length < 2 || selectedBranchId === null || saleUncertain || selling || hasActiveQrLock) return;
     const timer = window.setTimeout(() => {
-      void runCatalogSearch(selectedBranchId, catalogQuery);
+      void runCatalogSearch(selectedBranchId, term);
     }, 240);
     return () => window.clearTimeout(timer);
-  }, [catalogOpen, catalogQuery, runCatalogSearch, saleUncertain, selectedBranchId, selling]);
+  }, [hasActiveQrLock, runCatalogSearch, saleUncertain, selectedBranchId, selling, skuInput]);
 
   async function handleAddByExactSku(event: React.FormEvent) {
     event.preventDefault();
-    if (selectedBranchId === null || addingSku || saleUncertain || selling) return;
+    if (selectedBranchId === null || cartLockedRef.current) return;
 
-    setSkuError(null);
-    setSkuInfo(null);
     const term = skuInput.trim();
     if (term.length === 0) {
-      setSkuError('Escanea el código o escribe el SKU o nombre del producto.');
+      if (addingSku) return;
+      setSkuInfo(null);
+      setSkuError('Escanea el código o escribe el nombre del producto.');
       skuInputRef.current?.focus();
       return;
     }
+    // Solo se agrega una coincidencia si la persona la eligió con las flechas.
+    const chosen = catalogOpen ? catalogResults[highlighted] : undefined;
+    if (chosen) {
+      if (canSellNow(chosen)) handleAddFromCatalog(chosen);
+      return;
+    }
 
+    setSkuError(null);
+    setSkuInfo(null);
     const qty = parseQuantityText(addQtyInput);
     if (qty.value === null) {
       setAddQtyError(qty.error);
@@ -847,43 +874,42 @@ export function PosScreen({
     }
     setAddQtyError(null);
 
-    setAddingSku(true);
+    // El campo se libera ya: si se escanea otro producto enseguida, los dos entran.
+    setSkuInput('');
+    setAddQtyInput('1');
+    closeSearch();
+    skuInputRef.current?.focus();
+    const giveBack = () => {
+      setSkuInput((current) => (current === '' ? term : current));
+      setAddQtyInput((current) => (current === '1' ? addQtyInput : current));
+    };
+    setPendingLookups((n) => n + 1);
     try {
-      const found = await findBranchProductByExactSku(selectedBranchId, term);
-      addProductToCart(found, qty.value);
-      setSkuInput('');
-      setAddQtyInput('1');
-      skuInputRef.current?.focus();
+      addProductToCart(await findBranchProductByExactSku(selectedBranchId, term), qty.value);
     } catch (err) {
-      if (err instanceof ApiError) {
-        if (err.status === 404) {
-          const fallback = await runCatalogSearch(selectedBranchId, term);
-          if (fallback && fallback.data.length > 0) {
-            setCatalogQuery(term);
-            setCatalogOpen(true);
-            setSkuInfo(
-              fallback.total === 1
-                ? `Se encontró 1 coincidencia para «${term}». Elígela abajo.`
-                : `Se encontraron ${fallback.total} coincidencias para «${term}». Elige el producto abajo.`,
-            );
-            return;
-          }
-          setSkuError(`No encontramos «${term}». Revisa el código o búscalo por nombre en Catálogo.`);
-        } else {
-          setSkuError(err.message);
-        }
-      } else {
+      giveBack();
+      if (!(err instanceof ApiError)) {
         setSkuError('No se pudo buscar el producto. Revisa la conexión e intenta de nuevo.');
+      } else if (err.status !== 404) {
+        setSkuError(err.message);
+      } else {
+        const fallback = await runCatalogSearch(selectedBranchId, term);
+        if (fallback && fallback.data.length === 0) {
+          closeSearch();
+          setSkuError(`No encontramos «${term}». Revisa el código o prueba con parte del nombre.`);
+        }
       }
     } finally {
-      setAddingSku(false);
+      setPendingLookups((n) => n - 1);
     }
   }
 
-  async function handleSearchCatalogHelper(event: React.FormEvent) {
+  function handleSearchKeyDown(event: React.KeyboardEvent) {
+    if (!catalogOpen || catalogResults.length === 0) return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    if (selectedBranchId === null || saleUncertain || selling) return;
-    await runCatalogSearch(selectedBranchId, catalogQuery);
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    setHighlighted((i) => Math.max(-1, Math.min(catalogResults.length - 1, i + step)));
   }
 
   function handleAddFromCatalog(item: BranchCatalogProduct) {
@@ -894,6 +920,7 @@ export function PosScreen({
     }
     setAddQtyError(null);
     addProductToCart(item, parsed.value);
+    closeSearch();
     setSkuInput('');
     setAddQtyInput('1');
     setSkuInfo(null);
@@ -1414,6 +1441,14 @@ export function PosScreen({
     }, 250);
   }
 
+  async function handlePrintSale(saleId: number) {
+    try {
+      printSale(await getSaleDetail(saleId));
+    } catch (err) {
+      setSkuError(err instanceof ApiError ? err.message : 'No se pudo preparar la nota de venta.');
+    }
+  }
+
   async function handleOpenSaleLines(saleId: number) {
     try {
       const detail = await getSaleDetail(saleId);
@@ -1494,7 +1529,7 @@ export function PosScreen({
           )}
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() => {
               if (!activeBranch) return;
               void loadSessionForBranch(activeBranch);
@@ -1596,6 +1631,14 @@ export function PosScreen({
                   <span>Ver detalle</span>
                 </button>
                 <button
+                  type="button"
+                  className="mj-btn mj-btn-secondary"
+                  onClick={() => void handlePrintSale(lastCompletedSale.sale_id)}
+                >
+                  <PrintIcon size={16} />
+                  <span>Imprimir</span>
+                </button>
+                <button
                   ref={nextCustomerBtnRef}
                   type="button"
                   className="mj-btn mj-btn-primary cb-next-customer"
@@ -1634,11 +1677,16 @@ export function PosScreen({
                   className="mj-pos-scanner-form"
                   noValidate
                 >
-                  <div className="mj-field mj-pos-sku-field">
+                  <div
+                    className="mj-field mj-pos-sku-field"
+                    onBlur={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget)) closeSearch();
+                    }}
+                  >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <BarcodeIcon size={16} />
                       <label className="mj-label" htmlFor="pos-sku-input">
-                        Código SKU exacto
+                        Escanea o busca por nombre
                       </label>
                       <span className="mj-kbd-hint" aria-hidden="true">
                         F2
@@ -1648,16 +1696,44 @@ export function PosScreen({
                       ref={skuInputRef}
                       id="pos-sku-input"
                       type="text"
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded={catalogOpen && catalogResults.length > 0}
+                      aria-controls={SEARCH_LIST_ID}
+                      aria-activedescendant={
+                        catalogOpen && catalogResults[highlighted]
+                          ? optionId(SEARCH_LIST_ID, catalogResults[highlighted].id)
+                          : undefined
+                      }
                       autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="off"
                       spellCheck={false}
                       maxLength={SKU_MAX_LENGTH}
                       enterKeyHint="search"
                       className="mj-input mj-pos-sku-input"
-                      placeholder="Escanea o escribe el código y presiona Enter"
+                      placeholder="Código, nombre o marca"
                       value={skuInput}
-                      onChange={(e) => setSkuInput(e.target.value)}
-                      disabled={addingSku || saleUncertain || selling || hasActiveQrLock}
+                      onChange={(e) => {
+                        setSkuInput(e.target.value);
+                        setHighlighted(-1);
+                        if (skuError) setSkuError(null);
+                        if (e.target.value.trim().length < 2) closeSearch();
+                      }}
+                      onKeyDown={handleSearchKeyDown}
+                      disabled={saleUncertain || selling || hasActiveQrLock}
                     />
+                    {catalogOpen && (
+                      <ProductSearchResults
+                        id={SEARCH_LIST_ID}
+                        term={catalogTerm}
+                        results={catalogResults}
+                        total={catalogTotal}
+                        loading={loadingCatalog}
+                        highlighted={highlighted}
+                        onPick={handleAddFromCatalog}
+                      />
+                    )}
                   </div>
 
                   <div className="mj-field cb-scan-qty-field">
@@ -1672,6 +1748,7 @@ export function PosScreen({
                       maxLength={6}
                       className={`mj-input ${addQtyError ? 'has-error' : ''}`}
                       value={addQtyInput}
+                      onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) => {
                         setAddQtyInput(e.target.value);
                         if (addQtyError) setAddQtyError(null);
@@ -1679,7 +1756,7 @@ export function PosScreen({
                       onBlur={() => {
                         if (addQtyInput.trim() !== '') setAddQtyError(parseQuantityText(addQtyInput).error);
                       }}
-                      disabled={addingSku || saleUncertain || selling || hasActiveQrLock}
+                      disabled={saleUncertain || selling || hasActiveQrLock}
                       aria-invalid={addQtyError ? true : undefined}
                       aria-describedby={addQtyError ? 'pos-qty-error' : undefined}
                     />
@@ -1688,29 +1765,10 @@ export function PosScreen({
                   <button
                     type="submit"
                     className="mj-btn mj-btn-primary"
-                    disabled={addingSku || saleUncertain || selling || hasActiveQrLock}
+                    disabled={saleUncertain || selling || hasActiveQrLock}
                   >
                     <PlusIcon size={16} />
                     <span>{addingSku ? 'Agregando…' : 'Agregar al carrito'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn-secondary"
-                    onClick={() => {
-                      setCatalogOpen((prev) => {
-                        const next = !prev;
-                        if (next) {
-                          window.setTimeout(() => manualSearchRef.current?.focus(), 0);
-                        }
-                        return next;
-                      });
-                    }}
-                    disabled={saleUncertain || selling}
-                    aria-expanded={catalogOpen}
-                  >
-                    <SearchIcon size={15} />
-                    <span>{catalogOpen ? 'Ocultar catálogo' : 'Catálogo'}</span>
                   </button>
                 </form>
                 {addQtyError && (
@@ -1721,10 +1779,10 @@ export function PosScreen({
 
                 <div className="mj-pos-shortcuts-bar" aria-label="Atajos de teclado">
                   <span>
-                    <kbd>F2</kbd> Escanear
+                    <kbd>F2</kbd> Buscar
                   </span>
                   <span>
-                    <kbd>F3</kbd> Buscar por nombre
+                    <kbd>↑</kbd> <kbd>↓</kbd> Elegir
                   </span>
                   <span>
                     <kbd>F4</kbd> Efectivo recibido
@@ -1732,173 +1790,7 @@ export function PosScreen({
                   <span>
                     <kbd>F8</kbd> Monto exacto
                   </span>
-                  <span>
-                    <kbd>Esc</kbd> Volver al escáner
-                  </span>
                 </div>
-                {/* BUSCADOR AUXILIAR DE CATÁLOGO */}
-                {catalogOpen && (
-                  <div className="mj-form-section" style={{ marginTop: 12, marginBottom: 0 }}>
-                    <form
-                      onSubmit={handleSearchCatalogHelper}
-                      style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}
-                    >
-                      <input
-                        ref={manualSearchRef}
-                        id="pos-manual-search-input"
-                        type="search"
-                        className="mj-input"
-                        style={{ flex: '1 1 200px' }}
-                        placeholder="Buscar por nombre, marca o SKU"
-                        maxLength={SKU_MAX_LENGTH}
-                        aria-label="Buscar juguete en catálogo"
-                        value={catalogQuery}
-                        onChange={(e) => setCatalogQuery(e.target.value)}
-                        disabled={saleUncertain || selling}
-                      />
-                      <button
-                        type="submit"
-                        className="mj-btn mj-btn-secondary mj-btn-sm"
-                        disabled={loadingCatalog || saleUncertain || selling}
-                      >
-                        {loadingCatalog ? 'Buscando…' : 'Buscar'}
-                      </button>
-                    </form>
-
-                    {catalogResults.length > 0 ? (
-                      <div className="mj-table-wrap">
-                        <table className="mj-table mj-table-compact">
-                          <thead>
-                            <tr>
-                              <th>SKU</th>
-                              <th>Producto</th>
-                              <th>Público / Mayorista</th>
-                              <th>Stock</th>
-                              <th />
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {catalogResults.map((item) => {
-                              const thumbUrl = item.image_urls?.[0] ?? null;
-                              const hasValidImg = Boolean(thumbUrl && !brokenImageUrls[thumbUrl]);
-                              return (
-                                <tr key={item.id}>
-                                  <td>
-                                    <span className="mj-sku-pill">{item.sku}</span>
-                                    {item.factory_code && item.factory_code !== item.sku && (
-                                      <div
-                                        style={{
-                                          fontSize: 11,
-                                          color: 'var(--mj-ink-muted)',
-                                          marginTop: 2,
-                                        }}
-                                      >
-                                        Fáb: {item.factory_code}
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td>
-                                    <div className="mj-pos-product-cell">
-                                      {hasValidImg && thumbUrl ? (
-                                        <button
-                                          type="button"
-                                          className="mj-pos-thumb is-clickable"
-                                          title={`Ampliar imagen de ${item.name}`}
-                                          aria-label={`Ampliar imagen de ${item.name}`}
-                                          onClick={() =>
-                                            setPreviewImage({
-                                              url: thumbUrl,
-                                              name: item.name,
-                                              sku: item.sku,
-                                            })
-                                          }
-                                        >
-                                          <img
-                                            src={thumbUrl}
-                                            alt={item.name}
-                                            loading="lazy"
-                                            referrerPolicy="no-referrer"
-                                            onError={() =>
-                                              setBrokenImageUrls((prev) => ({
-                                                ...prev,
-                                                [thumbUrl]: true,
-                                              }))
-                                            }
-                                          />
-                                        </button>
-                                      ) : (
-                                        <span className="mj-pos-thumb" aria-hidden="true">
-                                          <ImageIcon size={17} />
-                                        </span>
-                                      )}
-                                      <div style={{ minWidth: 0 }}>
-                                        <div style={{ fontWeight: 700, color: 'var(--mj-ink)' }}>
-                                          {item.name}
-                                        </div>
-                                        {(item.category || item.brand) && (
-                                          <div
-                                            style={{
-                                              fontSize: 11.5,
-                                              color: 'var(--mj-ink-muted)',
-                                            }}
-                                          >
-                                            {[item.category, item.brand]
-                                              .filter(Boolean)
-                                              .join(' · ')}
-                                          </div>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </td>
-                                  <td style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums' }}>
-                                    {formatCentsToBolivianos(item.retail_cents)} /{' '}
-                                    <strong>{formatCentsToBolivianos(item.wholesale_cents)}</strong>
-                                    <span className="cb-tier-min">
-                                      Mayorista desde {item.wholesale_min_units ?? 3} u.
-                                    </span>
-                                  </td>
-                                  <td>
-                                    <ProductAvailabilityBadge product={item} />
-                                  </td>
-                                  <td style={{ textAlign: 'right' }}>
-                                    <button
-                                      type="button"
-                                      className="mj-btn mj-btn-primary mj-btn-sm"
-                                      disabled={
-                                        saleUncertain ||
-                                        selling ||
-                                        !item.stock_configured ||
-                                        (item.stock_mode === 'controlled' &&
-                                          (item.stock_units ?? 0) <= 0)
-                                      }
-                                      onClick={() => handleAddFromCatalog(item)}
-                                    >
-                                      <PlusIcon size={15} />
-                                      <span>Agregar</span>
-                                    </button>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : (
-                      !loadingCatalog &&
-                      catalogQuery.trim() !== '' && (
-                        <div
-                          style={{
-                            fontSize: 12.5,
-                            color: 'var(--mj-ink-muted)',
-                            padding: '6px 2px',
-                          }}
-                        >
-                          No hay productos que coincidan con «{catalogQuery.trim()}».
-                        </div>
-                      )
-                    )}
-                  </div>
-                )}
               </div>
 
               {/* TABLA COMPACTA UNIFICADA DEL CARRITO Y PRECIO APLICADO */}
@@ -1977,7 +1869,7 @@ export function PosScreen({
                   <div className="mj-empty-state mj-cart-empty">
                     <BarcodeIcon size={28} />
                     <h3>El carrito está vacío</h3>
-                    <p>Escanea un producto o escribe su código arriba para empezar.</p>
+                    <p>Escanea un producto o búscalo por nombre para empezar.</p>
                   </div>
                 ) : (
                   <div className="mj-table-wrap">

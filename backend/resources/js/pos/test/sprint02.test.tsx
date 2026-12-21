@@ -109,7 +109,7 @@ describe('Sprint 02 — Catálogo de productos por sucursal y visibilidad para c
           });
         }
         if (url.startsWith('/api/products?')) {
-          if (url.includes('sku=%20001A%2BB%20')) {
+          if (url.includes('sku=001A%2BB')) {
             return jsonResponse({
               ...demoProducts[0],
               sku: ' 001A+B ',
@@ -170,16 +170,16 @@ describe('Sprint 02 — Catálogo de productos por sucursal y visibilidad para c
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
 
-    // Probar lectura de SKU exacto con espacios y caracteres especiales sin recortar
-    const exactInput = screen.getByLabelText('SKU exacto a consultar');
+    // Escanear un código en el buscador abre su ficha directamente, sin perder ceros ni símbolos
+    const exactInput = screen.getByLabelText('Buscar productos en la sucursal');
     fireEvent.change(exactInput, { target: { value: ' 001A+B ' } });
-    fireEvent.click(screen.getByRole('button', { name: /Buscar código/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }));
 
     await waitFor(() => {
       expect(screen.getByText('Juguete Código Exacto')).toBeInTheDocument();
     });
     expect(
-      requestedUrls.some((u) => u === '/api/products?branch_id=1&sku=%20001A%2BB%20'),
+      requestedUrls.some((u) => u === '/api/products?branch_id=1&sku=001A%2BB'),
     ).toBe(true);
   });
 });

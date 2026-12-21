@@ -412,3 +412,35 @@ export function HistoryIcon({ size = 20 }: IconProps) {
     </svg>
   );
 }
+
+export function PrintIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M7 8V3h10v5" />
+      <path d="M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+      <path d="M7 14h10v7H7z" />
+    </svg>
+  );
+}
+
+/** Traslado: mercadería que va de una sucursal a otra. */
+export function TransferIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M4 8h15" />
+      <path d="m15 4 4 4-4 4" />
+      <path d="M20 16H5" />
+      <path d="m9 12-4 4 4 4" />
+    </svg>
+  );
+}
+
+export function DownloadIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M12 4v11" />
+      <path d="m7.5 11 4.5 4.5 4.5-4.5" />
+      <path d="M5 20h14" />
+    </svg>
+  );
+}

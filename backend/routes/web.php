@@ -14,7 +14,7 @@ use App\Http\Middleware\RequireAdmin;
 
 // IDs numéricos en todas las rutas (los intentos QR usan un identificador público UUID): un valor no válido responde 404, no 500.
 Route::patterns(['id'=>'[A-Za-z0-9\-]{1,64}','session'=>'[0-9]{1,18}','sale'=>'[0-9]{1,18}','branch'=>'[0-9]{1,18}','product'=>'[0-9]{1,18}',
-    'register'=>'[0-9]{1,18}','user'=>'[0-9]{1,18}','receipt'=>'[0-9]{1,18}']);
+    'register'=>'[0-9]{1,18}','user'=>'[0-9]{1,18}','receipt'=>'[0-9]{1,18}','transfer'=>'[0-9]{1,18}']);
 
 Route::get('/', function () {
     return view('pos');
@@ -85,6 +85,13 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
         Route::get('/branches/{branch}/receipts', [\App\Http\Controllers\ReceiptController::class, 'index']);
         Route::post('/branches/{branch}/receipts', [\App\Http\Controllers\ReceiptController::class, 'store'])->middleware('throttle:30,1');
         Route::get('/branches/{branch}/receipts/{receipt}', [\App\Http\Controllers\ReceiptController::class, 'show']);
+        Route::get('/branches/{branch}/attention', [\App\Http\Controllers\BranchOverviewController::class, 'attention']);
+        Route::get('/branches/{branch}/stock-count', [\App\Http\Controllers\BranchOverviewController::class, 'countProgress']);
+        Route::post('/branches/{branch}/stock-count', [\App\Http\Controllers\BranchOverviewController::class, 'count']);
+        Route::get('/branches/{branch}/transfers', [\App\Http\Controllers\StockTransferController::class, 'index']);
+        Route::post('/branches/{branch}/transfers', [\App\Http\Controllers\StockTransferController::class, 'store'])->middleware('throttle:30,1');
+        Route::get('/branches/{branch}/transfers/{transfer}', [\App\Http\Controllers\StockTransferController::class, 'show']);
+        Route::get('/product-categories', [ProductController::class, 'categories']);
         Route::get('/products', [ProductController::class, 'index']);
         Route::get('/products/{product}', [ProductController::class, 'show']);
         Route::get('/products/{product}/stocks', [ProductController::class, 'stocks']);

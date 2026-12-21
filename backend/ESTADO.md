@@ -256,3 +256,9 @@ No se contactó al banco. La autenticación real continúa bloqueada: el botón 
 ## 2026-12-21 — Migración de catálogo eliminada
 
 Se eliminó la pantalla «Migración de catálogo», su API `/api/admin/catalog-imports`, sus servicios, scripts Python y pruebas. La confirmación nunca estuvo habilitada y el catálogo real ya está cargado; los productos se crean en Productos y la mercadería se registra en Recepciones. Las tablas `catalog_import*` quedan sin uso y no se borraron. Detalle en [IMPORTACION.md](IMPORTACION.md).
+
+## 2026-12-21 — Flujo de venta, conteo físico y traslados
+
+Vender tiene un solo buscador (código o nombre) y sus resultados no mueven el carrito. Se añadió nota de venta imprimible desde el navegador, sin valor fiscal; no usa la cola de impresión térmica. Administración suma Conteo físico, Traslados entre sucursales, «Por atender» en el Panel, filtros por categoría y orden en Productos, y exportación de reportes a Excel. Cada pantalla tiene su dirección, por lo que Atrás y Adelante del navegador funcionan.
+
+Requiere la migración aditiva `2026_12_21_000050_create_stock_transfers`. Las devoluciones y anulaciones de ventas no se implementaron: falta que el negocio decida si las acepta.

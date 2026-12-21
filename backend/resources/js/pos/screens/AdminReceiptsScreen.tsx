@@ -18,7 +18,8 @@ import type {
   PurchaseReceiptList,
   PurchaseReceiptSummary,
 } from '../types/api';
-import { centsToDecimalInput, formatCentsToBolivianos, parseMoneyInput } from '../utils/money';
+import { formatServerDateTime } from '../utils/datetime';
+import { centsToDecimalInput, formatCentsToBolivianos, formatUnits, parseMoneyInput } from '../utils/money';
 
 const PER_PAGE = 25;
 const MAX_LINES = 300;
@@ -42,21 +43,6 @@ interface DraftHeader {
 }
 
 const EMPTY_HEADER: DraftHeader = { supplier: '', container: '', document: '', note: '' };
-
-const dateFormat = new Intl.DateTimeFormat('es-BO', {
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : dateFormat.format(d);
-}
-
-const unitsFormat = new Intl.NumberFormat('es-BO');
 
 function lineUnits(line: DraftLine): number | null {
   const raw = line.units.trim();
@@ -137,12 +123,12 @@ export function AdminReceiptsScreen() {
         <div className="mj-page-actions">
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() => void load()}
             disabled={loading}
           >
             <RefreshIcon size={16} />
-            Actualizar
+            <span>Actualizar</span>
           </button>
           <button
             type="button"
@@ -167,15 +153,15 @@ export function AdminReceiptsScreen() {
         <div className="mj-stats-grid mj-receipts-stats">
           <div className="mj-stat-card">
             <span className="mj-stat-label">Recepciones</span>
-            <span className="mj-stat-value">{unitsFormat.format(totals.receipts)}</span>
+            <span className="mj-stat-value">{formatUnits(totals.receipts)}</span>
           </div>
           <div className="mj-stat-card">
             <span className="mj-stat-label">Contenedores</span>
-            <span className="mj-stat-value">{unitsFormat.format(totals.containers)}</span>
+            <span className="mj-stat-value">{formatUnits(totals.containers)}</span>
           </div>
           <div className="mj-stat-card">
             <span className="mj-stat-label">Unidades recibidas</span>
-            <span className="mj-stat-value">{unitsFormat.format(totals.units)}</span>
+            <span className="mj-stat-value">{formatUnits(totals.units)}</span>
           </div>
         </div>
       )}
@@ -240,7 +226,7 @@ export function AdminReceiptsScreen() {
                   {list.data.map((r) => (
                     <tr key={r.id}>
                       <td data-label="Fecha">
-                        <div>{formatDate(r.received_at)}</div>
+                        <div>{formatServerDateTime(r.received_at)}</div>
                         <div className="mj-product-cell-meta">
                           {r.source === 'migrated' ? 'Sistema anterior' : (r.user_name ?? '—')}
                         </div>
@@ -254,7 +240,7 @@ export function AdminReceiptsScreen() {
                         {r.line_count}
                       </td>
                       <td data-label="Unidades" className="is-num">
-                        {unitsFormat.format(r.total_units)}
+                        {formatUnits(r.total_units)}
                       </td>
                       <td data-label="Costo total" className="is-num">
                         {r.total_cost_cents === null
@@ -315,7 +301,7 @@ export function AdminReceiptsScreen() {
           onCreated={(r) => {
             setFormOpen(false);
             setSuccessMsg(
-              `Recepción registrada: ${unitsFormat.format(r.total_units)} unidades de ${r.line_count} ${
+              `Recepción registrada: ${formatUnits(r.total_units)} unidades de ${r.line_count} ${
                 r.line_count === 1 ? 'producto' : 'productos'
               } sumadas al stock de ${branchName}.`,
             );
@@ -348,7 +334,7 @@ function ReceiptDetailDialog({
         <dl className="mj-receipt-facts">
           <div>
             <dt>Fecha</dt>
-            <dd>{formatDate(receipt.received_at)}</dd>
+            <dd>{formatServerDateTime(receipt.received_at)}</dd>
           </div>
           <div>
             <dt>Proveedor</dt>
@@ -404,7 +390,7 @@ function ReceiptDetailDialog({
                     </div>
                   </td>
                   <td data-label="Unidades" className="is-num">
-                    {unitsFormat.format(l.units)}
+                    {formatUnits(l.units)}
                   </td>
                   <td data-label="Costo unitario" className="is-num">
                     {l.unit_cost_cents === null ? '—' : formatCentsToBolivianos(l.unit_cost_cents)}
@@ -420,7 +406,7 @@ function ReceiptDetailDialog({
             <tfoot>
               <tr>
                 <th scope="row">Total</th>
-                <td className="is-num">{unitsFormat.format(receipt.total_units)}</td>
+                <td className="is-num">{formatUnits(receipt.total_units)}</td>
                 <td />
                 <td className="is-num">
                   {receipt.total_cost_cents === null
@@ -816,7 +802,7 @@ function NewReceiptDialog({ branchId, branchName, onClose, onCreated }: NewRecei
       </div>
       <div className="mj-modal-footer is-sticky mj-receipt-footer">
         <div className="mj-receipt-total" aria-live="polite">
-          <strong>{unitsFormat.format(summary.units)} u.</strong> en {lines.length}{' '}
+          <strong>{formatUnits(summary.units)} u.</strong> en {lines.length}{' '}
           {lines.length === 1 ? 'producto' : 'productos'}
           {summary.cost !== null && <> · {formatCentsToBolivianos(summary.cost)}</>}
         </div>

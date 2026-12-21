@@ -174,3 +174,16 @@ El POS dispone del control `Cancelar QR en el banco` para intentos pendientes; a
 ## Autenticación bancaria aislada preparada
 
 `POST /api/admin/bank-settings/test` requiere sesión y permiso bancario, JSON con `current_password` y `confirmed:true`. En pruebas exclusivamente simuladas devuelve `validation_status` (`success` o `failed`), `validated_at` y mensaje genérico; registra un evento sin datos sensibles. Si la configuración cambia durante la llamada responde 409 sin registrar una validación obsoleta. No retorna ni guarda el token. La operación real sigue bloqueada por defecto; el simulador SQLite de archivo no puede realizarla. `PUT /api/admin/bank-settings` rechaza guardar credenciales en el simulador. Ninguno de estos pasos habilita cobros QR.
+
+## Mercadería y pendientes — conteo físico, traslados y Panel
+
+Todas requieren administrador con la sucursal asignada; sin asignación responden 403.
+
+- `GET /api/admin/branches/{branch}/attention`: `qr_to_review`, `out_of_stock`, `out_of_stock_selling` (agotados vendidos en 30 días), `cash_differences` (`count`, `total_cents`, últimos 7 días) y `stale_open_sessions`.
+- `GET /api/admin/branches/{branch}/stock-count?since=AAAA-MM-DD&page=&per_page=`: avance del conteo desde esa fecha de Bolivia: `total`, `counted`, `recent` y `pending` paginado.
+- `POST /api/admin/branches/{branch}/stock-count` con `Idempotency-Key`: `{ "product_id": 1, "units": 10, "expected_units": 12 }`. `expected_units` es el stock que se mostró al contar (`null` si no estaba configurado). Si cambió mientras tanto responde 409 y no guarda nada.
+- `GET /api/admin/branches/{branch}/transfers` y `GET /api/admin/branches/{branch}/transfers/{transfer}`: traslados que salen de la sucursal o llegan a ella.
+- `POST /api/admin/branches/{branch}/transfers` con `Idempotency-Key`: `{ "to_branch_id": 2, "note": null, "lines": [{ "sku": "001A", "units": 3 }] }`. Se registra completo o no se registra: resta en el origen (`transfer_out`), suma en el destino (`transfer_in`) y deja constancia en la bitácora.
+- `GET /api/admin/product-categories`: categorías con cantidad de productos. `GET /api/admin/products` acepta además `category` y `sort` (`name`, `newest`, `price_asc`, `price_desc`, `stock_asc`, `stock_desc`).
+- `GET /api/catalog/products` acepta `available_first=1` para listar primero lo que se puede vender.
+- El detalle de una venta incluye `branch_name`, `register_name` y `cashier_name`, que usa la nota de venta impresa.

@@ -1444,3 +1444,563 @@ select.mj-input.has-error {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ==================== REPORTES: una tarjeta con pestañas y una fila de filtros ==================== */
+.mj-report-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.mj-report-head .mj-subtabs {
+  min-width: 0;
+}
+
+.mj-report-context {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cb-text-secondary, #5b6b7a);
+  white-space: nowrap;
+}
+
+.mj-report-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.mj-report-filters > .mj-field {
+  flex: 0 1 200px;
+  min-width: 160px !important;
+  margin: 0;
+}
+
+.mj-report-filters > .mj-report-search {
+  flex: 1 1 320px;
+  max-width: 560px;
+}
+
+.mj-report-search-row {
+  display: flex;
+  gap: 8px;
+}
+
+.mj-report-search-row .mj-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mj-report-search-row .mj-btn {
+  min-height: 44px;
+}
+
+/* Filas por página al final de la fila, separado de los filtros. */
+.mj-report-filters > .mj-report-perpage {
+  flex: 0 0 140px;
+  min-width: 140px !important;
+  margin-left: auto;
+}
+
+/* Tarjetas de cifras con ancho de lectura, no estiradas a todo el ancho. */
+.mj-report-stats {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 340px));
+  margin-bottom: 16px;
+}
+
+.mj-report-table th.is-num,
+.mj-report-table td.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .mj-report-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mj-report-filters > .mj-field,
+  .mj-report-filters > .mj-report-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .mj-report-filters > .mj-report-perpage {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .mj-report-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mj-report-table td.is-num {
+    text-align: right;
+  }
+}
+
+/* Buscar: mismo alto que el resto de controles, sin desalinear la etiqueta. */
+.mj-report-search-row .mj-btn {
+  min-height: 0;
+  align-self: stretch;
+}
+
+/* Pantallas angostas: filtros de a dos por fila (fechas juntas, caja y cajera juntas). */
+@media (max-width: 640px) {
+  .mj-report-filters > .mj-field,
+  .mj-report-filters > .mj-report-perpage {
+    flex: 1 1 calc(50% - 6px);
+    min-width: 0 !important;
+    max-width: calc(50% - 6px);
+    margin-left: 0;
+  }
+
+  .mj-report-filters > .mj-report-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .mj-report-context {
+    white-space: normal;
+  }
+}
+
+/* Las tarjetas de cifras de Reportes ganan a las reglas generales de .mj-stats-grid. */
+.mj-stats-grid.mj-report-stats {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 340px));
+}
+
+/* En escritorio caben fechas, tres filtros y filas por página en una sola fila. */
+.mj-report-filters > .mj-field {
+  flex-basis: 160px;
+}
+
+@media (max-width: 640px) {
+  .mj-stats-grid.mj-report-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mj-stats-grid.mj-report-stats {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 320px));
+}
+
+/* Un select nunca más angosto que su texto (si no, la flecha se encima); las fechas, ancho fijo. */
+.mj-report-filters > .mj-field:has(> .mj-select) {
+  flex: 0 1 auto;
+  min-width: max-content !important;
+}
+
+.mj-report-filters > .mj-field:has(> .mj-select) .mj-select {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.mj-report-filters > .mj-field:has(> input[type='date']) {
+  flex: 0 1 150px;
+}
+
+@media (max-width: 640px) {
+  .mj-stats-grid.mj-report-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .mj-report-filters > .mj-field:has(> .mj-select),
+  .mj-report-filters > .mj-field:has(> input[type='date']) {
+    flex: 1 1 calc(50% - 6px);
+    min-width: 0 !important;
+  }
+}
+
+/* ==================== PANEL: POR ATENDER ==================== */
+.mj-attention {
+  margin-bottom: 14px;
+}
+
+.mj-attention-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mj-attention-list button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  min-height: 64px;
+  padding: 10px 14px;
+  color: var(--cb-text);
+  font: inherit;
+  text-align: left;
+  background: #fff;
+  border: 1px solid var(--cb-border);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.mj-attention-list button:hover {
+  background: var(--cb-blue-soft);
+  border-color: var(--cb-blue-border);
+}
+
+.mj-attention-list strong {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mj-attention-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mj-attention-text small {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--cb-text-secondary);
+}
+
+.mj-dash-top-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==================== CONTEO FÍSICO Y TRASLADOS ==================== */
+.mj-count-grid,
+.mj-count-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+
+.mj-count-grid > .mj-card,
+.mj-count-lists > .mj-card {
+  margin: 0;
+}
+
+.mj-count-work form {
+  display: grid;
+  gap: 16px;
+}
+
+.mj-count-work .mj-receipt-lookup {
+  display: flex;
+  gap: 10px;
+}
+
+.mj-count-product {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.mj-count-product img,
+.mj-count-product .mj-receipt-thumb-empty {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--cb-border);
+  border-radius: 12px;
+}
+
+.mj-count-product h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.mj-count-product p {
+  margin: 8px 0 0;
+  color: var(--cb-text-secondary);
+}
+
+.mj-input.mj-count-quantity {
+  max-width: 220px;
+  min-height: 56px;
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mj-count-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.mj-count-progress {
+  display: grid;
+  gap: 14px;
+}
+
+.mj-count-figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--cb-text-secondary);
+}
+
+.mj-count-figure strong {
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--cb-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.mj-count-bar {
+  height: 8px;
+  overflow: hidden;
+  background: #e9eef3;
+  border-radius: 4px;
+}
+
+.mj-count-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--cb-primary);
+}
+
+.mj-count-empty {
+  margin: 12px 0 0;
+  color: var(--cb-text-secondary);
+}
+
+.mj-receipt-results.mj-count-list {
+  max-height: none;
+  padding: 0;
+  border: 0;
+}
+
+.mj-count-row-main {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mj-count-row-meta {
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--cb-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mj-count-row-meta.is-error {
+  color: var(--cb-danger);
+  font-weight: 600;
+}
+
+.mj-lookup-stock {
+  flex: none;
+  color: var(--cb-text-secondary);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mj-lookup-stock strong,
+strong.mj-lookup-stock {
+  color: var(--cb-text);
+}
+
+.mj-count-recent {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mj-count-recent li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 0;
+  border-top: 1px solid var(--cb-border);
+}
+
+.mj-count-recent li:first-child {
+  border-top: 0;
+}
+
+.mj-count-recent .mj-receipt-qty {
+  flex: none;
+  width: 96px;
+}
+
+.mj-transfer-head {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mj-transfer-from {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+  font-weight: 600;
+}
+
+.mj-transfer-head .mj-select {
+  width: 100%;
+}
+
+.mj-transfer-route {
+  margin: 0;
+}
+
+.mj-transfer-route span {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--cb-text-secondary);
+}
+
+@media (max-width: 900px) {
+  .mj-count-grid,
+  .mj-count-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* En el teléfono primero se cuenta; el avance va compacto debajo. */
+  .mj-count-product img,
+  .mj-count-product .mj-receipt-thumb-empty {
+    width: 72px;
+    height: 72px;
+  }
+}
+
+@media (max-width: 640px) {
+  .mj-count-actions .mj-btn {
+    flex: 1;
+    min-height: 48px;
+  }
+
+  .mj-input.mj-count-quantity {
+    max-width: none;
+  }
+}
+
+/* Filas por página junto a la paginación. */
+.mj-pagination-controls .mj-select {
+  width: auto;
+}
+
+/* Lista de productos de la cajera: el nombre manda y los botones van apilados. */
+@media (min-width: 961px) {
+  .mj-catalog-table th:first-child,
+  .mj-catalog-table td:first-child {
+    width: 34%;
+  }
+
+  .mj-catalog-table .mj-row-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+}
+
+/* ==================== MÓVIL: ACTUALIZAR ES UN ICONO JUNTO AL TÍTULO ==================== */
+@media (max-width: 960px) {
+  .mj-page-header:has(.mj-refresh-btn) {
+    position: relative;
+  }
+
+  .mj-page-header:has(.mj-refresh-btn) .mj-page-title {
+    padding-right: 52px;
+  }
+
+  .mj-page-actions .mj-btn.mj-refresh-btn {
+    position: absolute;
+    top: -6px;
+    right: 0;
+    flex: none;
+    width: 44px;
+    min-width: 0;
+    height: 44px;
+    min-height: 0;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .mj-page-actions .mj-refresh-btn > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Sin otros botones, la fila de acciones no ocupa lugar. */
+  .mj-page-actions:not(:has(> :not(.mj-refresh-btn))) {
+    height: 0;
+    min-height: 0;
+    margin: 0;
+  }
+}
+
+/* ==================== MÓVIL: LA FLECHA QUEDA DENTRO DEL DESPLEGABLE ====================
+   El texto largo pasa por debajo de la flecha, que se ancla al borde derecho. */
+@media (max-width: 640px) {
+  @supports (appearance: base-select) {
+    .mj-report-filters .mj-select,
+    .mj-audit-filter .mj-select,
+    .mj-toolbar .mj-select {
+      position: relative;
+      min-width: 0;
+      overflow: clip;
+    }
+
+    .mj-report-filters .mj-select::picker-icon,
+    .mj-audit-filter .mj-select::picker-icon,
+    .mj-toolbar .mj-select::picker-icon {
+      position: absolute;
+      inset: 0 0 0 auto;
+      width: 36px;
+      height: 100%;
+      margin: 0;
+      background-color: inherit;
+    }
+  }
+
+  .mj-page-actions .mj-btn > span {
+    white-space: nowrap;
+  }
+
+  .mj-toolbar > .mj-select {
+    flex: 1 1 calc(50% - 6px);
+    min-width: 0 !important;
+    max-width: calc(50% - 6px);
+    white-space: nowrap;
+  }
+}
+
+/* Historial de la ficha: las explicaciones largas bajan de renglón en vez de ensanchar la página. */
+.mj-product-history p.mj-product-cell-meta {
+  white-space: normal;
+}
