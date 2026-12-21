@@ -250,13 +250,26 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
         }
         if (url === '/api/admin/products' && method === 'POST') {
           lastPostPayload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-          const created = { id: 51, ...lastPostPayload };
+          const created = {
+            id: 51,
+            cost_cents: 10980,
+            retail_cents: 12300,
+            wholesale_cents: 11200,
+            ...lastPostPayload,
+          };
           adminProducts.push(created as (typeof adminProducts)[number]);
           return jsonResponse(created, 201);
         }
         if (url === '/api/admin/products/50' && method === 'PUT') {
           lastPutPayload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-          adminProducts[0] = { id: 50, ...lastPutPayload } as (typeof adminProducts)[number];
+          adminProducts[0] = {
+            ...adminProducts[0],
+            id: 50,
+            cost_cents: null,
+            retail_cents: 6800,
+            wholesale_cents: 6200,
+            ...lastPutPayload,
+          } as unknown as (typeof adminProducts)[number];
           return jsonResponse(adminProducts[0], 200);
         }
         return jsonResponse({}, 404);
@@ -279,7 +292,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
     // El administrador SÍ ve el costo de Bs. 22.50
     expect(screen.getByText(/22\.50/)).toBeInTheDocument();
 
-    // 1) Alta de nuevo producto con importes decimales que deben salir como enteros en centavos
+    // 1) Alta de nuevo producto en USD con centavos enteros exactos y vista previa en Bs
     fireEvent.click(screen.getByRole('button', { name: /Nuevo producto/i }));
 
     const createDialog = await screen.findByRole('dialog');
@@ -289,14 +302,14 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
     fireEvent.change(within(createDialog).getByLabelText(/^Nombre/i), {
       target: { value: 'Dinosaurio Sonido Real' },
     });
-    fireEvent.change(within(createDialog).getByLabelText(/Precio al público/i), {
-      target: { value: '55.90' },
+    fireEvent.change(within(createDialog).getByLabelText(/Precio público USD/i), {
+      target: { value: '9.00' },
     });
-    fireEvent.change(within(createDialog).getByLabelText(/Precio mayorista/i), {
-      target: { value: '48.00' },
+    fireEvent.change(within(createDialog).getByLabelText(/Precio mayorista USD/i), {
+      target: { value: '9.00' },
     });
-    fireEvent.change(within(createDialog).getByLabelText(/^Costo$/i), {
-      target: { value: '31.25' },
+    fireEvent.change(within(createDialog).getByLabelText(/Costo de compra USD/i), {
+      target: { value: '9.00' },
     });
     fireEvent.change(within(createDialog).getByLabelText('Enlace de una foto'), {
       target: { value: 'https://example.test/dino.jpg' },
@@ -316,9 +329,10 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       description: null,
       category: null,
       brand: null,
-      cost_cents: 3125,
-      retail_cents: 5590,
-      wholesale_cents: 4800,
+      pricing_mode: 'usd',
+      cost_usd_cents: 900,
+      retail_usd_cents: 900,
+      wholesale_usd_cents: 900,
       image_urls: ['https://example.test/dino.jpg'],
       sell_unit: true,
       sell_dozen: false,
@@ -327,16 +341,16 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       active: true,
     });
 
-    // 2) Edición por reemplazo completo PUT del producto #50 (dejando costo vacío -> null)
+    // 2) Edición PUT del producto #50 vinculándolo a USD (dejando costo USD vacío -> null)
     const editButtons = screen.getAllByRole('button', { name: /^Editar / });
     fireEvent.click(editButtons[0]);
 
     const editDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(editDialog).getByLabelText(/^Costo$/i), {
-      target: { value: '' },
+    fireEvent.change(within(editDialog).getByLabelText(/Precio público USD/i), {
+      target: { value: '5.00' },
     });
-    fireEvent.change(within(editDialog).getByLabelText(/Precio mayorista/i), {
-      target: { value: '33.50' },
+    fireEvent.change(within(editDialog).getByLabelText(/Precio mayorista USD/i), {
+      target: { value: '5.00' },
     });
     fireEvent.click(within(editDialog).getByRole('button', { name: 'Guardar cambios' }));
 
@@ -344,7 +358,6 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       expect(lastPutPayload).not.toBeNull();
     });
 
-    // Verificar que PUT envió los 15 campos completos con enteros exactos
     expect(lastPutPayload).toEqual({
       sku: '0050X',
       factory_code: 'REF-50',
@@ -352,9 +365,11 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       description: '500 piezas de cartón prensado.',
       category: 'Juegos de mesa',
       brand: 'EducaBO',
-      cost_cents: null,
-      retail_cents: 4000,
-      wholesale_cents: 3350,
+      pricing_mode: 'usd',
+      pricing_version: 1,
+      cost_usd_cents: null,
+      retail_usd_cents: 500,
+      wholesale_usd_cents: 500,
       image_urls: ['https://example.test/mapa.png'],
       sell_unit: true,
       sell_dozen: false,

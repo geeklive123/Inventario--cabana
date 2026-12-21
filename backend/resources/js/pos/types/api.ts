@@ -108,8 +108,8 @@ export interface ProductBase {
   category: string | null;
   brand: string | null;
   image_urls: string[];
-  retail_cents: number;
-  wholesale_cents: number;
+  retail_cents: number | null;
+  wholesale_cents: number | null;
   sell_unit: boolean;
   sell_dozen: boolean;
   sell_box: boolean;
@@ -128,6 +128,13 @@ export interface BranchCatalogProduct extends ProductBase {
 export interface AdminProduct extends ProductBase {
   active: boolean;
   cost_cents: number | null;
+  cost_usd_cents?: number | null;
+  retail_usd_cents?: number | null;
+  wholesale_usd_cents?: number | null;
+  pricing_version?: number;
+  usd_linked?: boolean;
+  price_status?: ProductPriceStatus;
+  prices_updated_at?: string | null;
 }
 
 export interface AdminProductPayload {
@@ -137,9 +144,14 @@ export interface AdminProductPayload {
   description: string | null;
   category: string | null;
   brand: string | null;
-  cost_cents: number | null;
-  retail_cents: number;
-  wholesale_cents: number;
+  pricing_mode?: 'usd' | 'legacy_bs';
+  pricing_version?: number;
+  cost_usd_cents?: number | null;
+  retail_usd_cents?: number | null;
+  wholesale_usd_cents?: number | null;
+  cost_cents?: number | null;
+  retail_cents?: number | null;
+  wholesale_cents?: number | null;
   image_urls: string[];
   sell_unit: boolean;
   sell_dozen: boolean;

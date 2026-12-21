@@ -84,8 +84,8 @@ export interface PosCartRow {
   name: string;
   presentation: ProductPresentation;
   quantity: number;
-  retailCents: number;
-  wholesaleCents: number;
+  retailCents: number | null;
+  wholesaleCents: number | null;
   sellUnit: boolean;
   sellDozen: boolean;
   sellBox: boolean;
@@ -2128,8 +2128,21 @@ export function PosScreen({
                                     </div>
                                   </td>
                                   <td style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums' }}>
-                                    {formatCentsToBolivianos(item.retail_cents)} /{' '}
-                                    <strong>{formatCentsToBolivianos(item.wholesale_cents)}</strong>
+                                    {item.retail_cents !== null && item.retail_cents > 0 ? (
+                                      <>
+                                        Público: {formatCentsToBolivianos(item.retail_cents)}
+                                        <div style={{ fontSize: 11.5, color: 'var(--mj-ink-secondary)' }}>
+                                          Mayorista:{' '}
+                                          <strong>
+                                            {item.wholesale_cents !== null && item.wholesale_cents > 0
+                                              ? `${formatCentsToBolivianos(item.wholesale_cents)} (desde 3 u.)`
+                                              : 'Sin configurar'}
+                                          </strong>
+                                        </div>
+                                      </>
+                                    ) : (
+                                      <span className="mj-badge mj-badge-danger">Sin precio configurado</span>
+                                    )}
                                   </td>
                                   <td>
                                     <ProductAvailabilityBadge product={item} />
@@ -2141,6 +2154,8 @@ export function PosScreen({
                                       disabled={
                                         saleUncertain ||
                                         selling ||
+                                        item.retail_cents === null ||
+                                        item.retail_cents <= 0 ||
                                         !item.stock_configured ||
                                         (item.stock_mode === 'controlled' &&
                                           (item.stock_units ?? 0) <= 0)
@@ -2475,7 +2490,7 @@ export function PosScreen({
                                         (quoteLine.discount_cents ?? 0) > 0 && (
                                           <span className="cb-price-original">
                                             {formatCentsToBolivianos(
-                                              quoteLine.base_unit_price_cents ?? row.retailCents,
+                                              quoteLine.base_unit_price_cents ?? row.retailCents ?? 0,
                                             )}{' '}
                                             / u.
                                           </span>

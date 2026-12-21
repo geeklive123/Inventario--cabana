@@ -29,7 +29,7 @@ import type {
   MeResponse,
   SelectedWorkstation,
 } from '../types/api';
-import { formatCentsToBolivianos } from '../utils/money';
+import { formatNullableCents } from '../utils/money';
 
 interface BranchCatalogScreenProps {
   user: MeResponse;
@@ -519,12 +519,20 @@ export function BranchCatalogScreen({
 
                             <td data-label="Precio">
                               <div className="mj-price-stack">
-                                <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
-                                  {formatCentsToBolivianos(p.retail_cents)}
-                                </div>
-                                <span className="mj-badge mj-badge-wholesale mj-price-wholesale">
-                                  Mayorista {formatCentsToBolivianos(p.wholesale_cents)}
-                                </span>
+                                {p.retail_cents !== null && p.retail_cents > 0 ? (
+                                  <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
+                                    {formatNullableCents(p.retail_cents, 'Sin precio')}
+                                  </div>
+                                ) : (
+                                  <span className="mj-badge mj-badge-danger">Sin precio público</span>
+                                )}
+                                {p.wholesale_cents !== null && p.wholesale_cents > 0 ? (
+                                  <span className="mj-badge mj-badge-wholesale mj-price-wholesale">
+                                    Mayorista {formatNullableCents(p.wholesale_cents, 'Sin precio')}
+                                  </span>
+                                ) : (
+                                  <span className="mj-badge mj-badge-neutral">Mayorista sin configurar</span>
+                                )}
                               </div>
                             </td>
 

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useDialog } from '../hooks/useDialog';
 import type { AdminProduct, BranchCatalogProduct } from '../types/api';
 import { resolveImageUrl } from '../utils/imageUrl';
-import { formatCentsToBolivianos } from '../utils/money';
+import { formatCentsToBolivianos, formatNullableCents } from '../utils/money';
+import { formatUsdCents } from '../utils/usdPricing';
 import { CameraIcon, EditIcon, ExternalIcon, XIcon } from './AdminIcons';
 import { ImageIcon } from './Icons';
 import { ProductAvailabilityBadge, ProductPresentationsBadges } from './ProductBadges';
@@ -141,8 +142,13 @@ function ProductDetailDialog({
           <div className="mj-detail-box mj-price-box">
             <div className="mj-detail-box-label">Precio público · 1 a 2 u.</div>
             <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
-              {formatCentsToBolivianos(product.retail_cents)}
+              {formatNullableCents(product.retail_cents, 'Sin precio')}
             </div>
+            {showCost && product.retail_usd_cents !== undefined && product.retail_usd_cents !== null && (
+              <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)', marginTop: 3 }}>
+                Base: {formatUsdCents(product.retail_usd_cents)}
+              </div>
+            )}
           </div>
 
           <div className="mj-detail-box mj-price-box is-wholesale">
@@ -150,13 +156,18 @@ function ProductDetailDialog({
               <span className="mj-badge mj-badge-wholesale">Mayorista</span> desde 3 u.
             </div>
             <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
-              {formatCentsToBolivianos(product.wholesale_cents)}
+              {formatNullableCents(product.wholesale_cents, 'Sin precio')}
             </div>
+            {showCost && product.wholesale_usd_cents !== undefined && product.wholesale_usd_cents !== null && (
+              <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)', marginTop: 3 }}>
+                Base: {formatUsdCents(product.wholesale_usd_cents)}
+              </div>
+            )}
           </div>
 
           {showCost && (
             <div className="mj-detail-box mj-price-box">
-              <div className="mj-detail-box-label">Costo</div>
+              <div className="mj-detail-box-label">Costo de compra</div>
               <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
                 {product.cost_cents !== null ? (
                   formatCentsToBolivianos(product.cost_cents)
@@ -166,6 +177,11 @@ function ProductDetailDialog({
                   </span>
                 )}
               </div>
+              {product.cost_usd_cents !== undefined && product.cost_usd_cents !== null && (
+                <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)', marginTop: 3 }}>
+                  Base: {formatUsdCents(product.cost_usd_cents)}
+                </div>
+              )}
             </div>
           )}
         </div>
