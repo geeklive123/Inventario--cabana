@@ -69,6 +69,10 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
     Route::get('/branches/{branch}/stocks/{product}/sales', [InventoryController::class, 'sales']);
     Route::get('/branches/{branch}/stocks/{product}/mode-changes', [InventoryController::class, 'modeHistory']);
     Route::middleware(RequireAdmin::class)->prefix('admin')->group(function () {
+        Route::get('/bank-settings', [\App\Http\Controllers\BankSettingController::class, 'show']);
+        Route::put('/bank-settings', [\App\Http\Controllers\BankSettingController::class, 'save'])->middleware('throttle:5,1');
+        Route::post('/bank-settings/test', [\App\Http\Controllers\BankSettingController::class, 'testConnection'])->middleware('throttle:5,1');
+        Route::post('/bank-settings/enable', [\App\Http\Controllers\BankSettingController::class, 'enable'])->middleware('throttle:5,1');
         Route::get('/branches/{branch}/qr-incidents', [QrIncidentController::class, 'index']);
         Route::post('/branches/{branch}/qr-reconciliations', [QrIncidentController::class, 'reconcile']);
         Route::get('/qr-incidents/{id}', [QrIncidentController::class, 'show']);

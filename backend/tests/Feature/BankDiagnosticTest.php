@@ -5,10 +5,13 @@ use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class BankDiagnosticTest extends TestCase {
+    use \Illuminate\Foundation\Testing\RefreshDatabase;
     public function test_local_diagnostic_validates_without_disclosing_or_network(): void {
         Http::preventStrayRequests(); Http::fake();
-        config(['baneco.base_url'=>'https://apimkt.baneco.com.bo/ApiGateway/', 'baneco.username'=>'usuario-ficticio',
-            'baneco.password'=>'secreto-ficticio','baneco.aes_key'=>'clave-ficticia','baneco.account_credit'=>'cuenta-ficticia','baneco.branch_code'=>'A001']);
+        $saved=new \App\Models\BankSetting; $saved->id=1; $saved->environment='production';
+        $saved->base_url='https://apimkt.baneco.com.bo/ApiGateway/';
+        $saved->credentials=['username'=>'usuario-ficticio','password'=>'secreto-ficticio','aes_key'=>'clave-ficticia','account_credit'=>'cuenta-ficticia','branch_code'=>'A001'];
+        $saved->enabled=false; $saved->save();
         \Illuminate\Support\Facades\Artisan::call('baneco:diagnostico');
         $output=\Illuminate\Support\Facades\Artisan::output();
         $this->assertStringContainsString('ambiente: producción',$output);
@@ -19,7 +22,9 @@ class BankDiagnosticTest extends TestCase {
     }
     public function test_rejects_urls_with_sensitive_query_or_untrusted_domain(): void {
         Http::preventStrayRequests(); Http::fake();
-        config(['baneco.base_url'=>'https://apimkt.baneco.com.bo/ApiGateway/?secret=example']);
+        $saved=new \App\Models\BankSetting; $saved->id=1; $saved->environment='production';
+        $saved->base_url='https://apimkt.baneco.com.bo/ApiGateway/?secret=example';
+        $saved->credentials=[]; $saved->enabled=false; $saved->save();
         $this->artisan('baneco:diagnostico')->expectsOutputToContain('no coincide exactamente')->assertExitCode(1);
         Http::assertNothingSent();
     }

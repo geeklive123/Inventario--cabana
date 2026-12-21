@@ -181,6 +181,23 @@ class QrBankAdapterTest extends TestCase {
             $this->assertNull($attempt->fresh()->last_checked_at);
         } finally { $lock->release(); }
     }
+    public function test_settings_cannot_change_while_qr_attempt_is_active(): void {
+        $f=$this->setupBank();
+        $f['admin']->password='identidad-falsa'; $f['admin']->can_manage_bank_settings=true; $f['admin']->save();
+        $this->actingAs($f['admin'])->putJson('/api/admin/bank-settings',[
+            'environment'=>'production','base_url'=>'https://apimkt.baneco.com.bo/ApiGateway/',
+            'username'=>'ficticio','password'=>'ficticia','aes_key'=>'ficticia','account_credit'=>'ficticia','current_password'=>'identidad-falsa',
+        ])->assertUnprocessable();
+        $this->assertDatabaseCount('bank_settings',0);
+    }
+    public function test_adapter_uses_saved_encrypted_settings_in_testing(): void {
+        $f=$this->setupBank();
+        $stored=new \App\Models\BankSetting; $stored->id=1; $stored->environment='certification';
+        $stored->base_url='https://stored-bank.example.test/'; $stored->credentials=['username'=>'u-ficticio','password'=>'p-ficticio','aes_key'=>'k-ficticia','account_credit'=>'c-ficticia','branch_code'=>''];
+        $stored->enabled=false; $stored->save();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk()->assertJsonPath('status','pending');
+        Http::assertSent(fn(Request $r)=>str_starts_with($r->url(),'https://stored-bank.example.test/') && str_contains($r->url(),'generateQR'));
+    }
     public function test_branch_code_accepts_five_characters_and_rejects_six_before_network(): void {
         $f=$this->setupBank();
         $attempt=QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail();

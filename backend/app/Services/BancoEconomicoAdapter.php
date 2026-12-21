@@ -9,12 +9,21 @@ use Illuminate\Support\Facades\Http;
 
 /** Adaptado del gateway interno de Masa Maná. En esta fase nunca contacta un banco real. */
 class BancoEconomicoAdapter implements QrBankAdapter {
+    private ?array $settingsSnapshot=null;
+    /** La configuración guardada solo se consume dentro del bloqueo de pruebas existente. */
+    private function setting(string $key): mixed {
+        if ($this->settingsSnapshot===null) {
+            $stored=\App\Models\BankSetting::find(1);
+            $this->settingsSnapshot=$stored ? array_merge($stored->credentials,['base_url'=>$stored->base_url]) : [];
+        }
+        return array_key_exists($key,$this->settingsSnapshot) ? $this->settingsSnapshot[$key] : config('baneco.'.$key);
+    }
     private function ready(): void {
         if (!app()->environment('testing') || !config('baneco.enabled')) throw new QrBankException('bank_disabled');
-        $url=(string)config('baneco.base_url');
+        $url=(string)$this->setting('base_url');
         if (!str_starts_with($url,'https://') || parse_url($url,PHP_URL_USER) || parse_url($url,PHP_URL_PASS)) throw new QrBankException('invalid_bank_url');
-        foreach (['username','password','aes_key','account_credit'] as $key) if (!is_string(config('baneco.'.$key)) || config('baneco.'.$key)==='') throw new QrBankException('missing_bank_configuration');
-        $branch=config('baneco.branch_code');
+        foreach (['username','password','aes_key','account_credit'] as $key) if (!is_string($this->setting($key)) || $this->setting($key)==='') throw new QrBankException('missing_bank_configuration');
+        $branch=$this->setting('branch_code');
         if (!is_string($branch) || mb_strlen($branch)>5) throw new QrBankException('invalid_branch_code');
     }
     private function request(string $method,string $path,?array $query=null,?string $body=null,?string $token=null,bool $uncertain=false) {
@@ -24,11 +33,11 @@ class BancoEconomicoAdapter implements QrBankAdapter {
             $req=Http::acceptJson()->connectTimeout((int)config('baneco.connect_timeout'))->timeout((int)config('baneco.timeout'))->withoutRedirecting();
             if ($token!==null) $req=$req->withToken($token);
             if ($body!==null) $req=$req->withBody($body,'application/json');
-            return $req->send($method,rtrim((string)config('baneco.base_url'),'/').'/'.$path,$query ? ['query'=>$query] : []);
+            return $req->send($method,rtrim((string)$this->setting('base_url'),'/').'/'.$path,$query ? ['query'=>$query] : []);
         } catch (\Throwable) { throw new QrBankException('bank_unreachable',$uncertain); }
     }
     private function encryptForBank(string $plain): string {
-        $response=$this->request('GET','api/authentication/encrypt',['text'=>$plain,'aesKey'=>config('baneco.aes_key')]);
+        $response=$this->request('GET','api/authentication/encrypt',['text'=>$plain,'aesKey'=>$this->setting('aes_key')]);
         if (!$response->successful()) throw new QrBankException('bank_authentication_failed');
         $value=json_decode($response->body(),true);
         if (!is_string($value)) $value=json_last_error()!==JSON_ERROR_NONE ? trim($response->body()) : null;
@@ -37,13 +46,13 @@ class BancoEconomicoAdapter implements QrBankAdapter {
     }
     private function token(bool $refresh=false): string {
         $this->ready();
-        $key='cabana:baneco:token:'.hash('sha256',(string)config('baneco.base_url').'|'.(string)config('baneco.username').'|'.(string)config('baneco.password').'|'.(string)config('baneco.aes_key'));
+        $key='cabana:baneco:token:'.hash('sha256',(string)$this->setting('base_url').'|'.(string)$this->setting('username').'|'.(string)$this->setting('password').'|'.(string)$this->setting('aes_key'));
         $previous=$refresh ? Cache::get($key) : null;
         return Cache::lock($key.':lock',40)->block(5,function () use ($key,$refresh,$previous): string {
         if ($refresh && Cache::get($key)===$previous) Cache::forget($key);
         $cached=Cache::get($key);
         if (is_string($cached)) { try { return Crypt::decryptString($cached); } catch (\Throwable) { Cache::forget($key); } }
-        $data=$this->decode($this->request('POST','api/authentication/authenticate',body:json_encode(['userName'=>config('baneco.username'),'password'=>$this->encryptForBank((string)config('baneco.password'))],JSON_THROW_ON_ERROR)));
+        $data=$this->decode($this->request('POST','api/authentication/authenticate',body:json_encode(['userName'=>$this->setting('username'),'password'=>$this->encryptForBank((string)$this->setting('password'))],JSON_THROW_ON_ERROR)));
         $token=$data['token'] ?? null;
         if (!is_string($token) || $token==='' || strlen($token)>16384) throw new QrBankException('bank_authentication_failed');
         $parts=explode('.',$token); $payload=isset($parts[1]) ? json_decode((string)base64_decode(strtr($parts[1],'-_','+/')),true) : null;
@@ -73,12 +82,12 @@ class BancoEconomicoAdapter implements QrBankAdapter {
     public function generate(QrPaymentAttempt $attempt): array {
         $this->ready();
         if (!$attempt->expires_at) throw new QrBankException('missing_expiry');
-        $account=$this->encryptForBank((string)config('baneco.account_credit'));
+        $account=$this->encryptForBank((string)$this->setting('account_credit'));
         $token=$this->token();
         $cents=(int)$attempt->total_cents; $amount=intdiv($cents,100).'.'.str_pad((string)($cents%100),2,'0',STR_PAD_LEFT);
         $body=['transactionId'=>$attempt->commercial_reference,'accountCredit'=>$account,'currency'=>$attempt->currency,'amount'=>'__AMOUNT__',
             'description'=>'Importadora Cabana','dueDate'=>$attempt->expires_at->copy()->timezone('America/La_Paz')->format('Y-m-d'),'singleUse'=>true,'modifyAmount'=>false];
-        if (config('baneco.branch_code')) $body['branchCode']=config('baneco.branch_code');
+        if ($this->setting('branch_code')) $body['branchCode']=$this->setting('branch_code');
         $json=str_replace('"__AMOUNT__"',$amount,json_encode($body,JSON_THROW_ON_ERROR));
         $data=$this->decode($this->request('POST','api/qrsimple/generateQR',body:$json,token:$token,uncertain:true),true);
         $id=$data['qrId'] ?? null; $image=$data['qrImage'] ?? null;

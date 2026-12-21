@@ -282,6 +282,12 @@ export function AppShell({
                   </span>
                 </button>
 
+                {user.can_manage_bank_settings && (
+                <button type="button" className={`mj-nav-btn ${activeScreen === 'admin-bank-settings' ? 'is-active' : ''}`}
+                  onClick={() => handleSelect('admin-bank-settings')} title="Configuración de pagos QR">
+                  <QrCodeIcon /><span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Configuración · Pagos QR</span>
+                </button>
+                )}
                 <button
                   type="button"
                   className={`mj-nav-btn ${activeScreen === 'admin-users' ? 'is-active' : ''}`}
