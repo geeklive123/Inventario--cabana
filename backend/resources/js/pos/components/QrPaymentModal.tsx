@@ -6,6 +6,7 @@ import {
   RefreshIcon,
   ShieldIcon,
 } from './Icons';
+import { useDialog } from '../hooks/useDialog';
 import type { QrAttemptSnapshotLine, QrAttemptStatus } from '../types/api';
 import { formatCentsToBolivianos } from '../utils/money';
 
@@ -54,8 +55,12 @@ function issueCodeDescription(code: string | null): string {
   return `Código reportado por el servidor: ${code}`;
 }
 
-export function QrPaymentModal({
-  open,
+export function QrPaymentModal(props: QrPaymentModalProps) {
+  if (!props.open) return null;
+  return <QrPaymentDialog {...props} />;
+}
+
+function QrPaymentDialog({
   publicId,
   status,
   totalCents,
@@ -83,14 +88,17 @@ export function QrPaymentModal({
   onFinishCompleted,
   onViewSaleDetail,
 }: QrPaymentModalProps) {
-  if (!open) return null;
-
   const isCompletedWithSale = status === 'completed' && saleId !== null;
   const isCancelled = status === 'cancelled';
   const isReview = status === 'review';
   const isUnknown = status === 'unknown';
   const showQrFrame =
     status === 'pending' || status === 'generating' || (isExpired && status !== 'review');
+  // Esc minimiza (el intento sigue bloqueado); nunca cancela ni descarta el cobro.
+  const boxRef = useDialog<HTMLDivElement>({
+    onClose: isCompletedWithSale || isCancelled ? onFinishCompleted : onMinimizeLocked,
+    busy: checking || generating || cancelling,
+  });
 
   return (
     <div
@@ -99,7 +107,7 @@ export function QrPaymentModal({
       aria-modal="true"
       aria-label="Ventana de cobro con QR"
     >
-      <div className="mj-modal mj-qr-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="mj-modal mj-qr-modal" ref={boxRef} onClick={(e) => e.stopPropagation()}>
         {isSimulationPreview && (
           <div className="mj-qr-sim-ribbon">
             VISTA DE PRUEBA UI-09 — DATOS SIMULADOS (NO EJECUTA COBROS REALES NI MODIFICA STOCK)

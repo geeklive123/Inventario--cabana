@@ -1,12 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createAdminUser,
   listAdminBranches,
   listAdminUsers,
+  resetAdminUserPassword,
   updateAdminUser,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { AdminDialog, CloseIcon, KeyIcon, PencilIcon } from '../components/AdminDialog';
 import { FeedbackBanner } from '../components/FeedbackBanner';
+import { confirmDiscard } from '../hooks/useDialog';
 import { LinkBranchIcon, PlusIcon, RefreshIcon } from '../components/Icons';
 import type { AdminUser, Branch, MeResponse, UserRole } from '../types/api';
 import { getUtf8ByteLength } from '../utils/money';
@@ -16,10 +19,76 @@ interface AdminUsersScreenProps {
   onAssignBranchesForUser: (userId: number) => void;
 }
 
-export function AdminUsersScreen({
-  currentUser,
-  onAssignBranchesForUser,
-}: AdminUsersScreenProps) {
+const NAME_MAX = 255;
+const EMAIL_MAX = 255;
+const PASSWORD_MIN = 12;
+
+/** Correo: sin espacios y en minúsculas mientras se escribe. */
+export function normalizeEmailInput(value: string): string {
+  return value.replace(/\s+/g, '').toLowerCase();
+}
+
+/** Devuelve el motivo en español si la contraseña no sirve, o null si es válida. */
+export function validateNewPassword(password: string): string | null {
+  if (!password) return 'Escribe una contraseña.';
+  if (password.trim() === '') return 'La contraseña no puede ser solo espacios.';
+  if (password.length < PASSWORD_MIN) return `Usa al menos ${PASSWORD_MIN} caracteres.`;
+  if (getUtf8ByteLength(password) > 72 || password.includes('\0')) {
+    return 'La contraseña es demasiado larga. Usa una más corta.';
+  }
+  return null;
+}
+
+function looksLikeEmail(value: string): boolean {
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
+}
+
+function sortUsers(list: AdminUser[]): AdminUser[] {
+  return [...list].sort((a, b) => a.name.localeCompare(b.name, 'es') || a.id - b.id);
+}
+
+function RoleBadge({ role }: { role: UserRole }) {
+  return (
+    <span className={`mj-badge ${role === 'admin' ? 'mj-badge-info' : 'mj-badge-neutral'}`}>
+      {role === 'admin' ? 'Administrador' : 'Cajera'}
+    </span>
+  );
+}
+
+function StatusBadge({ active }: { active: boolean }) {
+  return (
+    <span className={`mj-badge ${active ? 'mj-badge-success' : 'mj-badge-neutral'}`}>
+      <span className={`mj-dot ${active ? '' : 'is-hollow'}`} aria-hidden="true" />
+      {active ? 'Activo' : 'Inactivo'}
+    </span>
+  );
+}
+
+function FieldErrors({ messages }: { messages?: string[] }) {
+  if (!messages || messages.length === 0) return null;
+  return (
+    <>
+      {messages.map((m, i) => (
+        <span key={i} className="mj-field-error" role="alert">
+          {m}
+        </span>
+      ))}
+    </>
+  );
+}
+
+function focusFirstError(form: HTMLFormElement | null, fields: string[]) {
+  if (!form) return;
+  for (const field of fields) {
+    const el = form.querySelector<HTMLElement>(`[data-field="${field}"]`);
+    if (el) {
+      el.focus();
+      return;
+    }
+  }
+}
+
+export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: AdminUsersScreenProps) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,48 +96,23 @@ export function AdminUsersScreen({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [lastCreatedUserId, setLastCreatedUserId] = useState<number | null>(null);
 
-  // Filtros
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
 
-  // Modal Crear
   const [createOpen, setCreateOpen] = useState(false);
-  const [createName, setCreateName] = useState('');
-  const [createEmail, setCreateEmail] = useState('');
-  const [createRole, setCreateRole] = useState<UserRole>('cashier');
-  const [createPassword, setCreatePassword] = useState('');
-  const [showCreatePassword, setShowCreatePassword] = useState(false);
-  const [createSaving, setCreateSaving] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [createFieldErrors, setCreateFieldErrors] = useState<Record<string, string[]>>({});
-
-  // Modal Editar
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editEmail, setEditEmail] = useState('');
-  const [editRole, setEditRole] = useState<UserRole>('cashier');
-  const [editActive, setEditActive] = useState(true);
-  const [editSaving, setEditSaving] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
-  const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string[]>>({});
+  const [passwordUser, setPasswordUser] = useState<AdminUser | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setPageError(null);
     try {
-      const [usersList, branchesList] = await Promise.all([
-        listAdminUsers(),
-        listAdminBranches(),
-      ]);
+      const [usersList, branchesList] = await Promise.all([listAdminUsers(), listAdminBranches()]);
       setUsers(usersList);
       setBranches(branchesList);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setPageError(err.message);
-      } else {
-        setPageError('No se pudo cargar el listado de usuarios.');
-      }
+      setPageError(err instanceof ApiError ? err.message : 'No se pudo cargar la lista de usuarios.');
     } finally {
       setLoading(false);
     }
@@ -78,13 +122,7 @@ export function AdminUsersScreen({
     void loadData();
   }, [loadData]);
 
-  const branchMap = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const b of branches) {
-      map.set(b.id, b.name);
-    }
-    return map;
-  }, [branches]);
+  const branchMap = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches]);
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -92,152 +130,19 @@ export function AdminUsersScreen({
       if (roleFilter !== 'all' && u.role !== roleFilter) return false;
       if (statusFilter === 'active' && !u.active) return false;
       if (statusFilter === 'inactive' && u.active) return false;
-      if (q && !u.name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) {
-        return false;
-      }
+      if (q && !u.name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [users, search, roleFilter, statusFilter]);
-
-  function openCreateModal() {
-    setCreateName('');
-    setCreateEmail('');
-    setCreateRole('cashier');
-    setCreatePassword('');
-    setShowCreatePassword(false);
-    setCreateError(null);
-    setCreateFieldErrors({});
-    setCreateOpen(true);
-  }
-
-  function closeCreateModal() {
-    setCreatePassword('');
-    setCreateOpen(false);
-  }
-
-  async function handleCreateSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    setCreateError(null);
-    setCreateFieldErrors({});
-    setSuccessMsg(null);
-
-    const trimmedName = createName.trim();
-    const trimmedEmail = createEmail.trim();
-    const byteLength = getUtf8ByteLength(createPassword);
-
-    if (!trimmedName || !trimmedEmail || !createPassword) {
-      setCreateError('Completa el nombre, correo electrónico y contraseña inicial.');
-      return;
-    }
-    if (createPassword.length < 12) {
-      setCreateFieldErrors({
-        password: ['La contraseña debe tener al menos 12 caracteres.'],
-      });
-      return;
-    }
-    if (byteLength > 72 || createPassword.includes('\0')) {
-      setCreateFieldErrors({
-        password: ['La contraseña admite como máximo 72 bytes UTF-8 y no admite caracteres nulos.'],
-      });
-      return;
-    }
-
-    setCreateSaving(true);
-    try {
-      const created = await createAdminUser({
-        name: trimmedName,
-        email: trimmedEmail,
-        role: createRole,
-        password: createPassword,
-      });
-      // Limpiar inmediatamente la contraseña de la memoria del componente
-      setCreatePassword('');
-      setCreateOpen(false);
-      setUsers((prev) =>
-        [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'es') || a.id - b.id),
-      );
-      setLastCreatedUserId(created.id);
-      setSuccessMsg(
-        `Cuenta creada para ${created.name} (${created.email}). Entrega su contraseña por un canal seguro y asígnale sus sucursales de trabajo.`,
-      );
-    } catch (err) {
-      setCreatePassword('');
-      if (err instanceof ApiError) {
-        setCreateError(err.message);
-        setCreateFieldErrors(err.fieldErrors);
-      } else {
-        setCreateError('No fue posible registrar el usuario.');
-      }
-    } finally {
-      setCreateSaving(false);
-    }
-  }
-
-  function openEditModal(target: AdminUser) {
-    setEditingUser(target);
-    setEditName(target.name);
-    setEditEmail(target.email);
-    setEditRole(target.role);
-    setEditActive(target.active);
-    setEditError(null);
-    setEditFieldErrors({});
-  }
-
-  async function handleEditSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!editingUser) return;
-
-    setEditError(null);
-    setEditFieldErrors({});
-    setSuccessMsg(null);
-
-    const trimmedName = editName.trim();
-    const trimmedEmail = editEmail.trim();
-    if (!trimmedName || !trimmedEmail) {
-      setEditError('El nombre y el correo electrónico son obligatorios.');
-      return;
-    }
-
-    setEditSaving(true);
-    try {
-      const updated = await updateAdminUser(editingUser.id, {
-        name: trimmedName,
-        email: trimmedEmail,
-        role: editRole,
-        active: editActive,
-      });
-      setUsers((prev) =>
-        prev
-          .map((u) => (u.id === updated.id ? updated : u))
-          .sort((a, b) => a.name.localeCompare(b.name, 'es') || a.id - b.id),
-      );
-      setEditingUser(null);
-      setLastCreatedUserId(null);
-      setSuccessMsg(`Datos actualizados correctamente para ${updated.name}.`);
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setEditError(err.message);
-        setEditFieldErrors(err.fieldErrors);
-      } else {
-        setEditError('No fue posible guardar los cambios del usuario.');
-      }
-    } finally {
-      setEditSaving(false);
-    }
-  }
-
-  const isEditingSelf = editingUser?.id === currentUser.id;
-  const passwordBytes = getUtf8ByteLength(createPassword);
 
   return (
     <div>
       <div className="mj-page-header">
         <div>
-          <div className="mj-page-eyebrow">Administración · Personal</div>
           <h1 className="mj-page-title">Usuarios</h1>
           <p className="mj-page-subtitle">
-            Crea cuentas para cajeras o administradores, edita sus datos o activa/desactiva el
-            acceso sin borrar registros históricos.
+            Crea cuentas para cajeras y administradores, edita sus datos o desactiva el acceso sin
+            perder su historial.
           </p>
         </div>
 
@@ -251,7 +156,14 @@ export function AdminUsersScreen({
             <RefreshIcon />
             <span>Actualizar</span>
           </button>
-          <button type="button" className="mj-btn mj-btn-primary" onClick={openCreateModal}>
+          <button
+            type="button"
+            className="mj-btn mj-btn-primary"
+            onClick={() => {
+              setSuccessMsg(null);
+              setCreateOpen(true);
+            }}
+          >
             <PlusIcon />
             <span>Nuevo usuario</span>
           </button>
@@ -262,7 +174,7 @@ export function AdminUsersScreen({
 
       {successMsg && (
         <div className="mj-banner mj-banner-success" role="status">
-          <div className="mj-banner-body" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="mj-banner-body mj-people-banner-body">
             <span>{successMsg}</span>
             {lastCreatedUserId && (
               <button
@@ -271,7 +183,7 @@ export function AdminUsersScreen({
                 onClick={() => onAssignBranchesForUser(lastCreatedUserId)}
               >
                 <LinkBranchIcon size={16} />
-                <span>Asignar sucursales ahora</span>
+                <span>Asignar sucursales</span>
               </button>
             )}
           </div>
@@ -284,7 +196,7 @@ export function AdminUsersScreen({
             }}
             aria-label="Cerrar aviso"
           >
-            ✕
+            <CloseIcon size={16} />
           </button>
         </div>
       )}
@@ -295,16 +207,16 @@ export function AdminUsersScreen({
             <input
               type="search"
               className="mj-input"
-              placeholder="Buscar por nombre o correo..."
+              placeholder="Buscar por nombre o correo"
               aria-label="Buscar usuarios por nombre o correo"
               value={search}
+              maxLength={255}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
 
           <select
-            className="mj-select"
-            style={{ width: 'auto', minWidth: 165 }}
+            className="mj-select mj-people-filter"
             aria-label="Filtrar por rol"
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
@@ -315,91 +227,95 @@ export function AdminUsersScreen({
           </select>
 
           <select
-            className="mj-select"
-            style={{ width: 'auto', minWidth: 165 }}
+            className="mj-select mj-people-filter"
             aria-label="Filtrar por estado"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
           >
             <option value="all">Todos los estados</option>
-            <option value="active">Solo activos</option>
-            <option value="inactive">Solo inactivos</option>
+            <option value="active">Activos</option>
+            <option value="inactive">Inactivos</option>
           </select>
         </div>
 
         {loading ? (
           <div className="mj-empty-state">
             <div className="mj-spinner" style={{ margin: '0 auto 12px' }} />
-            <p>Cargando usuarios...</p>
+            <p>Cargando usuarios…</p>
           </div>
         ) : filteredUsers.length === 0 ? (
           <div className="mj-empty-state">
             <h3>No se encontraron usuarios</h3>
-            <p>Prueba cambiando los filtros de búsqueda o registra una nueva cuenta.</p>
+            <p>Cambia los filtros o crea una cuenta nueva.</p>
           </div>
         ) : (
           <div className="mj-table-wrap">
-            <table className="mj-table">
+            <table className="mj-table mj-stack-table mj-people-table">
               <thead>
                 <tr>
                   <th>Usuario</th>
                   <th>Rol</th>
                   <th>Estado</th>
-                  <th>Sucursales asignadas</th>
+                  <th>Sucursales</th>
                   <th style={{ textAlign: 'right' }}>Acciones</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredUsers.map((u) => (
                   <tr key={u.id}>
-                    <td>
-                      <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
-                        {u.name}{' '}
+                    <td className="is-stack-title">
+                      <div className="mj-people-name">
+                        <span className="mj-people-name-text">{u.name}</span>
                         {u.id === currentUser.id && (
-                          <span className="mj-badge mj-badge-neutral" style={{ marginLeft: 4 }}>
-                            Tú
-                          </span>
+                          <span className="mj-badge mj-badge-neutral">Tú</span>
                         )}
+                        <span className="mj-people-email">{u.email}</span>
                       </div>
-                      <div style={{ fontSize: 12.5, color: 'var(--mj-ink-muted)' }}>{u.email}</div>
                     </td>
-                    <td>
-                      <span
-                        className={`mj-badge ${
-                          u.role === 'admin' ? 'mj-badge-purple' : 'mj-badge-pink'
-                        }`}
-                      >
-                        {u.role === 'admin' ? 'Administrador' : 'Cajera'}
-                      </span>
+                    <td data-label="Rol">
+                      <RoleBadge role={u.role} />
                     </td>
-                    <td>
-                      <span className={`mj-badge ${u.active ? 'mj-badge-teal' : 'mj-badge-red'}`}>
-                        {u.active ? '● Activo' : '○ Inactivo'}
-                      </span>
+                    <td data-label="Estado">
+                      <StatusBadge active={u.active} />
                     </td>
-                    <td>
+                    <td data-label="Sucursales">
                       {u.branch_ids.length === 0 ? (
-                        <span style={{ fontSize: 12.5, color: 'var(--mj-ink-muted)' }}>
-                          Sin sucursales
-                        </span>
+                        <span className="mj-people-muted">Sin sucursales</span>
                       ) : (
                         <div className="mj-chip-list">
                           {u.branch_ids.map((bId) => (
-                            <span key={bId} className="mj-badge mj-badge-neutral">
-                              {branchMap.get(bId) ?? `Sucursal #${bId}`}
+                            <span key={bId} className="mj-badge mj-badge-neutral" title={branchMap.get(bId)}>
+                              {branchMap.get(bId) ?? 'Sucursal sin nombre'}
                             </span>
                           ))}
                         </div>
                       )}
                     </td>
-                    <td>
+                    <td className="is-stack-actions">
                       <div className="mj-row-actions">
                         <button
                           type="button"
                           className="mj-btn mj-btn-ghost mj-btn-sm"
-                          onClick={() => openEditModal(u)}
+                          onClick={() => {
+                            setSuccessMsg(null);
+                            setEditingUser(u);
+                          }}
                         >
-                          Editar
+                          <PencilIcon />
+                          <span>Editar</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="mj-btn mj-btn-ghost mj-btn-sm"
+                          onClick={() => {
+                            setSuccessMsg(null);
+                            setPasswordUser(u);
+                          }}
+                          aria-label={`Restablecer contraseña de ${u.name}`}
+                          title="Restablecer contraseña"
+                        >
+                          <KeyIcon />
+                          <span>Contraseña</span>
                         </button>
                         <button
                           type="button"
@@ -419,295 +335,586 @@ export function AdminUsersScreen({
         )}
       </div>
 
-      {/* MODAL CREAR USUARIO */}
       {createOpen && (
-        <div
-          className="mj-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-create-user-title"
-        >
-          <div className="mj-modal">
-            <div className="mj-modal-header">
-              <h2 id="modal-create-user-title" className="mj-modal-title">
-                Crear nuevo usuario
-              </h2>
-              <button
-                type="button"
-                className="mj-banner-close"
-                onClick={closeCreateModal}
-                aria-label="Cerrar ventana"
-              >
-                ✕
-              </button>
-            </div>
-
-            <FeedbackBanner
-              kind="error"
-              message={createError}
-              onDismiss={() => setCreateError(null)}
-            />
-
-            <form className="mj-form-grid" onSubmit={handleCreateSubmit} noValidate>
-              <div className="mj-field">
-                <label className="mj-label" htmlFor="create-user-name">
-                  Nombre completo
-                </label>
-                <input
-                  id="create-user-name"
-                  type="text"
-                  className={`mj-input ${createFieldErrors.name ? 'has-error' : ''}`}
-                  placeholder="Ej. Ana Flores"
-                  value={createName}
-                  onChange={(e) => setCreateName(e.target.value)}
-                  disabled={createSaving}
-                  required
-                />
-                {createFieldErrors.name?.map((m, i) => (
-                  <span key={i} className="mj-field-error">
-                    {m}
-                  </span>
-                ))}
-              </div>
-
-              <div className="mj-form-row-2">
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="create-user-email">
-                    Correo electrónico
-                  </label>
-                  <input
-                    id="create-user-email"
-                    type="email"
-                    className={`mj-input ${createFieldErrors.email ? 'has-error' : ''}`}
-                    placeholder="cajera@example.test"
-                    value={createEmail}
-                    onChange={(e) => setCreateEmail(e.target.value)}
-                    disabled={createSaving}
-                    required
-                  />
-                  {createFieldErrors.email?.map((m, i) => (
-                    <span key={i} className="mj-field-error">
-                      {m}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="create-user-role">
-                    Rol
-                  </label>
-                  <select
-                    id="create-user-role"
-                    className={`mj-select ${createFieldErrors.role ? 'has-error' : ''}`}
-                    value={createRole}
-                    onChange={(e) => setCreateRole(e.target.value as UserRole)}
-                    disabled={createSaving}
-                  >
-                    <option value="cashier">Cajera</option>
-                    <option value="admin">Administrador</option>
-                  </select>
-                  {createFieldErrors.role?.map((m, i) => (
-                    <span key={i} className="mj-field-error">
-                      {m}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mj-field">
-                <label className="mj-label" htmlFor="create-user-password">
-                  Contraseña inicial
-                </label>
-                <div className="mj-input-wrap">
-                  <input
-                    id="create-user-password"
-                    type={showCreatePassword ? 'text' : 'password'}
-                    className={`mj-input ${createFieldErrors.password ? 'has-error' : ''}`}
-                    style={{ paddingRight: 84 }}
-                    placeholder="Mínimo 12 caracteres"
-                    autoComplete="new-password"
-                    value={createPassword}
-                    onChange={(e) => setCreatePassword(e.target.value)}
-                    disabled={createSaving}
-                    required
-                  />
-                  <button
-                    type="button"
-                    className="mj-input-suffix-btn"
-                    onClick={() => setShowCreatePassword((v) => !v)}
-                  >
-                    {showCreatePassword ? 'Ocultar' : 'Mostrar'}
-                  </button>
-                </div>
-                <span className="mj-field-hint">
-                  Entre 12 caracteres y 72 bytes UTF-8 ({createPassword.length} caracteres ·{' '}
-                  {passwordBytes}/72 bytes). Entrega esta contraseña por un canal seguro; no se
-                  guardará en el navegador.
-                </span>
-                {createFieldErrors.password?.map((m, i) => (
-                  <span key={i} className="mj-field-error">
-                    {m}
-                  </span>
-                ))}
-              </div>
-
-              <div className="mj-modal-footer">
-                <button
-                  type="button"
-                  className="mj-btn mj-btn-ghost"
-                  onClick={closeCreateModal}
-                  disabled={createSaving}
-                >
-                  Cancelar
-                </button>
-                <button type="submit" className="mj-btn mj-btn-primary" disabled={createSaving}>
-                  {createSaving ? 'Creando cuenta...' : 'Crear usuario'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <CreateUserDialog
+          users={users}
+          onClose={() => setCreateOpen(false)}
+          onCreated={(created) => {
+            setCreateOpen(false);
+            setUsers((prev) => sortUsers([...prev, created]));
+            setLastCreatedUserId(created.id);
+            setSuccessMsg(
+              `Cuenta creada para ${created.name}. Entrégale su contraseña en persona y asígnale sus sucursales.`,
+            );
+          }}
+        />
       )}
 
-      {/* MODAL EDITAR USUARIO */}
       {editingUser && (
-        <div
-          className="mj-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-edit-user-title"
-        >
-          <div className="mj-modal">
-            <div className="mj-modal-header">
-              <h2 id="modal-edit-user-title" className="mj-modal-title">
-                Editar usuario
-              </h2>
-              <button
-                type="button"
-                className="mj-banner-close"
-                onClick={() => setEditingUser(null)}
-                aria-label="Cerrar ventana"
-              >
-                ✕
-              </button>
-            </div>
+        <EditUserDialog
+          user={editingUser}
+          users={users}
+          isSelf={editingUser.id === currentUser.id}
+          onClose={() => setEditingUser(null)}
+          onSaved={(updated) => {
+            setUsers((prev) => sortUsers(prev.map((u) => (u.id === updated.id ? updated : u))));
+            setEditingUser(null);
+            setLastCreatedUserId(null);
+            setSuccessMsg(`Datos de ${updated.name} guardados.`);
+          }}
+        />
+      )}
 
-            <FeedbackBanner kind="error" message={editError} onDismiss={() => setEditError(null)} />
-
-            {isEditingSelf && (
-              <FeedbackBanner
-                kind="info"
-                message="Estás editando tu propia cuenta. Por seguridad no puedes quitarte el rol de administrador ni desactivar tu cuenta."
-              />
-            )}
-
-            <form className="mj-form-grid" onSubmit={handleEditSubmit} noValidate>
-              <div className="mj-field">
-                <label className="mj-label" htmlFor="edit-user-name">
-                  Nombre completo
-                </label>
-                <input
-                  id="edit-user-name"
-                  type="text"
-                  className={`mj-input ${editFieldErrors.name ? 'has-error' : ''}`}
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  disabled={editSaving}
-                  required
-                />
-                {editFieldErrors.name?.map((m, i) => (
-                  <span key={i} className="mj-field-error">
-                    {m}
-                  </span>
-                ))}
-              </div>
-
-              <div className="mj-field">
-                <label className="mj-label" htmlFor="edit-user-email">
-                  Correo electrónico
-                </label>
-                <input
-                  id="edit-user-email"
-                  type="email"
-                  className={`mj-input ${editFieldErrors.email ? 'has-error' : ''}`}
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                  disabled={editSaving}
-                  required
-                />
-                {editFieldErrors.email?.map((m, i) => (
-                  <span key={i} className="mj-field-error">
-                    {m}
-                  </span>
-                ))}
-              </div>
-
-              <div className="mj-form-row-2">
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="edit-user-role">
-                    Rol
-                  </label>
-                  <select
-                    id="edit-user-role"
-                    className={`mj-select ${editFieldErrors.role ? 'has-error' : ''}`}
-                    value={editRole}
-                    onChange={(e) => setEditRole(e.target.value as UserRole)}
-                    disabled={editSaving}
-                  >
-                    <option value="cashier">Cajera</option>
-                    <option value="admin">Administrador</option>
-                  </select>
-                  {editFieldErrors.role?.map((m, i) => (
-                    <span key={i} className="mj-field-error">
-                      {m}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="edit-user-active">
-                    Estado de la cuenta
-                  </label>
-                  <select
-                    id="edit-user-active"
-                    className={`mj-select ${editFieldErrors.active ? 'has-error' : ''}`}
-                    value={editActive ? 'true' : 'false'}
-                    onChange={(e) => setEditActive(e.target.value === 'true')}
-                    disabled={editSaving}
-                  >
-                    <option value="true">Activo (puede ingresar)</option>
-                    <option value="false">Inactivo (acceso bloqueado)</option>
-                  </select>
-                  {editFieldErrors.active?.map((m, i) => (
-                    <span key={i} className="mj-field-error">
-                      {m}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <span className="mj-field-hint">
-                Nota: No es posible desactivar ni cambiar el rol a un usuario que tenga una sesión
-                de caja abierta. El cambio de contraseña por API no está incluido en este sprint.
-              </span>
-
-              <div className="mj-modal-footer">
-                <button
-                  type="button"
-                  className="mj-btn mj-btn-ghost"
-                  onClick={() => setEditingUser(null)}
-                  disabled={editSaving}
-                >
-                  Cancelar
-                </button>
-                <button type="submit" className="mj-btn mj-btn-primary" disabled={editSaving}>
-                  {editSaving ? 'Guardando...' : 'Guardar cambios'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {passwordUser && (
+        <ResetPasswordDialog
+          user={passwordUser}
+          onClose={() => setPasswordUser(null)}
+          onDone={(target) => {
+            setPasswordUser(null);
+            setLastCreatedUserId(null);
+            setSuccessMsg(
+              `Contraseña de ${target.name} cambiada. Entrégasela en persona; deberá usarla en su próximo ingreso.`,
+            );
+          }}
+        />
       )}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Crear usuario
+// ---------------------------------------------------------------------------
+
+interface CreateUserDialogProps {
+  users: AdminUser[];
+  onClose: () => void;
+  onCreated: (user: AdminUser) => void;
+}
+
+function CreateUserDialog({ users, onClose, onCreated }: CreateUserDialogProps) {
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<UserRole>('cashier');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+
+  const dirty = Boolean(name.trim() || email.trim() || password);
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+
+    const trimmedName = name.trim().replace(/\s+/g, ' ');
+    const cleanEmail = normalizeEmailInput(email);
+    const errors: Record<string, string[]> = {};
+    if (!trimmedName) errors.name = ['Escribe el nombre de la persona.'];
+    if (!cleanEmail) errors.email = ['Escribe el correo con el que ingresará.'];
+    else if (!looksLikeEmail(cleanEmail)) errors.email = ['Revisa el correo, por ejemplo ana@cabana.bo.'];
+    else if (users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+      errors.email = ['Ya existe una cuenta con este correo.'];
+    }
+    const passwordError = validateNewPassword(password);
+    if (passwordError) errors.password = [passwordError];
+
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstError(formRef.current, ['name', 'email', 'password'].filter((f) => errors[f]));
+      return;
+    }
+
+    setEmail(cleanEmail);
+    setSaving(true);
+    try {
+      const created = await createAdminUser({
+        name: trimmedName,
+        email: cleanEmail,
+        role,
+        password,
+      });
+      setPassword('');
+      onCreated(created);
+    } catch (err) {
+      // La contraseña se conserva para que la persona corrija solo el campo con error.
+      if (err instanceof ApiError) {
+        setFieldErrors(err.fieldErrors);
+        if (Object.keys(err.fieldErrors).length === 0) setError(err.message);
+        window.setTimeout(
+          () => focusFirstError(formRef.current, ['name', 'email', 'role', 'password'].filter((f) => err.fieldErrors[f])),
+          0,
+        );
+      } else {
+        setError('No se pudo crear la cuenta. Intenta de nuevo.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <AdminDialog
+      titleId="modal-create-user-title"
+      title="Nuevo usuario"
+      onClose={onClose}
+      busy={saving}
+      dirty={dirty}
+    >
+      <FeedbackBanner kind="error" message={error} onDismiss={() => setError(null)} />
+
+      <form ref={formRef} className="mj-form-grid" onSubmit={handleSubmit} noValidate>
+        <div className="mj-field">
+          <label className="mj-label" htmlFor="create-user-name">
+            Nombre completo
+          </label>
+          <input
+            id="create-user-name"
+            data-field="name"
+            type="text"
+            className={`mj-input ${fieldErrors.name ? 'has-error' : ''}`}
+            placeholder="Ana Flores"
+            value={name}
+            maxLength={NAME_MAX}
+            autoComplete="off"
+            onChange={(e) => setName(e.target.value)}
+            disabled={saving}
+            aria-invalid={Boolean(fieldErrors.name)}
+          />
+          <FieldErrors messages={fieldErrors.name} />
+        </div>
+
+        <div className="mj-form-row-2">
+          <div className="mj-field">
+            <label className="mj-label" htmlFor="create-user-email">
+              Correo electrónico
+            </label>
+            <input
+              id="create-user-email"
+              data-field="email"
+              type="email"
+              inputMode="email"
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
+              className={`mj-input ${fieldErrors.email ? 'has-error' : ''}`}
+              placeholder="ana@cabana.bo"
+              value={email}
+              maxLength={EMAIL_MAX}
+              onChange={(e) => setEmail(normalizeEmailInput(e.target.value))}
+              disabled={saving}
+              aria-invalid={Boolean(fieldErrors.email)}
+            />
+            <FieldErrors messages={fieldErrors.email} />
+          </div>
+
+          <div className="mj-field">
+            <label className="mj-label" htmlFor="create-user-role">
+              Rol
+            </label>
+            <select
+              id="create-user-role"
+              data-field="role"
+              className={`mj-select ${fieldErrors.role ? 'has-error' : ''}`}
+              value={role}
+              onChange={(e) => setRole(e.target.value as UserRole)}
+              disabled={saving}
+            >
+              <option value="cashier">Cajera</option>
+              <option value="admin">Administrador</option>
+            </select>
+            <FieldErrors messages={fieldErrors.role} />
+          </div>
+        </div>
+
+        <PasswordField
+          id="create-user-password"
+          label="Contraseña inicial"
+          value={password}
+          onChange={setPassword}
+          show={showPassword}
+          onToggleShow={() => setShowPassword((v) => !v)}
+          disabled={saving}
+          errors={fieldErrors.password}
+          hint="Mínimo 12 caracteres. Entrégala en persona; no se guarda en el navegador."
+        />
+
+        <div className="mj-modal-footer is-sticky">
+          <button
+            type="button"
+            className="mj-btn mj-btn-ghost"
+            onClick={() => {
+              if (!confirmDiscard(dirty)) return;
+              onClose();
+            }}
+            disabled={saving}
+          >
+            Cancelar
+          </button>
+          <button type="submit" className="mj-btn mj-btn-primary" disabled={saving}>
+            {saving ? 'Creando cuenta…' : 'Crear usuario'}
+          </button>
+        </div>
+      </form>
+    </AdminDialog>
+  );
+}
+
+interface PasswordFieldProps {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  show: boolean;
+  onToggleShow?: () => void;
+  disabled: boolean;
+  errors?: string[];
+  hint?: string;
+  field?: string;
+}
+
+function PasswordField({
+  id,
+  label,
+  value,
+  onChange,
+  show,
+  onToggleShow,
+  disabled,
+  errors,
+  hint,
+  field = 'password',
+}: PasswordFieldProps) {
+  return (
+    <div className="mj-field">
+      <label className="mj-label" htmlFor={id}>
+        {label}
+      </label>
+      <div className="mj-input-wrap">
+        <input
+          id={id}
+          data-field={field}
+          type={show ? 'text' : 'password'}
+          className={`mj-input ${errors ? 'has-error' : ''}`}
+          style={onToggleShow ? { paddingRight: 84 } : undefined}
+          autoComplete="new-password"
+          value={value}
+          maxLength={72}
+          onChange={(e) => onChange(e.target.value)}
+          disabled={disabled}
+          aria-invalid={Boolean(errors)}
+        />
+        {onToggleShow && (
+          <button type="button" className="mj-input-suffix-btn" onClick={onToggleShow}>
+            {show ? 'Ocultar' : 'Mostrar'}
+          </button>
+        )}
+      </div>
+      {hint && <span className="mj-field-hint">{hint}</span>}
+      <FieldErrors messages={errors} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Editar usuario
+// ---------------------------------------------------------------------------
+
+interface EditUserDialogProps {
+  user: AdminUser;
+  users: AdminUser[];
+  isSelf: boolean;
+  onClose: () => void;
+  onSaved: (user: AdminUser) => void;
+}
+
+function EditUserDialog({ user, users, isSelf, onClose, onSaved }: EditUserDialogProps) {
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const [name, setName] = useState(user.name);
+  const [email, setEmail] = useState(user.email);
+  const [role, setRole] = useState<UserRole>(user.role);
+  const [active, setActive] = useState(user.active);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+
+  const dirty =
+    name !== user.name || email !== user.email || role !== user.role || active !== user.active;
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+
+    const trimmedName = name.trim().replace(/\s+/g, ' ');
+    const cleanEmail = normalizeEmailInput(email);
+    const errors: Record<string, string[]> = {};
+    if (!trimmedName) errors.name = ['Escribe el nombre de la persona.'];
+    if (!cleanEmail) errors.email = ['Escribe el correo con el que ingresa.'];
+    else if (!looksLikeEmail(cleanEmail)) errors.email = ['Revisa el correo, por ejemplo ana@cabana.bo.'];
+    else if (users.some((u) => u.id !== user.id && u.email.toLowerCase() === cleanEmail)) {
+      errors.email = ['Ya existe otra cuenta con este correo.'];
+    }
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstError(formRef.current, ['name', 'email'].filter((f) => errors[f]));
+      return;
+    }
+
+    if (user.active && !active) {
+      const ok = window.confirm(
+        `¿Desactivar la cuenta de ${trimmedName}? No podrá ingresar hasta que la vuelvas a activar.`,
+      );
+      if (!ok) return;
+    }
+
+    setSaving(true);
+    try {
+      const updated = await updateAdminUser(user.id, {
+        name: trimmedName,
+        email: cleanEmail,
+        role,
+        active,
+      });
+      onSaved(updated);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setFieldErrors(err.fieldErrors);
+        if (Object.keys(err.fieldErrors).length === 0) setError(err.message);
+      } else {
+        setError('No se pudieron guardar los cambios. Intenta de nuevo.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <AdminDialog
+      titleId="modal-edit-user-title"
+      title="Editar usuario"
+      onClose={onClose}
+      busy={saving}
+      dirty={dirty}
+    >
+      <FeedbackBanner kind="error" message={error} onDismiss={() => setError(null)} />
+
+      {isSelf && (
+        <FeedbackBanner
+          kind="info"
+          message="Es tu propia cuenta: no puedes quitarte el rol de administrador ni desactivarla."
+        />
+      )}
+
+      <form ref={formRef} className="mj-form-grid" onSubmit={handleSubmit} noValidate>
+        <div className="mj-field">
+          <label className="mj-label" htmlFor="edit-user-name">
+            Nombre completo
+          </label>
+          <input
+            id="edit-user-name"
+            data-field="name"
+            type="text"
+            className={`mj-input ${fieldErrors.name ? 'has-error' : ''}`}
+            value={name}
+            maxLength={NAME_MAX}
+            onChange={(e) => setName(e.target.value)}
+            disabled={saving}
+            aria-invalid={Boolean(fieldErrors.name)}
+          />
+          <FieldErrors messages={fieldErrors.name} />
+        </div>
+
+        <div className="mj-field">
+          <label className="mj-label" htmlFor="edit-user-email">
+            Correo electrónico
+          </label>
+          <input
+            id="edit-user-email"
+            data-field="email"
+            type="email"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            className={`mj-input ${fieldErrors.email ? 'has-error' : ''}`}
+            value={email}
+            maxLength={EMAIL_MAX}
+            onChange={(e) => setEmail(normalizeEmailInput(e.target.value))}
+            disabled={saving}
+            aria-invalid={Boolean(fieldErrors.email)}
+          />
+          <FieldErrors messages={fieldErrors.email} />
+        </div>
+
+        <div className="mj-form-row-2">
+          <div className="mj-field">
+            <label className="mj-label" htmlFor="edit-user-role">
+              Rol
+            </label>
+            <select
+              id="edit-user-role"
+              className={`mj-select ${fieldErrors.role ? 'has-error' : ''}`}
+              value={role}
+              onChange={(e) => setRole(e.target.value as UserRole)}
+              disabled={saving || isSelf}
+            >
+              <option value="cashier">Cajera</option>
+              <option value="admin">Administrador</option>
+            </select>
+            <FieldErrors messages={fieldErrors.role} />
+          </div>
+
+          <div className="mj-field">
+            <label className="mj-label" htmlFor="edit-user-active">
+              Acceso
+            </label>
+            <select
+              id="edit-user-active"
+              className={`mj-select ${fieldErrors.active ? 'has-error' : ''}`}
+              value={active ? 'true' : 'false'}
+              onChange={(e) => setActive(e.target.value === 'true')}
+              disabled={saving || isSelf}
+            >
+              <option value="true">Activo, puede ingresar</option>
+              <option value="false">Inactivo, sin acceso</option>
+            </select>
+            <FieldErrors messages={fieldErrors.active} />
+          </div>
+        </div>
+
+        <span className="mj-field-hint">
+          Si la persona tiene una caja abierta, ciérrala antes de cambiar su rol o desactivarla.
+        </span>
+
+        <div className="mj-modal-footer is-sticky">
+          <button
+            type="button"
+            className="mj-btn mj-btn-ghost"
+            onClick={() => {
+              if (!confirmDiscard(dirty)) return;
+              onClose();
+            }}
+            disabled={saving}
+          >
+            Cancelar
+          </button>
+          <button type="submit" className="mj-btn mj-btn-primary" disabled={saving}>
+            {saving ? 'Guardando…' : 'Guardar cambios'}
+          </button>
+        </div>
+      </form>
+    </AdminDialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Restablecer contraseña
+// ---------------------------------------------------------------------------
+
+interface ResetPasswordDialogProps {
+  user: AdminUser;
+  onClose: () => void;
+  onDone: (user: AdminUser) => void;
+}
+
+function ResetPasswordDialog({ user, onClose, onDone }: ResetPasswordDialogProps) {
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [show, setShow] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+
+  const dirty = Boolean(password || confirmation);
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+    const errors: Record<string, string[]> = {};
+    const passwordError = validateNewPassword(password);
+    if (passwordError) errors.password = [passwordError];
+    else if (confirmation !== password) errors.password_confirmation = ['Las dos contraseñas no coinciden.'];
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstError(formRef.current, ['password', 'password_confirmation'].filter((f) => errors[f]));
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await resetAdminUserPassword(user.id, password);
+      setPassword('');
+      setConfirmation('');
+      onDone(user);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setFieldErrors(err.fieldErrors);
+        if (Object.keys(err.fieldErrors).length === 0) setError(err.message);
+      } else {
+        setError('No se pudo cambiar la contraseña. Intenta de nuevo.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <AdminDialog
+      titleId="modal-reset-password-title"
+      title="Restablecer contraseña"
+      onClose={onClose}
+      busy={saving}
+      dirty={dirty}
+    >
+      <p className="mj-people-dialog-lead">
+        Nueva contraseña para <strong>{user.name}</strong> ({user.email}).
+      </p>
+
+      <FeedbackBanner kind="error" message={error} onDismiss={() => setError(null)} />
+
+      <form ref={formRef} className="mj-form-grid" onSubmit={handleSubmit} noValidate>
+        <PasswordField
+          id="reset-password-new"
+          label="Nueva contraseña"
+          value={password}
+          onChange={setPassword}
+          show={show}
+          onToggleShow={() => setShow((v) => !v)}
+          disabled={saving}
+          errors={fieldErrors.password}
+          hint="Mínimo 12 caracteres."
+        />
+        <PasswordField
+          id="reset-password-confirm"
+          label="Repite la contraseña"
+          field="password_confirmation"
+          value={confirmation}
+          onChange={setConfirmation}
+          show={show}
+          disabled={saving}
+          errors={fieldErrors.password_confirmation}
+        />
+
+        <div className="mj-modal-footer is-sticky">
+          <button
+            type="button"
+            className="mj-btn mj-btn-ghost"
+            onClick={() => {
+              if (!confirmDiscard(dirty)) return;
+              onClose();
+            }}
+            disabled={saving}
+          >
+            Cancelar
+          </button>
+          <button type="submit" className="mj-btn mj-btn-primary" disabled={saving}>
+            <KeyIcon />
+            <span>{saving ? 'Guardando…' : 'Cambiar contraseña'}</span>
+          </button>
+        </div>
+      </form>
+    </AdminDialog>
   );
 }

@@ -8,8 +8,111 @@ import {
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { FeedbackBanner } from './FeedbackBanner';
+import { AlertIcon, CheckCircleIcon, ImageIcon, PlusIcon } from './Icons';
 import type { AdminProductPayload, Branch, ConfigureStockPayload } from '../types/api';
-import { parseBolivianosToCents } from '../utils/money';
+import { parseMoneyInput } from '../utils/money';
+import { confirmDiscard, useDialog } from '../hooks/useDialog';
+import { setNavigationGuard } from '../utils/navigationGuard';
+
+const BULK_GUARD_KEY = 'bulk-products';
+const BULK_DISCARD_MESSAGE =
+  'Tienes filas escritas que todavía no se guardaron. ¿Salir y descartarlas?';
+const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+const svgProps = (size: number): React.SVGProps<SVGSVGElement> => ({
+  width: size,
+  height: size,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.9,
+  strokeLinecap: 'round',
+  strokeLinejoin: 'round',
+  'aria-hidden': true,
+});
+
+function ArrowLeftIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg {...svgProps(size)}>
+      <path d="M19 12H5M11 18l-6-6 6-6" />
+    </svg>
+  );
+}
+
+function CheckIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg {...svgProps(size)}>
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+function CloseIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg {...svgProps(size)}>
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
+function ClipboardIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg {...svgProps(size)}>
+      <rect x="6" y="4" width="12" height="17" rx="2" />
+      <path d="M9 4.5V3.5h6v1M9 10h6M9 14h6M9 18h3" />
+    </svg>
+  );
+}
+
+function CameraIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg {...svgProps(size)}>
+      <path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+      <circle cx="12" cy="13" r="3.4" />
+    </svg>
+  );
+}
+
+function InfinityIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg {...svgProps(size)}>
+      <path d="M12 12c-1.8-2.3-3.4-3.5-5-3.5a3.5 3.5 0 0 0 0 7c1.6 0 3.2-1.2 5-3.5zm0 0c1.8 2.3 3.4 3.5 5 3.5a3.5 3.5 0 0 0 0-7c-1.6 0-3.2 1.2-5 3.5z" />
+    </svg>
+  );
+}
+
+function PencilIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg {...svgProps(size)}>
+      <path d="M4 20h4L19 9l-4-4L4 16z" />
+    </svg>
+  );
+}
+
+function checkPhotoFile(file: File): string | null {
+  if (file.type && !ALLOWED_PHOTO_TYPES.includes(file.type)) {
+    return 'Usa una foto JPG, PNG o WEBP.';
+  }
+  if (!file.type && !/\.(jpe?g|png|webp)$/i.test(file.name)) {
+    return 'Usa una foto JPG, PNG o WEBP.';
+  }
+  if (file.size > MAX_PHOTO_BYTES) {
+    return 'La foto pesa más de 2 MB. Usa una más liviana.';
+  }
+  return null;
+}
+
+/** Fila de títulos copiada junto con los datos (SKU, Código, Nombre, Precio…). */
+const HEADER_CELL_PATTERN =
+  /^(sku|c[oó]d(igo|\.)?(\s*\/\s*sku)?|c[oó]digo de f[aá]brica|cod\.? f[aá]b(rica)?\.?|nombre( del juguete)?|producto|descripci[oó]n|categor[ií]a|costo( bs\.?)?|p\.? ?p[uú]blico|precio( al)? p[uú]blico|p\.? ?mayorista|precio mayorista|mayorista|stock( inicial)?|cantidad)\s*\*?$/i;
+
+function isHeaderRow(cells: string[]): boolean {
+  const filled = cells.map((c) => c.trim()).filter(Boolean);
+  if (filled.length === 0) return false;
+  const matches = filled.filter((c) => HEADER_CELL_PATTERN.test(c)).length;
+  return matches >= 2 || (filled.length === 1 && matches === 1);
+}
 
 interface BulkProductSheetProps {
   onBackToCatalog: (createdAny: boolean) => void;
@@ -36,6 +139,8 @@ interface BulkProductRow {
   uploadingPhoto: boolean;
   photoError: string | null;
   serverError: string | null;
+  /** La persona ya salió de la fila (o la pegó): recién ahí se muestran sus errores. */
+  revealed: boolean;
   savedProductId: number | null;
   saveState: RowSaveState;
 }
@@ -89,6 +194,7 @@ function makeEmptyRow(defaultUnlimited: boolean): BulkProductRow {
     uploadingPhoto: false,
     photoError: null,
     serverError: null,
+    revealed: false,
     savedProductId: null,
     saveState: 'draft',
   };
@@ -114,16 +220,8 @@ function isRowTouched(row: BulkProductRow): boolean {
 }
 
 function sanitizeMoneyCell(raw: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/^bs\.?\s*/i, '')
-    .replace(/\s+/g, '');
-  if (!cleaned) return '';
-  // Si trae coma decimal estilo Excel en español (ej. 48,50) sin punto, normalizar a punto
-  if (cleaned.includes(',') && !cleaned.includes('.')) {
-    return cleaned.replace(',', '.');
-  }
-  return cleaned.replace(/,/g, '');
+  // Se conserva el texto tal cual (sin "Bs."): parseMoneyInput explica el motivo si no es válido.
+  return raw.trim().replace(/^bs\.?\s*/i, '');
 }
 
 function parseTsvClipboard(rawText: string): string[][] {
@@ -153,6 +251,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
   const [createdAnyInSession, setCreatedAnyInSession] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
+  const [bannerInfo, setBannerInfo] = useState<string | null>(null);
 
   // Modal amigable para pegar desde Excel
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
@@ -265,8 +364,10 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
       }
 
       let skuError: string | null = null;
-      if (row.sku.length === 0) {
+      if (row.sku.trim().length === 0) {
         skuError = 'Escribe el código o SKU';
+      } else if (/\s/.test(row.sku.trim())) {
+        skuError = 'El código no puede tener espacios';
       } else if (row.sku.length > 255) {
         skuError = 'Máximo 255 caracteres';
       } else if (row.saveState === 'draft') {
@@ -288,27 +389,40 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
 
       let costError: string | null = null;
       if (row.costBs.trim() !== '') {
-        const parsedCost = parseBolivianosToCents(row.costBs);
-        if (parsedCost === null) {
-          costError = 'Costo inválido';
-        }
+        costError = parseMoneyInput(row.costBs).error;
       }
 
       let retailError: string | null = null;
-      const retailCents = parseBolivianosToCents(row.retailBs);
-      if (retailCents === null) {
-        retailError = 'Precio requerido';
+      const retailParsed = parseMoneyInput(row.retailBs);
+      const retailCents = retailParsed.cents;
+      if (retailParsed.error) {
+        retailError = retailParsed.error;
+      } else if (retailCents === null) {
+        retailError = 'Escribe el precio al público';
+      } else if (retailCents === 0) {
+        retailError = 'Debe ser mayor a 0';
       }
 
       let wholesaleError: string | null = null;
-      const wholesaleCents = parseBolivianosToCents(row.wholesaleBs);
-      if (wholesaleCents === null) {
-        wholesaleError = 'Precio requerido';
+      const wholesaleParsed = parseMoneyInput(row.wholesaleBs);
+      const wholesaleCents = wholesaleParsed.cents;
+      if (wholesaleParsed.error) {
+        wholesaleError = wholesaleParsed.error;
+      } else if (wholesaleCents === null) {
+        wholesaleError = 'Escribe el precio mayorista';
+      } else if (retailCents !== null && wholesaleCents > retailCents) {
+        wholesaleError = 'No puede ser mayor al precio al público';
       }
 
       let wholesaleWarning: string | null = null;
-      if (retailCents !== null && wholesaleCents !== null && wholesaleCents > retailCents) {
-        wholesaleWarning = 'Mayor al público';
+      const costCentsForCheck = costError === null ? parseMoneyInput(row.costBs).cents : null;
+      if (
+        wholesaleError === null &&
+        costCentsForCheck !== null &&
+        wholesaleCents !== null &&
+        costCentsForCheck > wholesaleCents
+      ) {
+        wholesaleWarning = 'Queda por debajo del costo';
       }
 
       let sellByError: string | null = null;
@@ -332,8 +446,12 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
       let stockError: string | null = null;
       if (selectedBranchId !== null && row.stockMode === 'controlled') {
         const trimmedStock = row.stockQty.trim();
-        if (!/^\d+$/.test(trimmedStock)) {
-          stockError = 'Escribe cantidad (0 o más)';
+        if (trimmedStock === '') {
+          stockError = 'Escribe la cantidad (0 o más)';
+        } else if (!/^\d+$/.test(trimmedStock)) {
+          stockError = trimmedStock.startsWith('-')
+            ? 'La cantidad no puede ser negativa'
+            : 'Usa solo números enteros, por ejemplo 24';
         } else {
           const qty = Number.parseInt(trimmedStock, 10);
           if (!Number.isSafeInteger(qty) || qty < 0 || qty > 4294967295) {
@@ -376,6 +494,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
     let errors = 0;
     let saved = 0;
     let uploading = 0;
+    let incomplete = 0;
     for (const row of rows) {
       if (row.uploadingPhoto) uploading += 1;
       if (row.saveState === 'saved') {
@@ -386,11 +505,13 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
       if (!v || v.isEmpty) continue;
       if (v.isValid) {
         ready += 1;
-      } else {
+      } else if (row.revealed || row.serverError) {
         errors += 1;
+      } else {
+        incomplete += 1;
       }
     }
-    return { ready, errors, saved, uploading };
+    return { ready, errors, saved, uploading, incomplete };
   }, [rows, validationsByRowId]);
 
   const updateRow = useCallback(
@@ -456,6 +577,13 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
 
   // Subida individual de foto para una fila
   const uploadFileToRow = useCallback(async (rowId: string, file: File) => {
+    const precheck = checkPhotoFile(file);
+    if (precheck) {
+      setRows((prev) =>
+        prev.map((r) => (r.rowId === rowId ? { ...r, photoError: precheck } : r)),
+      );
+      return;
+    }
     setRows((prev) =>
       prev.map((r) =>
         r.rowId === rowId ? { ...r, uploadingPhoto: true, photoError: null } : r,
@@ -547,6 +675,15 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
     (grid: string[][], startRowIndex: number, startColKey?: string) => {
       if (grid.length === 0) return;
 
+      // Si copiaron también la fila de títulos, se omite para no crear un producto "SKU / Nombre".
+      if (isHeaderRow(grid[0])) {
+        grid = grid.slice(1);
+        setBannerInfo('Se omitió la fila de títulos que venía en lo pegado.');
+        if (grid.length === 0) return;
+      } else {
+        setBannerInfo(null);
+      }
+
       // Detectar si pegaron la hoja extendida de 7+ columnas (SKU, Cód.Fáb, Nombre, Categoría, Costo, Público, Mayorista)
       const maxCols = Math.max(...grid.map((r) => r.length));
       const autoEnableAdvanced =
@@ -576,7 +713,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
           const targetRow = next[targetIdx];
           if (!targetRow || targetRow.saveState !== 'draft') return;
 
-          const patched = { ...targetRow, serverError: null };
+          const patched = { ...targetRow, serverError: null, revealed: true };
 
           cells.forEach((rawCell, cOffset) => {
             const colName = orderedCols[startColIdx + cOffset];
@@ -601,7 +738,9 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
             } else if (colName === 'stock') {
               if (!trimmed || /^(ilimitado|infinito|∞|-)$/i.test(trimmed)) {
                 patched.stockMode = 'unlimited';
-              } else if (/^\d+$/.test(trimmed)) {
+              } else {
+                // Cualquier otro valor ("24", "-5", "abc", "5 u") queda como cantidad para que la
+                // fila muestre el error y nunca pase en silencio a ilimitado.
                 patched.stockMode = 'controlled';
                 patched.stockQty = trimmed;
               }
@@ -693,6 +832,9 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
     if (savingBatch) return;
     setBannerError(null);
     setBannerSuccess(null);
+    setRows((prev) =>
+      prev.map((r) => (r.saveState === 'draft' && isRowTouched(r) ? { ...r, revealed: true } : r)),
+    );
 
     const candidateRows = rows.filter((row) => {
       if (row.saveState === 'saved') return false;
@@ -712,19 +854,18 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
         let productId = row.savedProductId;
 
         if (productId === null) {
-          const retailCents = parseBolivianosToCents(row.retailBs);
-          const wholesaleCents = parseBolivianosToCents(row.wholesaleBs);
+          const retailCents = parseMoneyInput(row.retailBs).cents;
+          const wholesaleCents = parseMoneyInput(row.wholesaleBs).cents;
           if (retailCents === null || wholesaleCents === null) continue;
 
-          const costCents =
-            row.costBs.trim() !== '' ? parseBolivianosToCents(row.costBs) : null;
+          const costCents = row.costBs.trim() !== '' ? parseMoneyInput(row.costBs).cents : null;
           const unitsPerBox =
             row.sellBox && /^\d+$/.test(row.unitsPerBox.trim())
               ? Number.parseInt(row.unitsPerBox.trim(), 10)
               : null;
 
           const payload: AdminProductPayload = {
-            sku: row.sku,
+            sku: row.sku.trim(),
             factory_code: row.factoryCode.trim() ? row.factoryCode.trim() : null,
             name: row.name.trim(),
             description: null,
@@ -826,6 +967,38 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
     }
   }
 
+  const hasUnsavedDrafts = useMemo(
+    () => rows.some((r) => r.saveState !== 'saved' && isRowTouched(r)),
+    [rows],
+  );
+
+  useEffect(() => {
+    setNavigationGuard(BULK_GUARD_KEY, hasUnsavedDrafts ? BULK_DISCARD_MESSAGE : null);
+  }, [hasUnsavedDrafts]);
+
+  useEffect(() => () => setNavigationGuard(BULK_GUARD_KEY, null), []);
+
+  function handleBack() {
+    if (!confirmDiscard(hasUnsavedDrafts, BULK_DISCARD_MESSAGE)) return;
+    setNavigationGuard(BULK_GUARD_KEY, null);
+    onBackToCatalog(createdAnyInSession);
+  }
+
+  function closePasteModal() {
+    setPasteTextarea('');
+    setPasteModalOpen(false);
+  }
+
+  function handleRowBlur(event: React.FocusEvent<HTMLTableRowElement>, rowId: string) {
+    const next = event.relatedTarget as Node | null;
+    if (next && event.currentTarget.contains(next)) return;
+    setRows((prev) =>
+      prev.map((r) =>
+        r.rowId === rowId && !r.revealed && isRowTouched(r) ? { ...r, revealed: true } : r,
+      ),
+    );
+  }
+
   function handleClearSavedRows() {
     setRows((prev) => {
       const remaining = prev.filter((r) => r.saveState !== 'saved');
@@ -864,10 +1037,11 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
           <button
             type="button"
             className="mj-bulk-btn-back"
-            onClick={() => onBackToCatalog(createdAnyInSession)}
+            onClick={handleBack}
             disabled={savingBatch}
           >
-            ← Volver
+            <ArrowLeftIcon />
+            Volver
           </button>
           <div>
             <h1 className="mj-bulk-title">Agregar varios productos</h1>
@@ -896,7 +1070,8 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
             disabled={savingBatch}
             title="Si las fotos se llaman igual que el código SKU (ej. 589-210A.jpg), se ubican solas en su fila"
           >
-            🖼️ Subir fotos juntas
+            <ImageIcon size={16} />
+            Subir fotos juntas
           </button>
           <button
             type="button"
@@ -904,7 +1079,8 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
             onClick={() => setPasteModalOpen(true)}
             disabled={savingBatch}
           >
-            📋 Pegar desde Excel
+            <ClipboardIcon />
+            Pegar desde Excel
           </button>
           <button
             type="button"
@@ -912,11 +1088,12 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
             onClick={() => void handleSaveValidRows()}
             disabled={savingBatch || counts.ready === 0}
           >
+            {!savingBatch && <CheckIcon size={16} />}
             {savingBatch
               ? 'Guardando productos...'
               : counts.ready > 0
-                ? `✓ Guardar ${counts.ready} ${counts.ready === 1 ? 'producto listo' : 'productos listos'}`
-                : '✓ Guardar productos'}
+                ? `Guardar ${counts.ready} ${counts.ready === 1 ? 'producto listo' : 'productos listos'}`
+                : 'Guardar productos'}
           </button>
         </div>
       </div>
@@ -927,13 +1104,14 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
         message={bannerSuccess}
         onDismiss={() => setBannerSuccess(null)}
       />
+      <FeedbackBanner kind="info" message={bannerInfo} onDismiss={() => setBannerInfo(null)} />
 
       {/* BARRA SENCILLA DE OPCIONES GENERALES (OPCIÓN 2 APROBADA) */}
       <div className="mj-bulk-config-bar">
         <div className="mj-bulk-config-left">
           <div className="mj-bulk-config-item">
             <label className="mj-bulk-config-label" htmlFor="bulk-branch-select">
-              Sucursal:
+              Sucursal
             </label>
             <select
               id="bulk-branch-select"
@@ -949,12 +1127,12 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                   {b.name}
                 </option>
               ))}
-              <option value="none">Solo catálogo (sin stock inicial)</option>
+              <option value="none">Solo catálogo, sin stock</option>
             </select>
           </div>
 
           <div className="mj-bulk-config-item">
-            <span className="mj-bulk-config-label">Cantidad de filas:</span>
+            <span className="mj-bulk-config-label">Filas</span>
             <div className="mj-bulk-size-pills" role="group" aria-label="Cantidad de filas">
               {([10, 20, 50] as const).map((sz) => (
                 <button
@@ -983,7 +1161,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
               <span className={`mj-bulk-switch-track ${defaultUnlimited ? 'is-on-green' : ''}`}>
                 <span className="mj-bulk-switch-thumb" />
               </span>
-              <span>Stock Ilimitado por defecto</span>
+              <span>Stock ilimitado por defecto</span>
             </button>
           )}
 
@@ -998,7 +1176,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
             <span className={`mj-bulk-switch-track ${showAdvanced ? 'is-on-blue' : ''}`}>
               <span className="mj-bulk-switch-thumb" />
             </span>
-            <span>Mostrar Costo y Cód. fábrica</span>
+            <span>Mostrar costo y código de fábrica</span>
           </button>
         </div>
 
@@ -1010,20 +1188,27 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
           role="status"
         >
           {counts.errors > 0 ? (
-            <span>
-              ⚠️ Revisa {counts.errors} {counts.errors === 1 ? 'fila marcada' : 'filas marcadas'} en
-              rojo
-              {counts.ready > 0
-                ? ` (${counts.ready === 1 ? 'la otra 1 está lista' : `las otras ${counts.ready} están listas`})`
-                : ''}
-            </span>
+            <>
+              <AlertIcon size={16} />
+              <span>
+                Revisa {counts.errors} {counts.errors === 1 ? 'fila marcada' : 'filas marcadas'} en
+                rojo
+                {counts.ready > 0
+                  ? `. ${counts.ready === 1 ? 'Otra está lista' : `Otras ${counts.ready} están listas`}.`
+                  : ''}
+              </span>
+            </>
           ) : counts.ready > 0 ? (
-            <span>
-              ✓ Todo listo: {counts.ready}{' '}
-              {counts.ready === 1 ? 'producto completo' : 'productos completos'} para guardar
-            </span>
+            <>
+              <CheckCircleIcon size={16} />
+              <span>
+                {counts.ready === 1
+                  ? '1 producto listo para guardar'
+                  : `${counts.ready} productos listos para guardar`}
+              </span>
+            </>
           ) : (
-            <span>Escribe en las filas que necesites (las vacías se ignoran)</span>
+            <span>Las filas vacías no se guardan</span>
           )}
         </div>
       </div>
@@ -1071,13 +1256,13 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
               <tr>
                 <th className="is-center">#</th>
                 <th className="is-center">Foto</th>
-                <th>Código / SKU *</th>
-                {showAdvanced && <th>Cód. fábrica</th>}
+                <th className="mj-bulk-sticky-col">Código / SKU *</th>
+                {showAdvanced && <th>Código de fábrica</th>}
                 <th>Nombre del juguete *</th>
                 <th>Categoría</th>
                 {showAdvanced && <th className="is-num">Costo Bs.</th>}
-                <th className="is-num">P. Público *</th>
-                <th className="is-num">P. Mayorista *</th>
+                <th className="is-num">Precio público *</th>
+                <th className="is-num">Precio mayorista *</th>
                 <th>Se vende por</th>
                 <th>Stock inicial</th>
               </tr>
@@ -1085,7 +1270,8 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
 
             <tbody>
               {rows.map((row, rowIndex) => {
-                const v = validationsByRowId.get(row.rowId);
+                // Los errores se muestran recién al salir de la fila (o al pegarla / intentar guardar).
+                const v = row.revealed ? validationsByRowId.get(row.rowId) : undefined;
                 const isSaved = row.saveState === 'saved';
                 const isProductLocked =
                   isSaved || row.saveState === 'product_created_stock_pending' || savingBatch;
@@ -1101,11 +1287,12 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                     className={
                       isSaved ? 'is-saved-row' : hasRowError ? 'is-error-row' : undefined
                     }
+                    onBlur={(e) => handleRowBlur(e, row.rowId)}
                   >
                     <td className="mj-bulk-rownum">
                       {isSaved ? (
                         <span className="mj-bulk-saved-check" title="Producto guardado">
-                          ✓
+                          <CheckIcon size={13} />
                         </span>
                       ) : (
                         rowIndex + 1
@@ -1155,7 +1342,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                                   updateRow(row.rowId, (prev) => ({ ...prev, imageUrl: null }))
                                 }
                               >
-                                ×
+                                <CloseIcon />
                               </button>
                             )}
                           </div>
@@ -1168,7 +1355,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                             aria-label={`Subir foto en fila ${rowIndex + 1}`}
                             title="Haz clic o arrastra una foto desde tu computadora"
                           >
-                            <span aria-hidden="true">📷</span>
+                            <CameraIcon />
                             <span className="mj-bulk-photo-lbl">Subir</span>
                           </button>
                         )}
@@ -1177,7 +1364,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                     </td>
 
                     {/* CÓDIGO / SKU * */}
-                    <td>
+                    <td className="mj-bulk-sticky-col">
                       <input
                         type="text"
                         data-bulk-row={rowIndex}
@@ -1188,6 +1375,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                         }`}
                         placeholder="Ej: 589-210A"
                         value={row.sku}
+                        maxLength={255}
                         onChange={(e) =>
                           updateRow(row.rowId, (prev) => ({ ...prev, sku: e.target.value }))
                         }
@@ -1199,11 +1387,13 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                         <div className="mj-bulk-human-err">{row.serverError ?? v?.skuError}</div>
                       )}
                       {isSaved && (
-                        <div className="mj-bulk-human-ok">✓ Guardado correctamente</div>
+                        <div className="mj-bulk-human-ok">
+                          <CheckIcon size={12} /> Guardado
+                        </div>
                       )}
                       {row.saveState === 'product_created_stock_pending' && !row.serverError && (
                         <div className="mj-bulk-human-warn">
-                          Producto creado · Falta guardar stock
+                          Producto creado. Falta guardar el stock.
                         </div>
                       )}
                     </td>
@@ -1217,8 +1407,8 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                           data-bulk-col="factoryCode"
                           aria-label={`Código de fábrica fila ${rowIndex + 1}`}
                           className="mj-bulk-input is-mono"
-                          placeholder="Opcional"
                           value={row.factoryCode}
+                          maxLength={255}
                           onChange={(e) =>
                             updateRow(row.rowId, (prev) => ({
                               ...prev,
@@ -1240,8 +1430,9 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                         data-bulk-col="name"
                         aria-label={`Nombre del juguete fila ${rowIndex + 1}`}
                         className={`mj-bulk-input ${v?.nameError ? 'has-error' : ''}`}
-                        placeholder="Escribe el nombre del producto..."
+                        placeholder="Nombre del producto"
                         value={row.name}
+                        maxLength={255}
                         onChange={(e) =>
                           updateRow(row.rowId, (prev) => ({ ...prev, name: e.target.value }))
                         }
@@ -1263,6 +1454,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                         className="mj-bulk-input"
                         placeholder="Elegir..."
                         value={row.category}
+                        maxLength={255}
                         onChange={(e) =>
                           updateRow(row.rowId, (prev) => ({ ...prev, category: e.target.value }))
                         }
@@ -1359,7 +1551,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                             updateRow(row.rowId, (prev) => ({ ...prev, sellUnit: !prev.sellUnit }))
                           }
                         >
-                          {row.sellUnit ? '✓ ' : ''}Unidad
+                          {row.sellUnit && <CheckIcon size={12} />}Unidad
                         </button>
                         <button
                           type="button"
@@ -1374,7 +1566,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                             }))
                           }
                         >
-                          {row.sellDozen ? '✓ ' : ''}Docena
+                          {row.sellDozen && <CheckIcon size={12} />}Docena
                         </button>
                         <button
                           type="button"
@@ -1386,13 +1578,13 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                             updateRow(row.rowId, (prev) => ({ ...prev, sellBox: !prev.sellBox }))
                           }
                         >
-                          {row.sellBox ? '✓ ' : ''}Caja
+                          {row.sellBox && <CheckIcon size={12} />}Caja
                         </button>
                       </div>
 
                       {row.sellBox && (
                         <div className="mj-bulk-box-subrow">
-                          <span>Unid. por caja:</span>
+                          <span>Unidades por caja</span>
                           <input
                             type="text"
                             inputMode="numeric"
@@ -1434,8 +1626,14 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                             focusCell(rowIndex, 'stock');
                           }}
                         >
-                          <span>∞ Ilimitado</span>
-                          {!isSaved && <small>✎ Cant.</small>}
+                          <span className="mj-bulk-inline-icon">
+                            <InfinityIcon size={15} /> Ilimitado
+                          </span>
+                          {!isSaved && (
+                            <small className="mj-bulk-inline-icon">
+                              <PencilIcon /> Cantidad
+                            </small>
+                          )}
                         </button>
                       ) : (
                         <div
@@ -1465,7 +1663,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                             type="button"
                             className="mj-bulk-stock-back-unlim"
                             aria-label={`Volver a stock ilimitado en fila ${rowIndex + 1}`}
-                            title="Volver a Stock Ilimitado con un clic"
+                            title="Volver a stock ilimitado"
                             disabled={isSaved || savingBatch}
                             onClick={() =>
                               updateRow(row.rowId, (prev) => ({
@@ -1474,7 +1672,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                               }))
                             }
                           >
-                            ∞ Ilim.
+                            <InfinityIcon size={14} />
                           </button>
                         </div>
                       )}
@@ -1491,15 +1689,13 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
         <div className="mj-bulk-footer">
           <div className="mj-bulk-steps">
             <span className="mj-bulk-step">
-              <span className="mj-bulk-step-num">1</span> Haz clic en el cuadro de foto para subir
-              imagen
+              <span className="mj-bulk-step-num">1</span> Toca el cuadro de foto para subir una imagen
             </span>
             <span className="mj-bulk-step">
-              <span className="mj-bulk-step-num">2</span> Avanza con Enter o Tab (o pega con Ctrl+V)
+              <span className="mj-bulk-step-num">2</span> Avanza con Enter o Tab, o pega con Ctrl+V
             </span>
             <span className="mj-bulk-step">
-              <span className="mj-bulk-step-num">3</span> Clic en «∞ Ilimitado» si deseas escribir
-              cantidad exacta
+              <span className="mj-bulk-step-num">3</span> Toca «Ilimitado» para escribir una cantidad
             </span>
           </div>
           <button
@@ -1508,75 +1704,103 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
             onClick={() => handleAddMoreRows(10)}
             disabled={savingBatch}
           >
-            + Agregar 10 filas más
+            <PlusIcon size={16} />
+            Agregar 10 filas
           </button>
         </div>
       </div>
 
-      {/* MODAL AMIGABLE DE PEGADO DESDE EXCEL */}
       {pasteModalOpen && (
-        <div
-          className="mj-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="bulk-paste-modal-title"
-        >
-          <div className="mj-modal" style={{ maxWidth: 620 }}>
-            <div className="mj-modal-header">
-              <div>
-                <h2 id="bulk-paste-modal-title" className="mj-modal-title">
-                  Pegar productos desde Excel
-                </h2>
-                <p className="mj-page-subtitle" style={{ marginTop: 4 }}>
-                  Copia tus filas en Excel y pégalas aquí abajo (o presiona Ctrl+V directamente
-                  sobre cualquier casilla de la tabla).
-                </p>
-              </div>
-            </div>
+        <BulkPasteModal
+          showAdvanced={showAdvanced}
+          value={pasteTextarea}
+          onChange={setPasteTextarea}
+          onCancel={closePasteModal}
+          onConfirm={handleConfirmPasteModal}
+        />
+      )}
+    </div>
+  );
+}
 
-            <div className="mj-bulk-paste-guide">
-              <strong>Orden recomendado de columnas en Excel:</strong>
-              <div style={{ marginTop: 4 }}>
-                {showAdvanced
-                  ? 'Código / SKU  |  Cód. fábrica  |  Nombre  |  Categoría  |  Costo  |  P. Público  |  P. Mayorista  |  Stock (opcional)'
-                  : 'Código / SKU  |  Nombre  |  Categoría  |  P. Público  |  P. Mayorista  |  Stock (opcional)'}
-              </div>
-            </div>
+interface BulkPasteModalProps {
+  showAdvanced: boolean;
+  value: string;
+  onChange: (value: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
 
-            <textarea
-              className="mj-textarea"
-              rows={7}
-              aria-label="Filas copiadas desde Excel"
-              placeholder={
-                'Ejemplo:\n589-210A\tSet de bloques Dinosaurio\tBloques\t55.00\t48.00\n00489120\tAuto a control remoto 4x4\tVehículos\t110.00\t95.00\t24'
-              }
-              value={pasteTextarea}
-              onChange={(e) => setPasteTextarea(e.target.value)}
-            />
-
-            <div className="mj-modal-footer">
-              <button
-                type="button"
-                className="mj-btn mj-btn-ghost"
-                onClick={() => {
-                  setPasteTextarea('');
-                  setPasteModalOpen(false);
-                }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                className="mj-btn mj-btn-primary"
-                onClick={handleConfirmPasteModal}
-                disabled={!pasteTextarea.trim()}
-              >
-                Cargar filas en la tabla
-              </button>
-            </div>
+function BulkPasteModal({ showAdvanced, value, onChange, onCancel, onConfirm }: BulkPasteModalProps) {
+  const dialogRef = useDialog<HTMLDivElement>({
+    onClose: onCancel,
+    dirty: value.trim() !== '',
+    dirtyMessage: 'Tienes texto pegado sin cargar. ¿Cerrar y descartarlo?',
+  });
+  return (
+    <div className="mj-modal-overlay">
+      <div
+        className="mj-modal"
+        style={{ maxWidth: 620 }}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bulk-paste-modal-title"
+      >
+        <div className="mj-modal-header">
+          <div>
+            <h2 id="bulk-paste-modal-title" className="mj-modal-title">
+              Pegar productos desde Excel
+            </h2>
+            <p className="mj-page-subtitle" style={{ marginTop: 4 }}>
+              Copia tus filas en Excel y pégalas aquí. También puedes pegar directo en la tabla.
+            </p>
           </div>
         </div>
-      )}
+
+        <div className="mj-bulk-paste-guide">
+          <strong>Orden de columnas</strong>
+          <div style={{ marginTop: 4 }}>
+            {showAdvanced
+              ? 'Código · Código de fábrica · Nombre · Categoría · Costo · Precio público · Precio mayorista · Stock'
+              : 'Código · Nombre · Categoría · Precio público · Precio mayorista · Stock'}
+          </div>
+          <div className="mj-field-hint" style={{ marginTop: 4 }}>
+            Si copias también la fila de títulos, se omite sola.
+          </div>
+        </div>
+
+        <textarea
+          className="mj-textarea"
+          rows={7}
+          aria-label="Filas copiadas desde Excel"
+          placeholder={
+            'Ejemplo:\n589-210A\tSet de bloques Dinosaurio\tBloques\t55,00\t48,00\n00489120\tAuto a control remoto 4x4\tVehículos\t110,00\t95,00\t24'
+          }
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+
+        <div className="mj-modal-footer">
+          <button
+            type="button"
+            className="mj-btn mj-btn-ghost"
+            onClick={() => {
+              if (confirmDiscard(value.trim() !== '', 'Tienes texto pegado sin cargar. ¿Cerrar y descartarlo?')) onCancel();
+            }}
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="mj-btn mj-btn-primary"
+            onClick={onConfirm}
+            disabled={!value.trim()}
+          >
+            Cargar filas
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

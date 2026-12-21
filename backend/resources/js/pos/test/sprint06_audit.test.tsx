@@ -86,10 +86,10 @@ describe('Auditoría pre-Sprint 06 — Restricción estricta de datos simulados 
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin Producción!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Migración 814 productos/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Migración de catálogo$/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Servicio de revisión no disponible/i)).toBeInTheDocument();
@@ -105,14 +105,14 @@ describe('Auditoría pre-Sprint 06 — Restricción estricta de datos simulados 
     // Y la confirmación de los 814 productos sigue deshabilitada
     expect(
       screen.getByRole('button', {
-        name: /Confirmar importación de 814 productos \(Deshabilitado\)/i,
+        name: /Confirmar importación de 814 productos/i,
       }),
     ).toBeDisabled();
   });
 });
 
 describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante cobro incierto al navegar', () => {
-  it('conserva clave y cuerpo exactos tras navegar a Movimientos y cierres y volver al POS, y exige vaciar carrito para salir sin reintentar', async () => {
+  it('conserva clave y cuerpo exactos tras navegar a Mi turno y volver al POS, y exige vaciar carrito para salir sin reintentar', async () => {
     const saleRequests: Array<{ idemKey: string; body: Record<string, unknown> }> = [];
     let failSaleNetwork = true;
 
@@ -283,14 +283,10 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
 
     render(<App />);
 
+    // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera Resiliente!')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Punto de venta$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText('Punto de Venta (POS)')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled();
     });
 
     fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
@@ -302,10 +298,10 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
       expect(screen.getAllByText('Tren de Madera').length).toBeGreaterThan(0);
     });
 
-    fireEvent.change(screen.getByLabelText(/Efectivo recibido del cliente/i), {
+    fireEvent.change(screen.getByLabelText('Efectivo recibido'), {
       target: { value: '20.00' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Confirmar venta en efectivo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Cobrar Bs\./ }));
 
     await waitFor(() => {
       expect(
@@ -315,16 +311,16 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
 
     // Aparece aviso global en la barra lateral
     expect(
-      screen.getByRole('button', { name: /Cobro POS pendiente de verificar/i }),
+      screen.getByRole('button', { name: /Cobro pendiente de verificar/i }),
     ).toBeInTheDocument();
 
-    // La cajera navega a Movimientos y cierres para inspeccionar la sesión y luego regresa al POS
-    fireEvent.click(screen.getByRole('button', { name: /^Movimientos y cierres$/i }));
+    // La cajera navega a Mi turno para inspeccionar la sesión y luego regresa al POS
+    fireEvent.click(screen.getByRole('button', { name: /^Mi turno$/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Sesión activa, movimientos y cierres/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Mi turno' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Cobro POS pendiente de verificar/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Cobro pendiente de verificar/i }));
 
     // Al volver al POS, la operación incierta, el carrito y el monto recibido siguen intactos y bloqueados
     await waitFor(() => {
@@ -333,8 +329,8 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
       ).toBeInTheDocument();
       expect(screen.getAllByText('Tren de Madera').length).toBeGreaterThan(0);
     });
-    expect(screen.getByLabelText(/Efectivo recibido del cliente/i)).toHaveValue('20.00');
-    expect(screen.getByLabelText(/Efectivo recibido del cliente/i)).toBeDisabled();
+    expect(screen.getByLabelText('Efectivo recibido')).toHaveValue('20.00');
+    expect(screen.getByLabelText('Efectivo recibido')).toBeDisabled();
 
     // Antes de consultar las ventas del servidor, no se ofrece salir de la recuperación
     expect(
@@ -362,11 +358,11 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     // Ahora restablecemos la red y usamos Reintentar cobro seguro -> debe enviar EXACTAMENTE la misma Idempotency-Key y cuerpo
     failSaleNetwork = false;
     fireEvent.click(
-      screen.getByRole('button', { name: /Reintentar cobro seguro \(misma Idempotency-Key\)/i }),
+      screen.getByRole('button', { name: /Reintentar cobro seguro/i }),
     );
 
     await waitFor(() => {
-      expect(screen.getByText('¡Venta #901 registrada en efectivo!')).toBeInTheDocument();
+      expect(screen.getByText(/^Venta #901 · Cambio/)).toBeInTheDocument();
     });
 
     expect(saleRequests).toHaveLength(2);
@@ -377,6 +373,7 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
       session_id: 77,
       payment_method: 'cash',
       received_cents: 2000,
+      expected_total_cents: 1500,
       items: [{ sku: 'SKU-LOCK', presentation: 'unit', quantity: 1 }],
     });
 
@@ -389,10 +386,10 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     await waitFor(() => {
       expect(screen.getAllByText('Tren de Madera').length).toBeGreaterThan(0);
     });
-    fireEvent.change(screen.getByLabelText(/Efectivo recibido del cliente/i), {
+    fireEvent.change(screen.getByLabelText('Efectivo recibido'), {
       target: { value: '20.00' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Confirmar venta en efectivo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Cobrar Bs\./ }));
     await waitFor(() => {
       expect(
         screen.getByText('Resultado incierto por interrupción de conexión'),
@@ -424,7 +421,7 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     await waitFor(() => {
       expect(screen.queryAllByText('Tren de Madera')).toHaveLength(0);
       expect(
-        screen.queryByRole('button', { name: /Cobro POS pendiente de verificar/i }),
+        screen.queryByRole('button', { name: /Cobro pendiente de verificar/i }),
       ).not.toBeInTheDocument();
     });
   });
@@ -526,13 +523,10 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
 
     const firstSessionTab = render(<App />);
 
+    // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera Recarga!')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Punto de venta$/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Punto de Venta (POS)')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled();
     });
 
     fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
@@ -543,15 +537,15 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
       expect(screen.getAllByText('Muñeca Articulada').length).toBeGreaterThan(0);
     });
 
-    fireEvent.change(screen.getByLabelText(/Efectivo recibido del cliente/i), {
+    fireEvent.change(screen.getByLabelText('Efectivo recibido'), {
       target: { value: '30.00' },
     });
     await waitFor(() => {
       expect(
-        screen.getByRole('button', { name: /Confirmar venta en efectivo/i }),
+        screen.getByRole('button', { name: /^Cobrar Bs\./ }),
       ).not.toBeDisabled();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Confirmar venta en efectivo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Cobrar Bs\./ }));
 
     await waitFor(() => {
       expect(
@@ -567,28 +561,24 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
 
     // 2) Se conserva la operación en localStorage, sin depender de la pestaña.
     expect(localStorage.length).toBe(1);
-    expect(sessionStorage.length).toBe(0);
+    expect(Object.keys(sessionStorage).filter((k) => !k.startsWith('cabana:last-screen:')).length).toBe(0);
 
     // 3) Simular recarga completa (F5) o cierre y reapertura del navegador
     firstSessionTab.unmount();
 
     render(<App />);
+    // Tras recargar, la cajera vuelve a la pantalla en la que estaba (Vender), no al Panel.
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera Recarga!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
     });
 
-    // Tras recargar se recupera el cobro pendiente de la misma cuenta.
+    // Y se recupera el cobro pendiente de la misma cuenta.
     expect(
-      screen.queryByRole('button', { name: /Cobro POS pendiente de verificar/i }),
+      screen.queryByRole('button', { name: /Cobro pendiente de verificar/i }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Punto de venta$/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Punto de Venta (POS)')).toBeInTheDocument();
-    });
-
     expect(
-      screen.queryByText('Resultado incierto por interrupción de conexión'),
+      await screen.findByText('Resultado incierto por interrupción de conexión'),
     ).toBeInTheDocument();
     expect(screen.getAllByText('Muñeca Articulada').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /Reintentar cobro seguro/i }));

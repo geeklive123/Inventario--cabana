@@ -1,0 +1,222 @@
+/* Correcciones QA — Inventario y Precios y stock */
+
+.mj-inv-count {
+  white-space: nowrap;
+  margin-left: 8px;
+  font-family: var(--mj-font-body);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cb-text-secondary);
+}
+
+.mj-inv-toolbar .mj-select {
+  width: auto;
+  min-width: 150px;
+}
+
+.mj-inv-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mj-inv-table tr.is-selected td {
+  background: var(--cb-blue-soft);
+}
+
+.mj-inv-thumb-cell {
+  width: 56px;
+}
+
+/* Tipo de movimiento: icono + texto, tono de interacción de marca. */
+.mj-op-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+}
+
+.mj-op-pill:hover {
+  border-color: var(--cb-blue-border);
+  color: var(--cb-primary);
+}
+
+.mj-op-pill.is-active {
+  border-color: var(--cb-brand-blue);
+  background: var(--cb-blue-soft);
+  color: var(--cb-primary);
+}
+
+.mj-op-type-pills {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mj-inv-sign {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.mj-subtab-btn:hover {
+  border-color: var(--cb-blue-border);
+  color: var(--cb-primary);
+}
+
+.mj-subtab-btn.is-active {
+  background: var(--cb-blue-soft);
+  border-color: var(--cb-brand-blue);
+  color: var(--cb-primary);
+}
+
+.mj-delta-pos {
+  color: var(--cb-success-ink);
+}
+
+.mj-delta-neg {
+  color: var(--cb-danger-ink);
+}
+
+/* Precio público + mayorista (amarillo solo para mayorista). */
+.mj-price-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.mj-price-wholesale {
+  font-size: 12px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
+@media (max-width: 860px) {
+  .mj-op-type-pills {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .mj-inv-toolbar .mj-select {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .mj-inv-toolbar .mj-btn {
+    flex: 1 1 auto;
+  }
+
+  .mj-inv-panel-header {
+    align-items: flex-start;
+  }
+
+  .mj-inv-panel-actions {
+    width: 100%;
+  }
+
+  .mj-inv-panel-actions .mj-btn {
+    flex: 1 1 0;
+    min-height: 44px;
+  }
+
+  .mj-op-pill {
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 6px;
+    font-size: 12.5px;
+  }
+
+  .mj-inv-sign {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .mj-inv-sign .mj-btn {
+    min-height: 44px;
+  }
+
+  .mj-subtabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .mj-subtab-btn {
+    flex: none;
+  }
+
+  /* Tarjetas del listado: foto + nombre en la misma fila. */
+  .mj-stack-table.mj-inv-table tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .mj-stack-table.mj-inv-table td {
+    grid-column: 1 / -1;
+    margin-bottom: 6px;
+  }
+
+  .mj-stack-table.mj-inv-table tr.is-selected {
+    border-color: var(--cb-brand-blue);
+    background: var(--cb-blue-soft);
+  }
+
+  .mj-stack-table.mj-inv-table tr.is-selected td {
+    background: transparent;
+  }
+
+  .mj-stack-table.mj-inv-table td.mj-inv-thumb-cell {
+    grid-column: 1;
+    grid-row: 1;
+    width: auto;
+  }
+
+  .mj-stack-table.mj-inv-table td.is-stack-title {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .mj-inv-table td.is-stack-actions .mj-row-actions,
+  .mj-catalog-table td.is-stack-actions .mj-row-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .mj-inv-table td.is-stack-actions .mj-btn,
+  .mj-catalog-table td.is-stack-actions .mj-btn {
+    flex: 1 1 0;
+  }
+
+  .mj-price-stack {
+    align-items: flex-end;
+  }
+
+  .mj-stack-table .mj-sku-pill {
+    max-width: 100%;
+  }
+}
+
+@media (min-width: 1180px) {
+  .mj-catalog-table .mj-row-actions,
+  .mj-inv-table .mj-row-actions {
+    flex-wrap: nowrap;
+  }
+
+  .mj-catalog-table .mj-row-actions .mj-btn,
+  .mj-inv-table .mj-row-actions .mj-btn {
+    white-space: nowrap;
+  }
+}
+
+.mj-catalog-table .mj-badge,
+.mj-inv-table .mj-badge {
+  white-space: nowrap;
+}
+
+/* Etiquetas del resumen sin mayúsculas forzadas. */
+.mj-inv-summary .mj-detail-box-label {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12.5px;
+}

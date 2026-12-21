@@ -1,0 +1,305 @@
+/* Correcciones QA — hoja de varios productos y migración de catálogo */
+
+/* ==================== HOJA DE VARIOS PRODUCTOS ==================== */
+.mj-bulk-inline-icon,
+.mj-bulk-human-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mj-bulk-btn-save,
+.mj-bulk-btn-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mj-bulk-photo-clear {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+}
+
+.mj-bulk-photo-slot svg {
+  flex: none;
+}
+
+.mj-bulk-stock-back-unlim {
+  display: inline-grid;
+  place-items: center;
+}
+
+table.mj-bulk-table thead th {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+}
+
+table.mj-bulk-table td {
+  overflow-wrap: anywhere;
+}
+
+.mj-bulk-human-err,
+.mj-bulk-human-warn {
+  overflow-wrap: anywhere;
+}
+
+/* Con muchas columnas la tabla se desplaza: el código queda fijo a la izquierda. */
+.mj-bulk-table-scroll {
+  overscroll-behavior-x: contain;
+}
+
+@media (max-width: 1100px) {
+  table.mj-bulk-table {
+    min-width: 1060px;
+  }
+
+  table.mj-bulk-table .mj-bulk-sticky-col {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: #ffffff;
+    box-shadow: 1px 0 0 var(--cb-border), 6px 0 8px -6px rgba(15, 42, 64, 0.18);
+  }
+
+  table.mj-bulk-table thead th.mj-bulk-sticky-col {
+    z-index: 5;
+    background: #f8fafc;
+  }
+
+  table.mj-bulk-table tbody tr.is-error-row .mj-bulk-sticky-col {
+    background: #fffbfb;
+  }
+
+  table.mj-bulk-table tbody tr.is-saved-row .mj-bulk-sticky-col {
+    background: #f0fdf4;
+  }
+
+  .mj-bulk-table-card::before {
+    content: 'Desliza la tabla hacia los lados para ver todas las columnas.';
+    display: block;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--cb-text-secondary);
+    border-bottom: 1px solid var(--cb-border);
+    background: var(--cb-surface-subtle);
+  }
+}
+
+@media (max-width: 640px) {
+  .mj-bulk-header-left {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mj-bulk-header-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+
+  .mj-bulk-header-actions > * {
+    justify-content: center;
+    min-height: 44px;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .mj-bulk-header-actions .mj-bulk-btn-save {
+    grid-column: 1 / -1;
+  }
+
+  .mj-bulk-config-bar,
+  .mj-bulk-config-left {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .mj-bulk-config-item {
+    flex-wrap: wrap;
+  }
+
+  .mj-bulk-status-pill {
+    width: 100%;
+  }
+
+  .mj-bulk-table-scroll {
+    max-height: 70vh;
+    min-height: 280px;
+  }
+
+  .mj-bulk-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .mj-bulk-footer .mj-bulk-btn-more {
+    justify-content: center;
+    min-height: 44px;
+  }
+}
+
+/* ==================== MIGRACIÓN DE CATÁLOGO ==================== */
+.mj-import-page .mj-lock-banner {
+  border-color: var(--cb-border);
+}
+
+.mj-import-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.mj-import-issue > svg,
+.mj-import-issue > .mj-dot {
+  flex: none;
+  margin-top: 2px;
+}
+
+.mj-import-issue > .mj-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+}
+
+.mj-import-issue.is-danger {
+  color: var(--cb-danger-ink);
+  font-weight: 600;
+}
+
+.mj-import-issue.is-warning {
+  color: var(--cb-warning-ink, #92400e);
+}
+
+.mj-import-issue.is-muted {
+  color: var(--cb-text-secondary);
+}
+
+.mj-import-rownum {
+  font-size: 12px;
+  color: var(--cb-text-secondary);
+}
+
+.mj-import-tech {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--cb-text-secondary);
+}
+
+.mj-import-tech summary {
+  cursor: pointer;
+  font-weight: 600;
+  width: fit-content;
+}
+
+.mj-import-tech summary:hover {
+  color: var(--cb-primary);
+}
+
+.mj-import-tech-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 6px;
+}
+
+.mj-hash-code {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .mj-import-page .mj-lock-banner > div {
+    align-items: flex-start !important;
+    flex-direction: column;
+  }
+
+  .mj-import-page .mj-lock-banner .mj-btn {
+    width: 100%;
+    white-space: normal;
+    min-height: 44px;
+  }
+
+  .mj-import-page .mj-summary-pills-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .mj-import-page .mj-toolbar .mj-select {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .mj-import-page .mj-toolbar > .mj-btn {
+    flex: 1 1 auto;
+  }
+
+  .mj-import-table td > div {
+    text-align: right;
+  }
+
+  .mj-import-table td.is-stack-title > div,
+  .mj-import-table td[data-label=''] > div {
+    text-align: left;
+  }
+
+  .mj-import-table .mj-chip-list {
+    justify-content: flex-end;
+  }
+
+  .mj-import-page .mj-pagination {
+    flex-direction: column;
+    gap: 8px;
+    align-items: stretch;
+  }
+}
+
+table.mj-bulk-table thead th {
+  white-space: normal;
+  line-height: 1.25;
+  vertical-align: bottom;
+}
+
+.mj-import-page .mj-nowrap {
+  white-space: nowrap;
+}
+
+.mj-import-page .mj-table .mj-badge {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+.mj-import-table th:nth-child(4),
+.mj-import-table td:nth-child(4) {
+  min-width: 128px;
+}
+
+@media (max-width: 640px) {
+  .mj-import-table td:nth-child(4) {
+    min-width: 0;
+  }
+
+  .mj-import-page .mj-import-issue {
+    justify-content: flex-end;
+    text-align: right;
+  }
+
+  .mj-import-page td[data-label=''] .mj-import-issue {
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .mj-import-page .mj-import-tech-body {
+    flex-direction: column;
+  }
+}
+
+.mj-import-page .mj-detail-box-label {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12.5px;
+}

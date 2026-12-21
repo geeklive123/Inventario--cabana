@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 
+use App\Support\TextInput;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -20,7 +21,7 @@ class ProductController extends Controller {
         return $result;
     }
     private function filters(Request $request): array {
-        return $request->validate(['q'=>'sometimes|nullable|string|max:255','page'=>'sometimes|integer|min:1', 'per_page'=>'sometimes|integer|min:1|max:100']);
+        return $request->validate(['q'=>'sometimes|nullable|string|max:255','page'=>'sometimes|integer|min:1|max:10000', 'per_page'=>'sometimes|integer|min:1|max:100']);
     }
     private function search($query, ?string $term): void {
         if ($term === null || $term === '') return;
@@ -62,19 +63,32 @@ class ProductController extends Controller {
         $p=DB::table('products')->where('id',$product)->first(); abort_unless($p,404);
         return response()->json($this->data($p,true));
     }
+    /** URL de imagen propia: /media/products/<uuid>.<ext>, relativa o con cualquier host http(s) (filas de demo antiguas). */
+    public const IMAGE_URL_PATTERN='~\A(?:https?://[A-Za-z0-9.\-]+(?::[0-9]{1,5})?)?/media/products/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|jpeg|png|webp)\z~D';
     private function validated(Request $request, ?int $id=null): array {
+        foreach (['sku','factory_code','name','category','brand'] as $field)
+            if (is_string($request->input($field))) $request->merge([$field=>TextInput::trim($request->input($field))]);
+        $currentSku=$id === null ? null : DB::table('products')->where('id',$id)->value('sku');
         $money=function ($attribute,$value,$fail) {
             if (!is_int($value) || $value < 0 || $value > 100000000000) $fail('Debe ser un entero de centavos entre 0 y 100000000000.');
         };
         $data=$request->validate([
-            'sku'=>['required','string','max:255',Rule::unique('products','sku')->ignore($id)],
-            'factory_code'=>'nullable|string|max:255','name'=>'required|string|max:255',
+            'sku'=>['required','string','max:255',TextInput::plain(),TextInput::uniqueCi('products','sku',$id,[],$currentSku,'Ya existe un producto con ese SKU (sin distinguir mayúsculas).')],
+            'factory_code'=>['nullable','string','max:255',TextInput::plain()],'name'=>['required','string','max:255',TextInput::plain()],
             'description'=>['nullable','string',function ($attribute,$value,$fail) {
                 if (is_string($value) && strlen($value)>65535) $fail('La descripción supera el máximo de 65535 bytes.');
+            },TextInput::plain(true)],
+            'category'=>['nullable','string','max:255',TextInput::plain()],'brand'=>['nullable','string','max:255',TextInput::plain()],'cost_cents'=>['nullable',$money],
+            'retail_cents'=>['required',$money,function ($attribute,$value,$fail) {
+                if (is_int($value) && $value < 1) $fail('El precio público debe ser mayor a cero.');
             }],
-            'category'=>'nullable|string|max:255','brand'=>'nullable|string|max:255','cost_cents'=>['nullable',$money],
-            'retail_cents'=>['required',$money],'wholesale_cents'=>['required',$money],
-            'image_urls'=>'nullable|array|list|max:10','image_urls.*'=>'required|string|max:2048|url:http,https',
+            'wholesale_cents'=>['required',$money,function ($attribute,$value,$fail) use ($request) {
+                $retail=$request->input('retail_cents');
+                if (is_int($value) && is_int($retail) && $value > $retail) $fail('El precio mayorista no puede ser mayor que el precio público.');
+            }],
+            'image_urls'=>'nullable|array|list|max:10','image_urls.*'=>['required','string','max:2048',function ($attribute,$value,$fail) {
+                if (is_string($value) && preg_match(self::IMAGE_URL_PATTERN,$value) !== 1) $fail('La imagen debe subirse desde el formulario de producto (/media/products/...).');
+            }],
             'sell_unit'=>'required|boolean','sell_dozen'=>'required|boolean','sell_box'=>'required|boolean',
             'units_per_box'=>'nullable|integer|min:1|max:100000','active'=>'required|boolean',
         ]);
@@ -85,7 +99,8 @@ class ProductController extends Controller {
         return ['sku'=>$data['sku'],'factory_code'=>$data['factory_code'] ?? null,'name'=>$data['name'],
             'description'=>$data['description'] ?? null,'category'=>$data['category'] ?? null,'brand'=>$data['brand'] ?? null,
             'cost_cents'=>$data['cost_cents'] ?? null,'retail_cents'=>$data['retail_cents'],'wholesale_cents'=>$data['wholesale_cents'],
-            'image_urls'=>json_encode($data['image_urls'] ?? [],JSON_THROW_ON_ERROR),
+            // Se guardan relativas: no dependen del host/puerto con que se subieron.
+            'image_urls'=>json_encode(array_map(fn($url)=>(string)preg_replace('~\A[a-z]+://[^/]+~i','',$url),$data['image_urls'] ?? []),JSON_THROW_ON_ERROR),
             'sell_unit'=>$data['sell_unit'],'sell_dozen'=>$data['sell_dozen'],'sell_box'=>$data['sell_box'],
             'units_per_box'=>$data['units_per_box'] ?? null,'active'=>$data['active']];
     }
@@ -101,25 +116,42 @@ class ProductController extends Controller {
         return $this->show($product);
     }
     public function uploadImage(Request $request) {
+        $max=(int)config('pos.image_max_dimension',4000);
         $validated=$request->validate([
-            'image'=>['required','file','image','mimes:jpg,jpeg,png,webp','max:5120'],
+            'image'=>['required','file','image','mimes:jpg,jpeg,png,webp','max:'.(int)config('pos.image_max_kb',5120),'dimensions:max_width='.$max.',max_height='.$max],
         ]);
         $file=$validated['image'];
-        $mime=(string)$file->getMimeType();
-        $ext=match ($mime) {
+        $ext=match ((string)$file->getMimeType()) {
             'image/jpeg','image/jpg' => 'jpg',
             'image/png' => 'png',
             'image/webp' => 'webp',
-            default => strtolower((string)$file->extension()),
+            default => null,
         };
-        abort_unless(in_array($ext,['jpg','jpeg','png','webp'],true),422);
-        if ($ext === 'jpeg') $ext='jpg';
-        $filename=strtolower((string)Str::uuid()).'.'.$ext;
+        $invalid=fn()=>throw ValidationException::withMessages(['image'=>'La imagen no es válida o está dañada. Usa un archivo JPG, PNG o WebP.']);
+        if ($ext === null) $invalid();
         $contents=file_get_contents((string)$file->getRealPath());
-        abort_if($contents === false,422);
-        Storage::disk('public')->put('product-images/'.$filename,$contents);
-        $url=rtrim($request->getSchemeAndHttpHost(),'/').'/media/products/'.$filename;
-        return response()->json(['url'=>$url,'filename'=>$filename],201);
+        if ($contents === false) $invalid();
+        $size=@getimagesizefromstring($contents);
+        if (!$size || $size[0] < 1 || $size[1] < 1 || $size[0] > $max || $size[1] > $max) $invalid();
+        // Se vuelve a codificar con GD: descarta metadatos y cualquier contenido ajeno anexado (archivos políglotas).
+        $image=@imagecreatefromstring($contents);
+        if ($image === false) $invalid();
+        ob_start();
+        try {
+            if ($ext === 'jpg') { imageinterlace($image,true); $ok=imagejpeg($image,null,88); }
+            else {
+                imagealphablending($image,false); imagesavealpha($image,true);
+                $ok=$ext === 'png' ? imagepng($image,null,6) : imagewebp($image,null,85);
+            }
+            $encoded=ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+        if (!$ok || !is_string($encoded) || $encoded === '') $invalid();
+        $filename=strtolower((string)Str::uuid()).'.'.$ext;
+        Storage::disk('public')->put('product-images/'.$filename,$encoded);
+        // URL relativa: sigue funcionando aunque cambie el host o el puerto del servidor.
+        return response()->json(['url'=>'/media/products/'.$filename,'filename'=>$filename],201);
     }
     public function serveImage(string $filename) {
         abort_unless(preg_match('/^[a-f0-9\-]+\.(jpg|jpeg|png|webp)$/',$filename,$m) === 1,404);

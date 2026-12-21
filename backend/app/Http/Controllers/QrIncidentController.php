@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 class QrIncidentController extends Controller {
     public function index(Request $request,int $branch) {
         abort_unless(DB::table('branch_user')->where('branch_id',$branch)->where('user_id',$request->user()->id)->exists(),403);
-        $data=$request->validate(['page'=>'sometimes|integer|min:1','per_page'=>'sometimes|integer|min:1|max:100']);
+        $data=$request->validate(['page'=>'sometimes|integer|min:1|max:10000','per_page'=>'sometimes|integer|min:1|max:100']);
         return response()->json(\App\Models\QrPaymentAttempt::where('branch_id',$branch)->whereIn('status',['review','unknown'])->orderByDesc('id')->paginate((int)($data['per_page'] ?? 25)));
     }
     public function show(Request $request,QrAttemptService $attempts,string $id) {

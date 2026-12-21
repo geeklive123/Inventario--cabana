@@ -35,12 +35,14 @@ afterEach(() => {
 describe('Fase UI-09 — Bloqueo estricto del cobro QR en aplicación normal y producción', () => {
   it('mantiene deshabilitado el botón QR en el POS normal y no expone el laboratorio simulado en producción', async () => {
     setDevModeOverrideForTests(false);
+    // La cajera cobra; administración solo supervisa (no tiene Vender en su menú).
+    let me: MeResponse = CASHIER_USER;
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url === '/api/me') return jsonResponse(ADMIN_USER);
+        if (url === '/api/me') return jsonResponse(me);
         if (url === '/api/csrf') return jsonResponse({ csrf_token: 'csrf-qr-prod' });
         if (url === '/api/branches' || url === '/api/admin/branches') {
           return jsonResponse([{ id: 1, name: 'Sucursal Central' }]);
@@ -54,7 +56,7 @@ describe('Fase UI-09 — Bloqueo estricto del cobro QR en aplicación normal y p
             branch_id: 1,
             register_id: 10,
             register_name: 'Caja 1',
-            user_id: 1,
+            user_id: me.id,
             opening_cents: 10000,
             opened_at: '2026-12-20T14:00:00Z',
             closed_at: null,
@@ -68,6 +70,24 @@ describe('Fase UI-09 — Bloqueo estricto del cobro QR en aplicación normal y p
           });
         }
         if (url === '/api/admin/users') return jsonResponse([]);
+        // Panel: cajas y ventas de hoy de la sucursal
+        if (url === '/api/admin/branches/1/registers') {
+          return jsonResponse([{ id: 10, branch_id: 1, name: 'Caja 1', is_open: true }]);
+        }
+        if (url.startsWith('/api/branches/1/reports/sales?')) {
+          return jsonResponse({
+            branch_id: 1, from: '2026-12-20', to: '2026-12-20', timezone: 'America/La_Paz',
+            summary: { sales_count: 0, total_cents: 0 },
+            details: { data: [], current_page: 1, per_page: 1, total: 0, last_page: 1 },
+          });
+        }
+        if (url.startsWith('/api/branches/1/reports/products?')) {
+          return jsonResponse({
+            branch_id: 1, from: '2026-12-20', to: '2026-12-20', timezone: 'America/La_Paz',
+            summary: { units: 0, total_cents: 0 },
+            details: { data: [], current_page: 1, per_page: 5, total: 0, last_page: 1 },
+          });
+        }
         if (url.startsWith('/api/admin/branches/1/qr-incidents')) {
           return jsonResponse({ message: 'Not Found' }, 404);
         }
@@ -75,23 +95,30 @@ describe('Fase UI-09 — Bloqueo estricto del cobro QR en aplicación normal y p
       }),
     );
 
+    const cashierView = render(<App />);
+
+    // 1) En el POS normal (cajera con caja abierta) el cobro QR sigue estrictamente deshabilitado
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+    });
+    expect(await screen.findByRole('button', { name: /Pago QR.*Aún no disponible/i })).toBeDisabled();
+    cashierView.unmount();
+    window.sessionStorage.clear();
+
+    // 2) Administración entra al Panel, sin Vender ni Mi turno en su menú
+    me = ADMIN_USER;
     render(<App />);
-
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin QR!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
+    const mainNav = screen.getByRole('complementary', { name: 'Navegación principal' });
+    expect(within(mainNav).queryByRole('button', { name: /^Vender$/i })).not.toBeInTheDocument();
+    expect(within(mainNav).queryByRole('button', { name: /^Mi turno$/i })).not.toBeInTheDocument();
 
-    // 1) En el POS normal el cobro QR sigue estrictamente deshabilitado
-    fireEvent.click(screen.getByRole('button', { name: /^Punto de venta$/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Punto de Venta (POS)')).toBeInTheDocument();
-    });
-    expect(screen.getByRole('button', { name: /Pago QR \(No disponible\)/i })).toBeDisabled();
-
-    // 2) En Incidencias QR bajo modo producción no aparece el laboratorio simulado
+    // 3) En Incidencias QR bajo modo producción no aparece el laboratorio simulado
     fireEvent.click(screen.getByRole('button', { name: /^Incidencias QR$/i }));
     await waitFor(() => {
-      expect(screen.getByText('Incidencias de cobro QR')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Incidencias QR' })).toBeInTheDocument();
     });
     expect(
       screen.queryByText(/ENTORNO DE PRUEBA VISUAL UI-09/i),
@@ -238,7 +265,7 @@ describe('Fase UI-09 — Flujo completo de cobro QR simulado en pruebas (espera,
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Punto de Venta (POS)')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
     });
 
     fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
@@ -250,7 +277,7 @@ describe('Fase UI-09 — Flujo completo de cobro QR simulado en pruebas (espera,
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
 
     await waitFor(() => {
-      expect(screen.getByText('★ Mayorista (3+ u.)')).toBeInTheDocument();
+      expect(screen.getByText('Mayorista')).toBeInTheDocument();
     });
 
     // Iniciar cobro con QR
@@ -282,7 +309,7 @@ describe('Fase UI-09 — Flujo completo de cobro QR simulado en pruebas (espera,
     ).toBeInTheDocument();
     expect(screen.getByLabelText('Aumentar cantidad de Bloques Cabana')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Quitar' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Confirmar venta en efectivo/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^(Cobrar Bs\.|Ingresa el efectivo)/ })).toBeDisabled();
 
     // Reabrir la misma ventana QR
     fireEvent.click(screen.getByRole('button', { name: /Abrir ventana de cobro QR/i }));

@@ -10,6 +10,7 @@ import {
   BarcodeIcon,
   BranchIcon,
   ImageIcon,
+  InventoryIcon,
   LinkBranchIcon,
   PackageIcon,
   RefreshIcon,
@@ -117,10 +118,10 @@ export function BranchCatalogScreen({
         return;
       }
 
-      if (assigned.length > 1) {
+      if (assigned.length > 1 && !workstationRef.current) {
+        // Varias sucursales: la persona elige una en las pestañas.
         setSelectedBranchId(null);
         setProducts([]);
-        setErrorMsg('Hay varias sucursales asignadas; selecciona una y solicita su revisión al administrador.');
         return;
       }
 
@@ -186,8 +187,8 @@ export function BranchCatalogScreen({
     setExactError(null);
 
     // No aplicar .trim() al SKU: se conserva íntegro con ceros iniciales y espacios
-    if (exactSkuInput.length === 0) {
-      setExactError('Ingresa o escanea un SKU exacto para consultar.');
+    if (exactSkuInput.trim().length === 0) {
+      setExactError('Escanea o escribe un código para buscar.');
       return;
     }
 
@@ -199,13 +200,13 @@ export function BranchCatalogScreen({
       if (err instanceof ApiError) {
         if (err.status === 404) {
           setExactError(
-            `No se encontró ningún producto activo con el SKU exacto «${exactSkuInput}» en ${activeBranch?.name ?? 'esta sucursal'} (404).`,
+            `No hay ningún producto activo con el código «${exactSkuInput.trim()}» en ${activeBranch?.name ?? 'esta sucursal'}.`,
           );
         } else {
           setExactError(err.message);
         }
       } else {
-        setExactError('No fue posible realizar la búsqueda por SKU exacto.');
+        setExactError('No se pudo buscar el código. Intenta de nuevo.');
       }
     } finally {
       setSearchingExact(false);
@@ -216,11 +217,11 @@ export function BranchCatalogScreen({
     <div>
       <div className="mj-page-header">
         <div>
-          <div className="mj-page-eyebrow">Operación · Catálogo por tienda</div>
-          <h1 className="mj-page-title">Productos por sucursal</h1>
+          <h1 className="mj-page-title">{isAdmin ? 'Precios y stock por sucursal' : 'Productos'}</h1>
           <p className="mj-page-subtitle">
-            Consulta productos activos, precios al público y mayorista, presentaciones y
-            disponibilidad en tus sucursales asignadas.
+            {isAdmin
+              ? 'Cómo ve cada sucursal sus productos activos: precios, presentaciones y stock.'
+              : 'Precios, presentaciones y stock de tu sucursal. Abre un producto para ver su historial.'}
           </p>
         </div>
 
@@ -232,7 +233,7 @@ export function BranchCatalogScreen({
               onClick={() => onNavigate('admin-products')}
             >
               <PackageIcon size={16} />
-              <span>Ir a alta/edición (Admin)</span>
+              <span>Editar productos</span>
             </button>
           )}
           <button
@@ -261,14 +262,10 @@ export function BranchCatalogScreen({
       ) : branches.length === 0 ? (
         <div className="mj-card mj-empty-state">
           <BranchIcon size={30} />
-          <h3>No tienes sucursales asignadas para consultar catálogo</h3>
+          <h3>No tienes sucursales asignadas</h3>
           {isAdmin ? (
             <>
-              <p>
-                La consulta de disponibilidad por sucursal verifica que tu usuario esté asignado a
-                la tienda. Puedes asignarte sucursales o gestionar el catálogo maestro desde
-                Administración.
-              </p>
+              <p>Asígnate a una sucursal para ver sus precios y stock.</p>
               <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <button
                   type="button"
@@ -290,8 +287,7 @@ export function BranchCatalogScreen({
             </>
           ) : (
             <p>
-              Solicita al administrador que asigne tu cuenta a tu sucursal de trabajo para consultar
-              precios y existencias.
+              Pide a administración que te asigne a tu sucursal.
             </p>
           )}
         </div>
@@ -322,7 +318,7 @@ export function BranchCatalogScreen({
             <div className="mj-card-header" style={{ marginBottom: 10 }}>
               <h2 className="mj-card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <BarcodeIcon size={20} />
-                <span>Consulta por SKU exacto (lector o código íntegro)</span>
+                <span>Buscar por código</span>
               </h2>
             </div>
 
@@ -341,7 +337,9 @@ export function BranchCatalogScreen({
                 <input
                   type="text"
                   className="mj-input"
-                  placeholder="Ej. DEMO-001, DEMO-002 o código con ceros iniciales (001A)..."
+                  placeholder="Escanea o escribe el SKU, p. ej. 001A"
+                  maxLength={255}
+                  autoComplete="off"
                   aria-label="SKU exacto a consultar"
                   value={exactSkuInput}
                   onChange={(e) => setExactSkuInput(e.target.value)}
@@ -354,11 +352,11 @@ export function BranchCatalogScreen({
                 disabled={searchingExact}
               >
                 <BarcodeIcon size={18} />
-                <span>{searchingExact ? 'Buscando SKU...' : 'Consultar SKU exacto'}</span>
+                <span>{searchingExact ? 'Buscando…' : 'Buscar código'}</span>
               </button>
             </form>
             <p className="mj-field-hint" style={{ margin: '8px 0 0' }}>
-              Conserva letras, ceros a la izquierda y espacios sin transformar el código.
+              Se respetan los ceros a la izquierda: 001A no es lo mismo que 1A.
             </p>
           </div>
 
@@ -366,17 +364,21 @@ export function BranchCatalogScreen({
           <div className="mj-card">
             <div className="mj-card-header">
               <h2 className="mj-card-title">
-                Catálogo activo en {activeBranch?.name ?? 'sucursal'} ({total})
+                Productos en {activeBranch?.name ?? 'sucursal'}
+                <span className="mj-inv-count">
+                  {total} {total === 1 ? 'producto' : 'productos'}
+                </span>
               </h2>
             </div>
 
-            <form className="mj-toolbar" onSubmit={handleCatalogSearchSubmit} noValidate>
+            <form className="mj-toolbar mj-inv-toolbar" onSubmit={handleCatalogSearchSubmit} noValidate>
               <div className="mj-toolbar-search">
                 <input
                   type="search"
                   className="mj-input"
-                  placeholder="Buscar por SKU, nombre, código de fábrica, categoría o marca..."
+                  placeholder="Buscar por SKU, nombre, categoría o marca"
                   aria-label="Buscar productos en la sucursal"
+                  maxLength={255}
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                 />
@@ -400,7 +402,6 @@ export function BranchCatalogScreen({
 
               <select
                 className="mj-select"
-                style={{ width: 'auto', minWidth: 135 }}
                 aria-label="Productos por página"
                 value={perPage}
                 onChange={(e) => handleChangePerPage(Number(e.target.value))}
@@ -415,30 +416,32 @@ export function BranchCatalogScreen({
             {loadingCatalog ? (
               <div className="mj-empty-state">
                 <div className="mj-spinner" style={{ margin: '0 auto 12px' }} />
-                <p>Cargando productos de {activeBranch?.name}...</p>
+                <p>Cargando productos…</p>
               </div>
             ) : products.length === 0 ? (
               <div className="mj-empty-state">
                 <PackageIcon size={28} />
-                <h3>No se encontraron productos activos</h3>
+                <h3>No hay productos para mostrar</h3>
                 <p>
                   {appliedQuery
-                    ? `No hay coincidencias para «${appliedQuery}» en esta sucursal.`
-                    : 'Aún no hay productos activos para mostrar.'}
+                    ? `Nada coincide con «${appliedQuery}». Prueba con otra palabra.`
+                    : 'Todavía no hay productos activos.'}
                 </p>
               </div>
             ) : (
               <>
                 <div className="mj-table-wrap">
-                  <table className="mj-table">
+                  <table className="mj-table mj-stack-table mj-catalog-table">
                     <thead>
                       <tr>
                         <th>Producto</th>
-                        <th>SKU / Fábrica</th>
+                        <th>SKU</th>
                         <th>Presentaciones</th>
-                        <th>Público / Mayorista (3+)</th>
-                        <th>Disponibilidad</th>
-                        <th style={{ textAlign: 'right' }}>Detalle</th>
+                        <th>Precio</th>
+                        <th>Stock</th>
+                        <th style={{ textAlign: 'right' }}>
+                          <span className="mj-sr-only">Acciones</span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -446,13 +449,14 @@ export function BranchCatalogScreen({
                         const thumbUrl = p.image_urls?.[0];
                         return (
                           <tr key={p.id}>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-                                <div className="mj-product-thumb">
+                            <td className="is-stack-title" data-label="">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+                                <span className="mj-row-thumb">
                                   {thumbUrl && !brokenThumbs[p.id] ? (
                                     <img
                                       src={thumbUrl}
-                                      alt=""
+                                      alt={p.name}
+                                      loading="lazy"
                                       onError={() =>
                                         setBrokenThumbs((prev) => ({ ...prev, [p.id]: true }))
                                       }
@@ -460,21 +464,22 @@ export function BranchCatalogScreen({
                                   ) : (
                                     <ImageIcon size={18} />
                                   )}
-                                </div>
-                                <div>
+                                </span>
+                                <div style={{ minWidth: 0 }}>
                                   <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
                                     {p.name}
                                   </div>
                                   <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
                                     {[p.category, p.brand].filter(Boolean).join(' · ') ||
-                                      'Sin categoría / marca'}
+                                      'Sin categoría'}
                                   </div>
                                 </div>
                               </div>
                             </td>
 
-                            <td>
-                              <span className="mj-sku-pill">{p.sku}</span>
+                            <td data-label="SKU">
+                              <div>
+                              <span className="mj-sku-pill" title={p.sku}>{p.sku}</span>
                               {p.factory_code && (
                                 <div
                                   style={{
@@ -483,36 +488,40 @@ export function BranchCatalogScreen({
                                     marginTop: 3,
                                   }}
                                 >
-                                  Fáb: {p.factory_code}
+                                  Fábrica: {p.factory_code}
                                 </div>
                               )}
+                              </div>
                             </td>
 
-                            <td>
+                            <td data-label="Presentaciones">
                               <ProductPresentationsBadges product={p} />
                             </td>
 
-                            <td>
-                              <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
-                                {formatCentsToBolivianos(p.retail_cents)}
-                              </div>
-                              <div style={{ fontSize: 12.5, color: 'var(--mj-teal-ink)', fontWeight: 700 }}>
-                                Mayorista: {formatCentsToBolivianos(p.wholesale_cents)}
+                            <td data-label="Precio">
+                              <div className="mj-price-stack">
+                                <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
+                                  {formatCentsToBolivianos(p.retail_cents)}
+                                </div>
+                                <span className="mj-badge mj-badge-wholesale mj-price-wholesale">
+                                  Mayorista {formatCentsToBolivianos(p.wholesale_cents)}
+                                </span>
                               </div>
                             </td>
 
-                            <td>
+                            <td data-label="Stock">
                               <ProductAvailabilityBadge product={p} showHint />
                             </td>
 
-                            <td style={{ textAlign: 'right' }}>
+                            <td className="is-stack-actions" style={{ textAlign: 'right' }}>
                               <div className="mj-row-actions">
                                 <button
                                   type="button"
                                   className="mj-btn mj-btn-ghost mj-btn-sm"
                                   onClick={() => setDetailProduct(p)}
                                 >
-                                  Ver ficha
+                                  <PackageIcon size={16} />
+                                  <span>Ver ficha</span>
                                 </button>
                                 {onOpenProductInventory && activeBranch && (
                                   <button
@@ -520,7 +529,8 @@ export function BranchCatalogScreen({
                                     className="mj-btn mj-btn-secondary mj-btn-sm"
                                     onClick={() => onOpenProductInventory(activeBranch.id, p)}
                                   >
-                                    Kárdex
+                                    <InventoryIcon size={16} />
+                                    <span>Ver stock</span>
                                   </button>
                                 )}
                               </div>
@@ -534,8 +544,7 @@ export function BranchCatalogScreen({
 
                 <div className="mj-pagination">
                   <div>
-                    Mostrando página <strong>{page}</strong> de <strong>{lastPage}</strong> ({total}{' '}
-                    {total === 1 ? 'producto activo' : 'productos activos'})
+                    Página <strong>{page}</strong> de <strong>{lastPage}</strong>
                   </div>
                   <div className="mj-pagination-controls">
                     <button

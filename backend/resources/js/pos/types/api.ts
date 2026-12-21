@@ -55,6 +55,11 @@ export interface AdminRegister {
   branch_id: number;
   name: string;
   is_open: boolean;
+  /** Sesión abierta en la caja (contrato QA §4); null o ausente si está cerrada. */
+  open_session_id?: number | null;
+  open_session_user_name?: string | null;
+  /** UTC "Y-m-d H:i:s". */
+  open_session_opened_at?: string | null;
 }
 
 export interface PosRegister {
@@ -800,3 +805,19 @@ export type AppScreen =
   | 'admin-assignments'
   | 'admin-branches'
   | 'admin-registers';
+
+// ============================================================================
+// Caja — campos nuevos del contrato QA (pueden faltar en servidores antiguos)
+// ============================================================================
+
+/** Venta en efectivo con el total que vio la cajera; si no coincide el servidor responde 409 PRICE_CHANGED. */
+export interface CreateSaleWithExpectedTotalPayload extends CreateSalePayload {
+  expected_total_cents?: number;
+}
+
+/** Detalle de sesión con la justificación de diferencia y el cierre forzado. */
+export interface RegisterSessionDetailExtended extends RegisterSessionDetail {
+  difference_note?: string | null;
+  forced_close?: boolean;
+  close_reason?: string | null;
+}

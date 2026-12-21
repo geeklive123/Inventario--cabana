@@ -1,0 +1,468 @@
+/* Correcciones QA — pantallas de administración, inventario, reportes y migración. */
+@import './fixes-admin-inventory.css';
+@import './fixes-admin-bulk.css';
+@import './fixes-admin-people.css';
+
+/* ==================== TABLAS: TEXTO LARGO Y ENCABEZADOS ==================== */
+.mj-table th {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12.5px;
+}
+
+.mj-table td {
+  overflow-wrap: anywhere;
+}
+
+.mj-sku-pill {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  vertical-align: middle;
+}
+
+/* Miniatura de producto en listados. */
+.mj-row-thumb {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 8px;
+  border: 1px solid var(--cb-border);
+  background: var(--cb-surface-subtle);
+  color: var(--cb-text-secondary);
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.mj-row-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Error junto al campo. */
+.mj-field-error {
+  display: block;
+  margin-top: 4px;
+}
+
+.mj-input.has-error,
+select.mj-input.has-error {
+  border-color: var(--mj-red);
+}
+
+/* Pie de modal siempre visible. */
+.mj-modal .mj-modal-footer.is-sticky {
+  position: sticky;
+  bottom: -26px;
+  margin-bottom: -26px;
+  padding-bottom: 20px;
+  background: var(--mj-surface);
+  z-index: 2;
+}
+
+/* Texto con icono en etiquetas y botones. */
+.mj-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mj-btn svg {
+  flex: none;
+}
+
+/* ==================== TABLAS COMO TARJETAS EN MÓVIL ==================== */
+/* Uso: <table className="mj-table mj-stack-table"> y data-label="…" en cada <td>.
+   Un <td data-label=""> ocupa el ancho sin etiqueta; .is-stack-title es la cabecera de la tarjeta. */
+@media (max-width: 640px) {
+  .mj-table-wrap:has(> .mj-stack-table) {
+    overflow-x: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .mj-stack-table thead {
+    display: none;
+  }
+
+  .mj-stack-table,
+  .mj-stack-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .mj-stack-table tr {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    background: var(--cb-surface);
+    border: 1px solid var(--cb-border);
+    border-radius: 12px;
+  }
+
+  .mj-stack-table tr:hover td {
+    background: transparent;
+  }
+
+  .mj-stack-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    text-align: right;
+  }
+
+  .mj-stack-table td > * {
+    min-width: 0;
+  }
+
+  .mj-stack-table td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    max-width: 45%;
+    text-align: left;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--cb-text-secondary);
+  }
+
+  .mj-stack-table td[data-label='']::before,
+  .mj-stack-table td.is-stack-title::before {
+    content: none;
+  }
+
+  .mj-stack-table td.is-stack-title,
+  .mj-stack-table td[data-label=''] {
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .mj-stack-table td.is-stack-title {
+    font-weight: 700;
+    font-size: 15px;
+  }
+
+  .mj-stack-table td.is-stack-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    padding-top: 6px;
+    border-top: 1px solid var(--cb-border);
+    margin-top: 2px;
+  }
+
+  .mj-stack-table td.is-stack-actions::before {
+    content: none;
+  }
+
+  .mj-stack-table td.is-stack-actions .mj-btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+
+  .mj-stack-table .mj-empty-state,
+  .mj-stack-table td[colspan] {
+    justify-content: center;
+    text-align: center;
+  }
+
+  .mj-stack-table td[colspan]::before {
+    content: none;
+  }
+
+  /* Botones de cabecera: se acomodan en varias filas. */
+  .mj-page-header {
+    flex-wrap: wrap;
+  }
+
+  .mj-page-actions .mj-btn {
+    white-space: normal;
+  }
+}
+
+/* Etiquetas dentro de tablas: nunca partir la palabra. */
+.mj-table td .mj-badge {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+/* ==================== PRODUCTOS ==================== */
+.mj-product-cell {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.mj-product-cell-name {
+  font-weight: 800;
+  color: var(--mj-ink);
+}
+
+.mj-product-cell-meta {
+  font-size: 12.5px;
+  color: var(--mj-ink-muted);
+  margin-top: 2px;
+}
+
+.mj-price-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.mj-price-cell-wholesale {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.mj-price-cell-wholesale .mj-badge-wholesale {
+  font-size: 11px;
+  padding: 1px 6px;
+}
+
+.mj-products-table td:last-child .mj-row-actions {
+  justify-content: flex-end;
+}
+
+.mj-field-warning {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: #92400e;
+}
+
+.mj-field-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.mj-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.mj-photo-tile {
+  border: 1px solid var(--cb-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--cb-surface);
+}
+
+.mj-photo-tile-img {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  background: var(--cb-surface-subtle);
+  color: var(--cb-text-secondary);
+}
+
+.mj-photo-tile-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mj-photo-tile-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cb-text-secondary);
+}
+
+.mj-photo-tile-foot .mj-btn {
+  padding: 4px 6px;
+  min-height: 0;
+}
+
+.mj-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mj-photo-link {
+  display: flex;
+  gap: 8px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.mj-photo-link .mj-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.mj-photo-empty {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--mj-ink-muted);
+  font-size: 13.5px;
+}
+
+.mj-photo-empty .mj-btn {
+  margin-left: auto;
+}
+
+.mj-price-box .mj-detail-box-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cb-text-secondary);
+}
+
+.mj-price-box.is-wholesale {
+  border-color: #d9cc10;
+}
+
+.mj-price-box .mj-badge-wholesale {
+  font-size: 11px;
+  padding: 1px 7px;
+}
+
+.mj-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--cb-primary);
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .mj-modal {
+    padding: 20px 16px;
+  }
+
+  .mj-modal .mj-modal-footer.is-sticky {
+    bottom: -20px;
+    margin-bottom: -20px;
+  }
+
+  .mj-modal-footer {
+    flex-wrap: wrap;
+  }
+
+  .mj-modal-footer .mj-btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+
+  .mj-products-table td.is-stack-title {
+    padding-bottom: 4px;
+  }
+
+  .mj-products-table .mj-price-cell {
+    align-items: flex-end;
+  }
+
+  .mj-products-table td:last-child .mj-row-actions {
+    justify-content: stretch;
+    width: 100%;
+  }
+
+  .mj-row-actions .mj-btn {
+    flex: 1 1 auto;
+  }
+
+  .mj-toolbar > * {
+    flex: 1 1 auto;
+  }
+
+  .mj-toolbar-search {
+    flex-basis: 100%;
+  }
+
+  .mj-pagination {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+/* Importes: nunca partir "Bs." del número. */
+.mj-products-table td[data-label='Costo'],
+.mj-price-cell,
+.mj-price-cell-wholesale {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+@media (min-width: 641px) {
+  .mj-products-table .mj-row-actions {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Tarjetas de resumen con importes grandes. */
+.mj-stat-card {
+  min-width: 0;
+}
+
+.mj-stat-card > div {
+  min-width: 0;
+}
+
+.mj-stat-value {
+  overflow-wrap: anywhere;
+}
+
+.mj-report-note {
+  font-size: 13px;
+  color: var(--cb-text-secondary);
+  margin: 0 0 12px;
+}
+
+.mj-field > .mj-field-error {
+  margin-top: 0;
+}
+
+.mj-product-detail .mj-sku-pill {
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .mj-stack-table td.is-stack-hide {
+    display: none;
+  }
+
+  .mj-product-detail .mj-detail-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .mj-subtabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: thin;
+  }
+
+  .mj-subtab-btn {
+    flex: none;
+  }
+}
+
+/* El código de fábrica no se parte en dos líneas */
+.mj-product-cell-meta {
+  white-space: nowrap;
+}

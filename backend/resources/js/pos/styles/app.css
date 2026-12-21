@@ -1,31 +1,31 @@
 :root {
   /* Paleta corporativa oficial — Importadora Cabana */
-  --cb-brand-blue: #00a9e8;
-  --cb-brand-yellow: #ffe000;
-  --cb-brand-orange: #ff9800;
-  --cb-graphite: #30343b;
+  --cb-brand-blue: #2c87c8;
+  --cb-brand-yellow: #f9ed30;
+  --cb-brand-orange: #d97706;
+  --cb-graphite: #0f2a40;
   --cb-white: #ffffff;
 
   /* Paleta funcional de interfaz */
-  --cb-bg: #f4f6f9;
+  --cb-bg: #f3f7fa;
   --cb-surface: #ffffff;
-  --cb-surface-subtle: #f8fafc;
-  --cb-sidebar-bg: #263746;
-  --cb-sidebar-surface: #1d2b38;
-  --cb-sidebar-border: #33485b;
-  --cb-sidebar-text: #cbd5e1;
-  --cb-sidebar-muted: #94a3b8;
+  --cb-surface-subtle: #f8fbfd;
+  --cb-sidebar-bg: #184f7d;
+  --cb-sidebar-surface: #123f65;
+  --cb-sidebar-border: #2a6396;
+  --cb-sidebar-text: #e3f0fa;
+  --cb-sidebar-muted: #b5d3ea;
 
-  --cb-primary: #007eba;
-  --cb-primary-hover: #00689b;
-  --cb-primary-deep: #00527a;
-  --cb-blue-soft: #eaf6fc;
-  --cb-blue-border: #bae6fd;
+  --cb-primary: #1f6aa3;
+  --cb-primary-hover: #195a8d;
+  --cb-primary-deep: #144b77;
+  --cb-blue-soft: #eaf3fa;
+  --cb-blue-border: #c5ddf0;
 
-  --cb-border: #e2e8f0;
-  --cb-border-strong: #cbd5e1;
-  --cb-text: #30343b;
-  --cb-text-secondary: #64748b;
+  --cb-border: #dce6ee;
+  --cb-border-strong: #bccbd8;
+  --cb-text: #0f2a40;
+  --cb-text-secondary: #4a5d6e;
 
   /* Estados semánticos */
   --cb-success: #16a34a;
@@ -46,6 +46,8 @@
   --cb-orange-soft: #fff7ed;
   --cb-orange-border: #fed7aa;
   --cb-orange-ink: #9a3412;
+  --cb-yellow-soft: #fefbd0;
+  --cb-yellow-ink: #5c5400;
 
   --cb-sidebar-width: 232px;
 
@@ -74,14 +76,14 @@
   --mj-surface: var(--cb-surface);
   --mj-surface-alt: var(--cb-surface-subtle);
   --mj-border: var(--cb-border);
-  --mj-shadow-sm: 0 1px 2px rgba(48, 52, 59, 0.05);
-  --mj-shadow-md: 0 4px 12px rgba(38, 55, 70, 0.08);
-  --mj-shadow-lg: 0 8px 24px rgba(38, 55, 70, 0.1);
-  --mj-radius-sm: 6px;
-  --mj-radius-md: 8px;
-  --mj-radius-lg: 10px;
-  --mj-font-heading: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
-  --mj-font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --mj-shadow-sm: 0 1px 2px rgba(15, 42, 64, 0.06);
+  --mj-shadow-md: 0 4px 14px rgba(15, 42, 64, 0.08);
+  --mj-shadow-lg: 0 10px 28px rgba(15, 42, 64, 0.14);
+  --mj-radius-sm: 8px;
+  --mj-radius-md: 10px;
+  --mj-radius-lg: 14px;
+  --mj-font-heading: 'Figtree Variable', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --mj-font-body: 'Figtree Variable', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
 }
 
 *,
@@ -98,8 +100,8 @@ body {
   background: var(--cb-bg);
   color: var(--cb-text);
   font-family: var(--mj-font-body);
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: 15px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 

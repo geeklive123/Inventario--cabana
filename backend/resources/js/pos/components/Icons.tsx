@@ -281,3 +281,98 @@ export function QrCodeIcon({ size = 19 }: IconProps) {
     </svg>
   );
 }
+
+export function MoreIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <circle cx="5" cy="12" r="1.4" />
+      <circle cx="12" cy="12" r="1.4" />
+      <circle cx="19" cy="12" r="1.4" />
+    </svg>
+  );
+}
+
+export function MailIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3.5 6.5 8.5 6.5 8.5-6.5" />
+    </svg>
+  );
+}
+
+export function EyeIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+export function EyeOffIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M10.6 5.1A9.6 9.6 0 0 1 12 5c6 0 9.5 7 9.5 7a16 16 0 0 1-2.6 3.5M6.2 6.2A15.6 15.6 0 0 0 2.5 12S6 19 12 19a9 9 0 0 0 5.2-1.6" />
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+      <path d="m3 3 18 18" />
+    </svg>
+  );
+}
+
+export function ChevronRightIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+export function MinusIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+export function TrashIcon({ size = 16 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M4 7h16" />
+      <path d="M10 11v6M14 11v6" />
+      <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12" />
+      <path d="M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7" />
+    </svg>
+  );
+}
+
+/** Arqueo: portapapeles con verificación (conteo de cierre). */
+export function ClipboardCheckIcon({ size = 16 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <rect x="5" y="4" width="14" height="17" rx="2" />
+      <path d="M9 4V3h6v1" />
+      <path d="m9 13 2 2 4-4" />
+    </svg>
+  );
+}
+
+/** Varias cajas registradoras: para la administración de cajas de cada sucursal. */
+export function RegistersIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <rect x="2.5" y="5" width="8" height="7" rx="1.5" />
+      <rect x="13.5" y="5" width="8" height="7" rx="1.5" />
+      <path d="M2 19h20M4.5 12v7M8.5 12v7M15.5 12v7M19.5 12v7M5 8.5h3M16 8.5h3" />
+    </svg>
+  );
+}
+
+export function ChevronLeftIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="m15 18-6-6 6-6" />
+    </svg>
+  );
+}

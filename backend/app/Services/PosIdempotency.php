@@ -13,8 +13,16 @@ class PosIdempotency {
         return $value;
     }
     private function authorizeReplay(int $user,string $operation,array $payload): void {
+        $admin=fn()=>DB::table('users')->where('id',$user)->value('role') === 'admin';
         if ($operation === 'open') {
             $branch=DB::table('registers')->where('id',$payload['register_id'])->value('branch_id');
+        } elseif ($operation === 'inventory_movement') {
+            if (!$admin()) abort(403);
+            $branch=$payload['branch_id'];
+        } elseif ($operation === 'force_close') {
+            if (!$admin()) abort(403);
+            $branch=DB::table('register_sessions')->join('registers','register_sessions.register_id','=','registers.id')
+                ->where('register_sessions.id',$payload['session_id'])->value('registers.branch_id');
         } else {
             $session=DB::table('register_sessions')->join('registers','register_sessions.register_id','=','registers.id')
                 ->where('register_sessions.id',$payload['session_id'])->select('register_sessions.user_id','registers.branch_id')->first();

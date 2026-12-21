@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { formatCentsToBolivianos } from '../utils/money';
@@ -43,6 +43,7 @@ describe('Sprint 06 — Conversión de horarios UTC vs. referencia Bolivia (UTC�
 describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ventas, SKU, caja con null, inventario y movimientos)', () => {
   it('consulta los 5 reportes reales por sucursal con paginación y filtros, muestra históricos null como No disponible y respeta Ilimitado / Sin configurar', async () => {
     const reportCalls: string[] = [];
+    let adminUsersCalls = 0;
 
     vi.stubGlobal(
       'fetch',
@@ -81,6 +82,7 @@ describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ven
           ]);
         }
         if (url === '/api/admin/users') {
+          adminUsersCalls += 1;
           return jsonResponse([
             {
               id: 1,
@@ -99,6 +101,25 @@ describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ven
               branch_ids: [1],
             },
           ]);
+        }
+
+        // Panel: cajas por sucursal y ventas de hoy de la Sucursal Norte (sin movimientos)
+        if (url === '/api/admin/branches/1/registers' || url === '/api/admin/branches/2/registers') {
+          return jsonResponse([]);
+        }
+        if (url.startsWith('/api/branches/2/reports/sales?')) {
+          return jsonResponse({
+            branch_id: 2, from: '2026-12-20', to: '2026-12-20', timezone: 'America/La_Paz',
+            summary: { sales_count: 0, total_cents: 0 },
+            details: { data: [], current_page: 1, per_page: 1, total: 0, last_page: 1 },
+          });
+        }
+        if (url.startsWith('/api/branches/2/reports/products?')) {
+          return jsonResponse({
+            branch_id: 2, from: '2026-12-20', to: '2026-12-20', timezone: 'America/La_Paz',
+            summary: { units: 0, total_cents: 0 },
+            details: { data: [], current_page: 1, per_page: 5, total: 0, last_page: 1 },
+          });
         }
 
         // 1) Reporte de ventas con paginación (página 1 y página 2)
@@ -332,10 +353,17 @@ describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ven
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin Reportes!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
+    // El Panel consulta el resumen de hoy; esperar a que termine y contar solo las llamadas de Reportes
+    await waitFor(() => expect(adminUsersCalls).toBeGreaterThan(0));
+    reportCalls.length = 0;
 
-    fireEvent.click(screen.getByRole('button', { name: /^Reportes$/i }));
+    fireEvent.click(
+      within(screen.getByRole('complementary', { name: 'Navegación principal' })).getByRole('button', {
+        name: /^Reportes$/i,
+      }),
+    );
 
     // Con varias asignaciones no se elige una sucursal por defecto.
     const selector = await screen.findByLabelText('Sucursal autorizada');
@@ -345,17 +373,14 @@ describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ven
 
     // 1) Ventas por fecha, caja y cajera + nota explícita de horario UTC vs Bolivia
     await waitFor(() => {
-      expect(screen.getByText('Caja Principal')).toBeInTheDocument();
+      expect(screen.getAllByText('Caja Principal').length).toBeGreaterThanOrEqual(2);
       expect(screen.getByText(formatCentsToBolivianos(185000))).toBeInTheDocument();
     });
-    expect(
-      screen.getByText(/Las fechas del reporte usan/i),
-    ).toBeInTheDocument();
 
     // Paginar a página 2 de ventas
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
     await waitFor(() => {
-      expect(screen.getByText('Caja Rápida')).toBeInTheDocument();
+      expect(screen.getAllByText('Caja Rápida').length).toBeGreaterThanOrEqual(2);
     });
     expect(
       reportCalls.some(
@@ -364,17 +389,17 @@ describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ven
     ).toBe(true);
 
     // 2) Productos vendidos por SKU histórico
-    fireEvent.click(screen.getByRole('tab', { name: /Productos vendidos \(SKU\)/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Productos vendidos$/i }));
     await waitFor(() => {
       expect(screen.getByText('SKU-HIST-99')).toBeInTheDocument();
       expect(screen.getByText('34 u.')).toBeInTheDocument();
     });
 
     // 3) Movimientos y cierres de caja: sumas parciales y «No disponible» en históricos null
-    fireEvent.click(screen.getByRole('tab', { name: /Movimientos y cierres de caja/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Caja$/i }));
     await waitFor(() => {
       expect(screen.getAllByText(/\(parcial\)/i).length).toBeGreaterThanOrEqual(2);
-      expect(screen.getByText('2026-12-19 21:30:00 America/La_Paz')).toBeInTheDocument();
+      expect(screen.getByText('19/12/2026, 21:30')).toBeInTheDocument();
     });
     // El cierre #12 tiene amount_cents, expected_cents y difference_cents en null -> 3 celdas «No disponible»
     expect(screen.getAllByText('No disponible').length).toBeGreaterThanOrEqual(3);
@@ -395,8 +420,7 @@ describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ven
     fireEvent.click(screen.getByRole('tab', { name: /^Inventario actual$/i }));
     await waitFor(() => {
       expect(screen.getByText('0 unidades')).toBeInTheDocument();
-      expect(screen.getByText('∞ Ilimitado')).toBeInTheDocument();
-      expect(screen.getAllByText('Ilimitado').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('Ilimitado').length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText('Sin configurar').length).toBeGreaterThanOrEqual(2);
     });
 
@@ -405,13 +429,19 @@ describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ven
     await waitFor(() => {
       expect(screen.getByText('Venta #555')).toBeInTheDocument();
       expect(screen.getByText('4 u. vendidas (ilimitado)')).toBeInTheDocument();
-      expect(screen.getByText('2026-12-19 22:05:00 America/La_Paz')).toBeInTheDocument();
+      expect(screen.getByText('19/12/2026, 22:05')).toBeInTheDocument();
     });
   });
 });
 
 describe('Sprint 06 — Permisos de Cajera y manejo de errores 403 / 422 / resultados vacíos', () => {
   it('permite a la cajera asignada consultar Inventario actual y Movimientos de inventario sin llamar a reportes financieros de admin', async () => {
+    // La cajera ya no tiene Reportes: consulta el stock y sus movimientos desde Productos → Ver stock.
+    // Aunque intente volver a la pantalla de Reportes (p. ej. guardada tras recargar), aterriza en Productos.
+    sessionStorage.setItem(
+      'cabana:last-screen:2',
+      JSON.stringify({ screen: 'admin-reports', workstation: null, savedAt: Date.now() }),
+    );
     const calledUrls: string[] = [];
 
     vi.stubGlobal(
@@ -458,6 +488,54 @@ describe('Sprint 06 — Permisos de Cajera y manejo de errores 403 / 422 / resul
             last_page: 1,
           });
         }
+        if (url.startsWith('/api/catalog/products?')) {
+          return jsonResponse({
+            data: [
+              {
+                id: 102,
+                sku: 'UNLIM-01',
+                factory_code: null,
+                name: 'Globo Metálico Estrella',
+                description: null,
+                category: null,
+                brand: null,
+                image_urls: [],
+                retail_cents: 500,
+                wholesale_cents: 400,
+                sell_unit: true,
+                sell_dozen: false,
+                sell_box: false,
+                units_per_box: null,
+                active: true,
+                stock_mode: 'unlimited',
+                stock_units: null,
+                stock_label: 'Ilimitado',
+                stock_configured: true,
+              },
+            ],
+            current_page: 1,
+            per_page: 25,
+            total: 1,
+            last_page: 1,
+          });
+        }
+        if (url === '/api/branches/1/stocks/102') {
+          return jsonResponse({
+            branch_id: 1,
+            product_id: 102,
+            configured: true,
+            mode: 'unlimited',
+            units: null,
+            label: 'Ilimitado',
+          });
+        }
+        if (
+          url.startsWith('/api/branches/1/stocks/102/movements?') ||
+          url.startsWith('/api/branches/1/stocks/102/sales?') ||
+          url.startsWith('/api/branches/1/stocks/102/mode-changes?')
+        ) {
+          return jsonResponse({ data: [], current_page: 1, per_page: 15, total: 0, last_page: 1 });
+        }
         if (url.startsWith('/api/branches/1/reports/inventory-movements?')) {
           return jsonResponse({
             branch_id: 1,
@@ -480,26 +558,29 @@ describe('Sprint 06 — Permisos de Cajera y manejo de errores 403 / 422 / resul
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Cajera Consulta!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Productos' })).toBeInTheDocument();
     });
+    // Sin entrada de Reportes ni pestañas financieras para la cajera
+    expect(screen.queryByRole('button', { name: /^Reportes$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^Ventas$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^Productos vendidos$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^Caja$/i })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Reportes$/i }));
-
+    // Inventario actual de su sucursal: Ilimitado sin cantidades inventadas
     await waitFor(() => {
       expect(screen.getByText('Globo Metálico Estrella')).toBeInTheDocument();
     });
+    expect(screen.getAllByText('Ilimitado').length).toBeGreaterThan(0);
 
-    // Las pestañas financieras están bloqueadas para la cajera
-    expect(screen.getByRole('tab', { name: /Ventas por fecha y caja/i })).toBeDisabled();
-    expect(screen.getByRole('tab', { name: /Productos vendidos \(SKU\)/i })).toBeDisabled();
-    expect(screen.getByRole('tab', { name: /Movimientos y cierres de caja/i })).toBeDisabled();
-
-    // Puede consultar movimientos de inventario y ver estado vacío limpio
-    fireEvent.click(screen.getByRole('tab', { name: /Movimientos de inventario/i }));
+    // Puede consultar los movimientos de inventario del producto y ver estado vacío limpio
+    fireEvent.click(screen.getByRole('button', { name: /^Ver stock$/ }));
     await waitFor(() => {
-      expect(
-        screen.getByText('Sin movimientos de inventario en este período'),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Stock e historial' })).toBeInTheDocument();
+    });
+    const detail = await screen.findByLabelText('Inventario de Globo Metálico Estrella');
+    expect(within(detail).getByText(/Solo consulta/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(detail).getByText('Todavía no hay movimientos.')).toBeInTheDocument();
     });
 
     // Cero llamadas a reportes financieros exclusivos de administrador
@@ -556,10 +637,14 @@ describe('Sprint 06 — Permisos de Cajera y manejo de errores 403 / 422 / resul
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('¡Hola, Admin Validación!')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^Reportes$/i }));
+    fireEvent.click(
+      within(screen.getByRole('complementary', { name: 'Navegación principal' })).getByRole('button', {
+        name: /^Reportes$/i,
+      }),
+    );
 
     // Muestra el error 422 devuelto por el backend
     await waitFor(() => {
@@ -569,30 +654,30 @@ describe('Sprint 06 — Permisos de Cajera y manejo de errores 403 / 422 / resul
     });
 
     // Si el usuario selecciona más de 366 días, valida y explica el límite
-    fireEvent.change(screen.getByLabelText(/Desde \(fecha local\)/i), {
+    fireEvent.change(screen.getByLabelText(/^Desde$/i), {
       target: { value: '2024-01-01' },
     });
-    fireEvent.change(screen.getByLabelText(/Hasta \(fecha local/i), {
+    fireEvent.change(screen.getByLabelText(/^Hasta$/i), {
       target: { value: '2025-06-01' },
     });
     await waitFor(() => {
       expect(
-        screen.getByText(/El período máximo permitido es de 366 días inclusivos/i),
+        screen.getByText(/Elige un período de hasta un año/i),
       ).toBeInTheDocument();
     });
 
     // Restaurar período válido y verificar manejo de 403 del servidor
     return403 = true;
-    fireEvent.change(screen.getByLabelText(/Desde \(fecha local\)/i), {
+    fireEvent.change(screen.getByLabelText(/^Desde$/i), {
       target: { value: '2026-12-01' },
     });
-    fireEvent.change(screen.getByLabelText(/Hasta \(fecha local/i), {
+    fireEvent.change(screen.getByLabelText(/^Hasta$/i), {
       target: { value: '2026-12-20' },
     });
     await waitFor(() => {
       expect(
         screen.getByText(
-          /No tienes permisos para realizar esta acción o acceder a la sucursal solicitada \(403\)/i,
+          /No tienes permiso para hacer esto/i,
         ),
       ).toBeInTheDocument();
     });

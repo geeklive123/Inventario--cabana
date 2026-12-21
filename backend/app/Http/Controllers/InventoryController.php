@@ -2,6 +2,8 @@
 namespace App\Http\Controllers;
 
 use App\Services\InventoryService;
+use App\Services\PosIdempotency;
+use App\Support\TextInput;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -15,7 +17,7 @@ class InventoryController extends Controller {
     public function index(Request $request, InventoryService $inventory, int $branch) {
         $inventory->authorize($request->user()->id,$branch);
         $data=$request->validate(['q'=>'sometimes|nullable|string|max:255','mode'=>'sometimes|in:controlled,unlimited,unconfigured',
-            'page'=>'sometimes|integer|min:1','per_page'=>'sometimes|integer|min:1|max:100']);
+            'page'=>'sometimes|integer|min:1|max:10000','per_page'=>'sometimes|integer|min:1|max:100']);
         $query=DB::table('products')->leftJoin('stocks',function ($join) use ($branch) {
             $join->on('stocks.product_id','=','products.id')->where('stocks.branch_id','=',$branch);
         });
@@ -27,13 +29,15 @@ class InventoryController extends Controller {
         if (($data['mode'] ?? null) === 'unconfigured') $query->whereNull('stocks.product_id');
         elseif (isset($data['mode'])) $query->where('stocks.mode',$data['mode']);
         $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($data['per_page'] ?? 25),
-            ['products.id','products.sku','products.name','products.active','stocks.mode','stocks.units','stocks.product_id as stock_product_id'],
+            ['products.id','products.sku','products.name','products.active','products.image_urls','stocks.mode','stocks.units','stocks.product_id as stock_product_id'],
             'page',(int)($data['page'] ?? 1));
         $page->appends($request->query());
         $page->setCollection($page->getCollection()->map(function ($p) use ($branch) {
             $configured=$p->stock_product_id !== null;
             $units=$configured && $p->mode === 'controlled' ? (int)$p->units : null;
+            $images=$p->image_urls === null ? [] : (json_decode($p->image_urls,true) ?: []);
             return ['branch_id'=>$branch,'product_id'=>(int)$p->id,'sku'=>$p->sku,'name'=>$p->name,'active'=>(bool)$p->active,
+                'image_urls'=>array_values(array_filter($images,'is_string')),
                 'configured'=>$configured,'mode'=>$configured ? $p->mode : null,'units'=>$units,
                 'label'=>!$configured ? 'Sin configurar' : ($p->mode === 'unlimited' ? 'Ilimitado' : (string)$p->units)];
         }));
@@ -41,7 +45,7 @@ class InventoryController extends Controller {
     }
     public function configure(Request $request, InventoryService $inventory, int $branch, int $product) {
         $inventory->authorize($request->user()->id,$branch,true);
-        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger()], 'reason'=>'required|string|max:255']);
+        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger()], 'reason'=>['required','string','max:255',TextInput::plain()]]);
         $inventory->configure($request->user()->id,$branch,$product,$data['mode'],$data['physical_units'] ?? null,$data['reason']);
         return response()->json($inventory->read($request->user()->id,$branch,$product),201);
     }
@@ -51,15 +55,19 @@ class InventoryController extends Controller {
         $inventory->changeMode($request->user()->id,$branch,$product,$data['mode'],$data['physical_units'] ?? null,$data['reason'] ?? 'Cambio de modalidad');
         return response()->noContent();
     }
-    public function move(Request $request, InventoryService $inventory, int $branch, int $product) {
+    public function move(Request $request, InventoryService $inventory, PosIdempotency $idempotency, int $branch, int $product) {
         $inventory->authorize($request->user()->id,$branch,true);
-        $data=$request->validate(['type'=>'required|in:entry,adjustment,count','quantity'=>['required',$this->exactInteger()], 'reason'=>'required|string|max:255']);
-        $inventory->movement($request->user()->id,$branch,$product,$data['type'],$data['quantity'],$data['reason']);
-        return response()->json($inventory->read($request->user()->id,$branch,$product),201);
+        $data=$request->validate(['type'=>'required|in:entry,adjustment,count','quantity'=>['required',$this->exactInteger()], 'reason'=>['required','string','max:255',TextInput::plain()]]);
+        // Igual que ventas y caja: misma clave + mismo cuerpo repite la respuesta; otro cuerpo responde 409.
+        $payload=['branch_id'=>$branch,'product_id'=>$product,'type'=>$data['type'],'quantity'=>$data['quantity'],'reason'=>(string)TextInput::trim($data['reason'])];
+        return $idempotency->execute($request,'inventory_movement',$payload,201,function () use ($request,$inventory,$payload,$branch,$product) {
+            $inventory->movement($request->user()->id,$branch,$product,$payload['type'],$payload['quantity'],$payload['reason']);
+            return $inventory->read($request->user()->id,$branch,$product);
+        });
     }
     public function history(Request $request, InventoryService $inventory, int $branch, int $product) {
         $inventory->read($request->user()->id,$branch,$product);
-        $data=$request->validate(['page'=>'sometimes|integer|min:1','per_page'=>'sometimes|integer|min:1|max:100']);
+        $data=$request->validate(['page'=>'sometimes|integer|min:1|max:10000','per_page'=>'sometimes|integer|min:1|max:100']);
         $page=DB::table('inventory_movements')->where('branch_id',$branch)->where('product_id',$product)->orderByDesc('id')
             ->paginate((int)($data['per_page'] ?? 25),['id','branch_id','product_id','user_id','sale_id','type','reason','mode_before','mode_after','delta_units','quantity_units','units_before','units_after','created_at'],'page',(int)($data['page'] ?? 1));
         $page->appends($request->query());
@@ -72,7 +80,7 @@ class InventoryController extends Controller {
     }
     public function sales(Request $request, InventoryService $inventory, int $branch, int $product) {
         $inventory->read($request->user()->id,$branch,$product);
-        $data=$request->validate(['page'=>'sometimes|integer|min:1','per_page'=>'sometimes|integer|min:1|max:100']);
+        $data=$request->validate(['page'=>'sometimes|integer|min:1|max:10000','per_page'=>'sometimes|integer|min:1|max:100']);
         $page=DB::table('sale_lines')->join('sales','sale_lines.sale_id','=','sales.id')
             ->join('register_sessions','sales.register_session_id','=','register_sessions.id')
             ->join('registers','register_sessions.register_id','=','registers.id')
@@ -91,7 +99,7 @@ class InventoryController extends Controller {
     }
     public function modeHistory(Request $request, InventoryService $inventory, int $branch, int $product) {
         $inventory->read($request->user()->id,$branch,$product);
-        $data=$request->validate(['page'=>'sometimes|integer|min:1','per_page'=>'sometimes|integer|min:1|max:100']);
+        $data=$request->validate(['page'=>'sometimes|integer|min:1|max:10000','per_page'=>'sometimes|integer|min:1|max:100']);
         $page=DB::table('stock_mode_changes')->where('branch_id',$branch)->where('product_id',$product)->orderByDesc('id')
             ->paginate((int)($data['per_page'] ?? 25),['id','branch_id','product_id','user_id','previous_mode','new_mode','physical_units','created_at'],'page',(int)($data['page'] ?? 1));
         $page->appends($request->query());

@@ -1,7 +1,10 @@
+import { clearLastScreen, readLastScreen, saveLastScreen } from './utils/lastScreen';
 import { useCallback, useEffect, useState } from 'react';
 import {
   checkCurrentSession,
+  getCurrentRegisterSession,
   getPosCapabilities,
+  listAssignedBranches,
   loginWithCredentials,
   logoutSession,
   setUnauthorizedListener,
@@ -26,14 +29,10 @@ import { PosDesignPreviewScreen } from './screens/PosDesignPreviewScreen';
 import { PosScreen, type UncertainPosSaleState } from './screens/PosScreen';
 import { ReportsPreviewScreen } from './screens/ReportsPreviewScreen';
 import { WorkstationScreen } from './screens/WorkstationScreen';
-import type {
-  AppScreen,
-  BranchCatalogProduct,
-  MeResponse,
-  SelectedWorkstation,
-} from './types/api';
+import type { AppScreen, BranchCatalogProduct, MeResponse, SelectedWorkstation } from './types/api';
 import { isDevelopmentEnvironment, isLocalPosDesignPreviewRequested } from './utils/env';
 import { readPendingSale } from './utils/pendingSale';
+import { normalizeScreen } from './utils/screens';
 
 const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
@@ -44,6 +43,14 @@ const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-branches',
   'admin-registers',
 ]);
+
+function readPendingSaleSafe(userId: number): boolean {
+  try {
+    return readPendingSale(userId) !== null;
+  } catch {
+    return true;
+  }
+}
 
 const OFFLINE_SIMULATED_ADMIN: MeResponse = {
   id: 1,
@@ -61,10 +68,17 @@ export function App() {
   useEffect(() => {
     let live = true;
     setQrCheckoutEnabled(false);
-    if (user) void getPosCapabilities().then((capabilities) => {
-      if (live) setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
-    }).catch(() => { if (live) setQrCheckoutEnabled(false); });
-    return () => { live = false; };
+    if (user)
+      void getPosCapabilities()
+        .then((capabilities) => {
+          if (live) setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
+        })
+        .catch(() => {
+          if (live) setQrCheckoutEnabled(false);
+        });
+    return () => {
+      live = false;
+    };
   }, [user?.id]);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [offlineImportPreview, setOfflineImportPreview] = useState(false);
@@ -75,8 +89,15 @@ export function App() {
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
 
   function restoreSale(userId: number) {
-    try { setUncertainPosSale(readPendingSale(userId)); setRecoveryError(null); }
-    catch { setUncertainPosSale(null); setRecoveryError('No se puede verificar el cobro guardado en este navegador. No registres otra venta; solicita revisión.'); }
+    try {
+      setUncertainPosSale(readPendingSale(userId));
+      setRecoveryError(null);
+    } catch {
+      setUncertainPosSale(null);
+      setRecoveryError(
+        'No se puede verificar el cobro guardado en este navegador. No registres otra venta; solicita revisión.',
+      );
+    }
   }
 
   // Parámetros de navegación cruzada entre pantallas
@@ -108,13 +129,29 @@ export function App() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [uncertainPosSale]);
 
+  useEffect(() => {
+    if (user) saveLastScreen(user.id, activeScreen, workstation);
+  }, [user, activeScreen, workstation]);
+
   const verifySessionOnLoad = useCallback(async () => {
     setBooting(true);
     setBootError(null);
     try {
       const currentUser = await checkCurrentSession();
       setUser(currentUser);
-      if (currentUser) restoreSale(currentUser.id);
+      if (currentUser) {
+        restoreSale(currentUser.id);
+        // Tras recargar (F5), volver a la pantalla y caja en las que estaba.
+        const last = readLastScreen(currentUser.id);
+        if (last) {
+          setWorkstation(last.workstation);
+          setActiveScreen(
+            normalizeScreen(last.screen, currentUser.role, readPendingSaleSafe(currentUser.id)),
+          );
+        } else {
+          setActiveScreen(normalizeScreen('dashboard', currentUser.role));
+        }
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setBootError(err.message);
@@ -134,17 +171,52 @@ export function App() {
     void verifySessionOnLoad();
   }, [posPreviewRequested, verifySessionOnLoad]);
 
+  /**
+   * Pantalla inicial de la cajera: siempre Vender. Si ya tiene su caja abierta entra directo al
+   * cobro; si no, Vender le muestra las cajas para abrir una.
+   */
+  async function resolveCashierLanding(): Promise<{
+    screen: AppScreen;
+    ws: SelectedWorkstation | null;
+  }> {
+    try {
+      const branches = await listAssignedBranches();
+      if (branches.length !== 1) return { screen: 'pos', ws: null };
+      const branch = branches[0];
+      const session = await getCurrentRegisterSession(branch.id);
+      if (!session) return { screen: 'pos', ws: null };
+      return {
+        screen: 'pos',
+        ws: {
+          branchId: branch.id,
+          branchName: branch.name,
+          registerId: session.register_id,
+          registerName: session.register_name,
+          sessionId: session.id,
+          isOpen: true,
+        },
+      };
+    } catch {
+      return { screen: 'pos', ws: null };
+    }
+  }
+
   async function handleLogin(email: string, password: string) {
     const loggedUser = await loginWithCredentials(email, password);
+    const landing =
+      loggedUser.role === 'cashier'
+        ? await resolveCashierLanding()
+        : { screen: 'dashboard' as AppScreen, ws: null };
     setOfflineImportPreview(false);
     setUser(loggedUser);
-    setWorkstation(null);
+    setWorkstation(landing.ws);
     restoreSale(loggedUser.id);
     setSessionNotice(null);
-    setActiveScreen(loggedUser.role === 'cashier' ? 'workstation' : 'dashboard');
+    setActiveScreen(landing.screen);
   }
 
   async function handleLogout() {
+    if (user) clearLastScreen(user.id);
     await logoutSession();
     setUser(null);
     setWorkstation(null);
@@ -169,7 +241,7 @@ export function App() {
     if (screen !== 'inventory') {
       setTargetInventoryItem(null);
     }
-    setActiveScreen(screen);
+    setActiveScreen(user ? normalizeScreen(screen, user.role, uncertainPosSale !== null) : screen);
   }
 
   function handleOpenAssignmentsForUser(userId: number) {
@@ -215,7 +287,13 @@ export function App() {
       <div className="mj-boot-screen">
         <BrandLogo />
         <div className="mj-spinner" role="status" aria-label="Cargando aplicación" />
-        <span style={{ color: 'var(--mj-ink-secondary)', fontWeight: 600, fontSize: 14 }}>
+        <span
+          style={{
+            color: 'var(--mj-ink-secondary)',
+            fontWeight: 600,
+            fontSize: 14,
+          }}
+        >
           Conectando con Importadora Cabana...
         </span>
       </div>
@@ -241,12 +319,14 @@ export function App() {
     return (
       <>
         {bootError && (
-          <div style={{ maxWidth: 760, margin: '16px auto 0', padding: '0 16px' }}>
-            <FeedbackBanner
-              kind="error"
-              message={bootError}
-              onDismiss={() => setBootError(null)}
-            />
+          <div
+            style={{
+              maxWidth: 760,
+              margin: '16px auto 0',
+              padding: '0 16px',
+            }}
+          >
+            <FeedbackBanner kind="error" message={bootError} onDismiss={() => setBootError(null)} />
             {isDevEnv && (
               <div className="mj-sim-banner" style={{ marginTop: 10 }}>
                 <div className="mj-sim-banner-title">
@@ -291,17 +371,14 @@ export function App() {
     >
       {isForbiddenScreen ? (
         <div className="mj-card mj-empty-state">
-          <h3>Acceso restringido a administración (403)</h3>
-          <p>
-            Tu cuenta tiene rol de Cajera y no dispone de permisos para acceder a módulos
-            administrativos. La autorización definitiva también es validada por el servidor.
-          </p>
+          <h3>Esta sección es solo para administración</h3>
+          <p>Tu cuenta de cajera no tiene acceso aquí. Vuelve a tu caja para seguir trabajando.</p>
           <button
             type="button"
             className="mj-btn mj-btn-primary"
-            onClick={() => handleNavigate('workstation')}
+            onClick={() => handleNavigate('pos')}
           >
-            Ir a selección de sucursal y caja
+            Ir a vender
           </button>
         </div>
       ) : (
@@ -315,27 +392,26 @@ export function App() {
             />
           )}
 
-          {activeScreen === 'pos' && (
-            <PosScreen
-              user={user}
-              workstation={workstation}
-              onSelectWorkstation={setWorkstation}
-              onNavigate={handleNavigate}
-              uncertainSale={uncertainPosSale}
-              onChangeUncertainSale={setUncertainPosSale}
-              recoveryError={recoveryError}
-              qrCheckoutEnabled={qrCheckoutEnabled}
-            />
-          )}
-
-          {activeScreen === 'workstation' && (
-            <WorkstationScreen
-              user={user}
-              workstation={workstation}
-              onSelectWorkstation={setWorkstation}
-              onNavigate={handleNavigate}
-            />
-          )}
+          {activeScreen === 'pos' &&
+            (workstation?.sessionId || uncertainPosSale ? (
+              <PosScreen
+                user={user}
+                workstation={workstation}
+                onSelectWorkstation={setWorkstation}
+                onNavigate={handleNavigate}
+                uncertainSale={uncertainPosSale}
+                onChangeUncertainSale={setUncertainPosSale}
+                recoveryError={recoveryError}
+                qrCheckoutEnabled={qrCheckoutEnabled}
+              />
+            ) : (
+              <WorkstationScreen
+                user={user}
+                workstation={workstation}
+                onSelectWorkstation={setWorkstation}
+                onNavigate={handleNavigate}
+              />
+            ))}
 
           {activeScreen === 'cash-sessions' && (
             <CashSessionsScreen
@@ -374,13 +450,9 @@ export function App() {
             />
           )}
 
-          {activeScreen === 'admin-catalog-imports' && (
-            <AdminCatalogImportScreen user={user} />
-          )}
+          {activeScreen === 'admin-catalog-imports' && <AdminCatalogImportScreen user={user} />}
 
-          {activeScreen === 'admin-qr-incidents' && (
-            <AdminQrIncidentsScreen user={user} />
-          )}
+          {activeScreen === 'admin-qr-incidents' && <AdminQrIncidentsScreen user={user} />}
 
           {activeScreen === 'admin-reports' && (
             <ReportsPreviewScreen
@@ -398,7 +470,10 @@ export function App() {
           )}
 
           {activeScreen === 'admin-assignments' && (
-            <AdminAssignmentsScreen initialUserId={targetUserIdForAssignment} />
+            <AdminAssignmentsScreen
+              initialUserId={targetUserIdForAssignment}
+              onBack={() => handleNavigate('admin-users')}
+            />
           )}
 
           {activeScreen === 'admin-branches' && (
@@ -406,7 +481,10 @@ export function App() {
           )}
 
           {activeScreen === 'admin-registers' && (
-            <AdminRegistersScreen initialBranchId={targetBranchIdForRegisters} />
+            <AdminRegistersScreen
+              initialBranchId={targetBranchIdForRegisters}
+              onBack={() => handleNavigate('admin-branches')}
+            />
           )}
         </>
       )}

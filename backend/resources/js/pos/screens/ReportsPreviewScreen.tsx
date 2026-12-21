@@ -11,12 +11,12 @@ import {
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { FeedbackBanner } from '../components/FeedbackBanner';
+import { InventoryStockBadge } from '../components/ProductBadges';
 import {
   BranchIcon,
   CashIcon,
   ChartBarIcon,
   InventoryIcon,
-  LockIcon,
   PackageIcon,
   RefreshIcon,
   SearchIcon,
@@ -42,12 +42,31 @@ import type {
   StockMode,
 } from '../types/api';
 import { formatCentsToBolivianos, formatNullableCents } from '../utils/money';
+import { formatServerDate, formatServerDateTime } from '../utils/datetime';
 import {
-  formatLaPazTimestamp,
   getTodayUtcDateString,
   getUtcDateDaysAgo,
   validateUtcReportPeriod,
 } from '../utils/reportDates';
+
+/** Valida el período con mensajes de negocio: sin fechas futuras, desde ≤ hasta, máximo un año. */
+function validatePeriod(from: string, to: string, today: string): string | null {
+  if (!from || !to) return 'Elige las dos fechas del período.';
+  if (from > today || to > today) return 'No se pueden elegir fechas futuras.';
+  if (from > to) return 'La fecha «Desde» debe ser anterior o igual a «Hasta».';
+  const check = validateUtcReportPeriod(from, to);
+  if (!check.valid) {
+    if (check.inclusiveDays !== null && check.inclusiveDays > 366) {
+      return 'Elige un período de hasta un año (366 días).';
+    }
+    return 'Revisa las fechas del período.';
+  }
+  return null;
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
 
 type ReportTab = 'sales' | 'products' | 'cash' | 'inventory' | 'inventory-movements';
 
@@ -62,16 +81,33 @@ const CASH_EVENT_LABELS: Record<CashReportEventType, string> = {
   cash_sale: 'Venta en efectivo',
   in: 'Ingreso de efectivo',
   out: 'Egreso de efectivo',
-  closing: 'Cierre físico',
+  closing: 'Cierre de caja',
 };
 
 const INVENTORY_MOVEMENT_LABELS: Record<InventoryMovementType, string> = {
   initial: 'Configuración inicial',
-  mode_change: 'Cambio de modalidad',
+  mode_change: 'Cambio de control',
   entry: 'Entrada',
   adjustment: 'Ajuste',
-  count: 'Conteo físico',
+  count: 'Conteo',
   sale: 'Venta',
+};
+
+const MOVEMENT_BADGE: Record<InventoryMovementType, string> = {
+  initial: 'mj-badge-neutral',
+  mode_change: 'mj-badge-neutral',
+  entry: 'mj-badge-success',
+  adjustment: 'mj-badge-warning',
+  count: 'mj-badge-info',
+  sale: 'mj-badge-info',
+};
+
+const CASH_EVENT_BADGE: Record<CashReportEventType, string> = {
+  opening: 'mj-badge-info',
+  cash_sale: 'mj-badge-success',
+  in: 'mj-badge-success',
+  out: 'mj-badge-warning',
+  closing: 'mj-badge-neutral',
 };
 
 function formatModeLabel(mode: StockMode | null): string {
@@ -95,27 +131,27 @@ function summarizeCashBucket(bucket: CashReportBucketSummary): {
   if (bucket.count === 0) {
     return {
       valueText: formatCentsToBolivianos(0),
-      noteText: '0 eventos en el período',
+      noteText: 'Sin eventos en el período',
       isPartialOrUnknown: false,
     };
   }
   if (bucket.unknown_amount_count >= bucket.count) {
     return {
       valueText: 'No disponible',
-      noteText: `${bucket.count} evento(s) con importe histórico null`,
+      noteText: `${plural(bucket.count, 'evento', 'eventos')} sin importe registrado`,
       isPartialOrUnknown: true,
     };
   }
   if (bucket.unknown_amount_count > 0) {
     return {
       valueText: `${formatCentsToBolivianos(bucket.known_amount_cents)} (parcial)`,
-      noteText: `${bucket.count} evento(s) · ${bucket.unknown_amount_count} sin dato (null)`,
+      noteText: `${plural(bucket.count, 'evento', 'eventos')} · ${bucket.unknown_amount_count} sin importe registrado`,
       isPartialOrUnknown: true,
     };
   }
   return {
     valueText: formatCentsToBolivianos(bucket.known_amount_cents),
-    noteText: `${bucket.count} evento(s) con importe conocido`,
+    noteText: plural(bucket.count, 'evento', 'eventos'),
     isPartialOrUnknown: false,
   };
 }
@@ -128,14 +164,14 @@ function summarizeClosingDifference(closing: CashReportClosingSummary): {
   if (closing.count === 0) {
     return {
       valueText: formatCentsToBolivianos(0),
-      noteText: '0 cierres en el período',
+      noteText: 'Sin cierres en el período',
       color: 'var(--mj-ink)',
     };
   }
   if (closing.unknown_difference_count >= closing.count) {
     return {
       valueText: 'No disponible',
-      noteText: `${closing.unknown_difference_count} cierre(s) histórico(s) sin diferencia (null)`,
+      noteText: `${plural(closing.unknown_difference_count, 'cierre antiguo', 'cierres antiguos')} sin diferencia registrada`,
       color: 'var(--mj-ink-muted)',
     };
   }
@@ -143,18 +179,18 @@ function summarizeClosingDifference(closing: CashReportClosingSummary): {
     closing.known_difference_cents < 0
       ? 'var(--mj-red)'
       : closing.known_difference_cents > 0
-        ? 'var(--mj-teal-ink)'
+        ? 'var(--cb-success-ink)'
         : 'var(--mj-ink)';
   if (closing.unknown_difference_count > 0 || closing.unknown_expected_count > 0) {
     return {
       valueText: `${formatCentsToBolivianos(closing.known_difference_cents)} (parcial)`,
-      noteText: `${closing.unknown_difference_count} diferencia(s) null · ${closing.unknown_expected_count} esperado(s) null`,
+      noteText: 'Algunos cierres antiguos no tienen todos los datos',
       color,
     };
   }
   return {
     valueText: formatCentsToBolivianos(closing.known_difference_cents),
-    noteText: `${closing.count} cierre(s) con arqueo completo`,
+    noteText: plural(closing.count, 'cierre', 'cierres'),
     color,
   };
 }
@@ -175,7 +211,7 @@ export function ReportsPreviewScreen({
   const [branchRegisters, setBranchRegisters] = useState<PosRegister[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
 
-  // Período UTC (por defecto últimos 30 días en reloj UTC del backend)
+  // Período en fechas de Bolivia (por defecto, últimos 30 días)
   const [dateFrom, setDateFrom] = useState<string>(() => getUtcDateDaysAgo(29));
   const [dateTo, setDateTo] = useState<string>(() => getTodayUtcDateString());
   const [perPage, setPerPage] = useState<number>(25);
@@ -192,12 +228,11 @@ export function ReportsPreviewScreen({
 
   const [movementTypeFilter, setMovementTypeFilter] = useState<InventoryMovementType | ''>('');
   const [movementUserIdFilter, setMovementUserIdFilter] = useState<string>('');
-  const [movementProductIdFilter, setMovementProductIdFilter] = useState<string>('');
+  const [movementProductIdFilter] = useState<string>('');
 
   // Estados de consulta y respuestas
   const [loadingReport, setLoadingReport] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
-  const [serverTimezone, setServerTimezone] = useState<string>('America/La_Paz');
 
   const [salesReport, setSalesReport] = useState<BranchSalesReportResponse | null>(null);
   const [productsReport, setProductsReport] = useState<BranchProductsReportResponse | null>(null);
@@ -243,7 +278,6 @@ export function ReportsPreviewScreen({
 
       if (assigned.length > 1) {
         setSelectedBranchId(null);
-        setReportError('Hay varias sucursales asignadas; selecciona una y solicita su revisión al administrador.');
         return;
       }
 
@@ -291,6 +325,19 @@ export function ReportsPreviewScreen({
   }, [selectedBranchId]);
 
   const isPeriodTab = activeTab !== 'inventory';
+  const today = getTodayUtcDateString();
+  const periodError = isPeriodTab ? validatePeriod(dateFrom, dateTo, today) : null;
+
+  // Con un período inválido no se muestran resultados de otro período.
+  useEffect(() => {
+    if (!periodError) return;
+    requestSeqRef.current += 1;
+    setLoadingReport(false);
+    setSalesReport(null);
+    setProductsReport(null);
+    setCashReport(null);
+    setMovementsReport(null);
+  }, [periodError]);
 
   const fetchActiveReport = useCallback(async () => {
     if (selectedBranchId === null) return;
@@ -299,12 +346,8 @@ export function ReportsPreviewScreen({
       return;
     }
 
-    if (activeTab !== 'inventory') {
-      const check = validateUtcReportPeriod(dateFrom, dateTo);
-      if (!check.valid) {
-        setReportError(check.error);
-        return;
-      }
+    if (activeTab !== 'inventory' && periodError) {
+      return;
     }
 
     const parsedRegisterId =
@@ -316,23 +359,6 @@ export function ReportsPreviewScreen({
     const parsedMovProductId =
       movementProductIdFilter.trim() !== '' ? Number(movementProductIdFilter) : undefined;
 
-    if (
-      activeTab === 'inventory-movements' &&
-      parsedMovProductId !== undefined &&
-      (!Number.isInteger(parsedMovProductId) || parsedMovProductId < 1)
-    ) {
-      setReportError('El filtro de ID de producto debe ser un número entero mayor o igual a 1.');
-      return;
-    }
-
-    if (
-      activeTab === 'inventory-movements' &&
-      parsedMovUserId !== undefined &&
-      (!Number.isInteger(parsedMovUserId) || parsedMovUserId < 1)
-    ) {
-      setReportError('El filtro de ID de usuario debe ser un número entero mayor o igual a 1.');
-      return;
-    }
 
     const seq = ++requestSeqRef.current;
     setLoadingReport(true);
@@ -351,7 +377,6 @@ export function ReportsPreviewScreen({
         });
         if (seq !== requestSeqRef.current) return;
         setSalesReport(res);
-        setServerTimezone(res.timezone || 'America/La_Paz');
       } else if (activeTab === 'products') {
         const res = await getBranchProductsReport({
           branchId: selectedBranchId,
@@ -364,7 +389,6 @@ export function ReportsPreviewScreen({
         });
         if (seq !== requestSeqRef.current) return;
         setProductsReport(res);
-        setServerTimezone(res.timezone || 'America/La_Paz');
       } else if (activeTab === 'cash') {
         const res = await getBranchCashReport({
           branchId: selectedBranchId,
@@ -378,7 +402,6 @@ export function ReportsPreviewScreen({
         });
         if (seq !== requestSeqRef.current) return;
         setCashReport(res);
-        setServerTimezone(res.timezone || 'America/La_Paz');
       } else if (activeTab === 'inventory') {
         const res = await listBranchInventory({
           branchId: selectedBranchId,
@@ -402,7 +425,6 @@ export function ReportsPreviewScreen({
         });
         if (seq !== requestSeqRef.current) return;
         setMovementsReport(res);
-        setServerTimezone(res.timezone || 'America/La_Paz');
       }
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
@@ -420,6 +442,7 @@ export function ReportsPreviewScreen({
     selectedBranchId,
     isAdmin,
     activeTab,
+    periodError,
     dateFrom,
     dateTo,
     registerIdFilter,
@@ -487,8 +510,8 @@ export function ReportsPreviewScreen({
         }}
       >
         <div>
-          Página <strong>{meta.current_page}</strong> de <strong>{safeLastPage}</strong> · Total:{' '}
-          <strong>{meta.total}</strong> registro(s)
+          Página <strong>{meta.current_page}</strong> de <strong>{safeLastPage}</strong> ·{' '}
+          {plural(meta.total, 'fila', 'filas')}
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button
@@ -516,14 +539,11 @@ export function ReportsPreviewScreen({
     <div>
       <div className="mj-page-header">
         <div>
-          <div className="mj-page-eyebrow">
-            {isAdmin ? 'Administración y Operación · Sprint 06' : 'Consulta por Sucursal · Sprint 06'}
-          </div>
-          <h1 className="mj-page-title">Reportes por sucursal</h1>
+          <h1 className="mj-page-title">Reportes</h1>
           <p className="mj-page-subtitle">
             {isAdmin
-              ? 'Ventas por fecha, caja y cajera; productos por SKU histórico; eventos y arqueos de caja; e inventario actual y movimientos (sin consolidado multi-sucursal ni utilidad/valorización).'
-              : 'Consulta el inventario actual y los movimientos de inventario de tus sucursales asignadas.'}
+              ? 'Ventas, productos vendidos, caja e inventario de cada sucursal.'
+              : 'Inventario actual y movimientos de inventario de tu sucursal.'}
           </p>
         </div>
 
@@ -535,31 +555,26 @@ export function ReportsPreviewScreen({
             disabled={loadingBranches || loadingReport || selectedBranchId === null}
           >
             <RefreshIcon />
-            <span>{loadingReport ? 'Consultando...' : 'Actualizar reporte'}</span>
+            <span>{loadingReport ? 'Consultando…' : 'Actualizar'}</span>
           </button>
         </div>
       </div>
 
       <FeedbackBanner kind="error" message={reportError} onDismiss={() => setReportError(null)} />
 
-      {!isAdmin && (
-        <FeedbackBanner
-          kind="info"
-          message="Permisos provisionales del Sprint 06: como cajera puedes consultar el inventario actual y los movimientos de inventario de tus sucursales asignadas (excluyendo productos inactivos). Los reportes financieros de toda la sucursal (ventas, productos vendidos y caja) requieren rol de administrador; tus propias sesiones siguen disponibles en «Movimientos y cierres»."
-        />
-      )}
 
       {loadingBranches ? (
         <div className="mj-card mj-empty-state">
-          <div className="mj-spinner" role="status" aria-label="Cargando sucursales autorizadas" />
-          <p style={{ marginTop: 10 }}>Verificando tus sucursales asignadas...</p>
+          <div className="mj-spinner" role="status" aria-label="Cargando sucursales" />
+          <p style={{ marginTop: 10 }}>Cargando tus sucursales…</p>
         </div>
       ) : branches.length === 0 ? (
         <div className="mj-card mj-empty-state">
-          <h3>Sin sucursales asignadas para consultar reportes</h3>
+          <h3>No tienes sucursales asignadas</h3>
           <p>
-            El contrato del Sprint 06 exige asignación activa a la sucursal consultada (incluso para
-            administradores). Sin sucursales asignadas el servidor rechaza las consultas con 403.
+            {isAdmin
+              ? 'Asígnate al menos una sucursal para ver sus reportes.'
+              : 'Pide a administración que te asigne una sucursal.'}
           </p>
           {isAdmin && (
             <button
@@ -573,7 +588,7 @@ export function ReportsPreviewScreen({
         </div>
       ) : (
         <>
-          {/* BARRA PRINCIPAL DE SUCURSAL, PERÍODO UTC Y PAGINACIÓN */}
+          {/* SUCURSAL, PERÍODO Y FILAS POR PÁGINA */}
           <div className="mj-card" style={{ marginBottom: 16 }}>
             <div className="mj-toolbar" style={{ marginBottom: 12 }}>
               <div className="mj-field" style={{ display: branches.length === 1 ? 'none' : undefined, flex: '1 1 210px' }}>
@@ -599,12 +614,15 @@ export function ReportsPreviewScreen({
                 <>
                   <div className="mj-field" style={{ minWidth: 160 }}>
                     <label className="mj-label" htmlFor="rep-date-from">
-                      Desde (fecha local)
+                      Desde
                     </label>
                     <input
                       id="rep-date-from"
                       type="date"
-                      className="mj-input"
+                      className={`mj-input ${periodError ? 'has-error' : ''}`}
+                      max={dateTo && dateTo < today ? dateTo : today}
+                      aria-invalid={Boolean(periodError)}
+                      aria-describedby={periodError ? 'rep-period-error' : undefined}
                       value={dateFrom}
                       onChange={(e) => {
                         setDateFrom(e.target.value);
@@ -615,12 +633,16 @@ export function ReportsPreviewScreen({
 
                   <div className="mj-field" style={{ minWidth: 160 }}>
                     <label className="mj-label" htmlFor="rep-date-to">
-                      Hasta (fecha local, máx. 366 días)
+                      Hasta
                     </label>
                     <input
                       id="rep-date-to"
                       type="date"
-                      className="mj-input"
+                      className={`mj-input ${periodError ? 'has-error' : ''}`}
+                      min={dateFrom || undefined}
+                      max={today}
+                      aria-invalid={Boolean(periodError)}
+                      aria-describedby={periodError ? 'rep-period-error' : undefined}
                       value={dateTo}
                       onChange={(e) => {
                         setDateTo(e.target.value);
@@ -639,8 +661,7 @@ export function ReportsPreviewScreen({
                     color: 'var(--mj-ink-secondary)',
                   }}
                 >
-                  <strong>Consulta de inventario actual (sin rango de fechas):</strong> muestra el
-                  estado vigente en <strong>{activeBranch?.name}</strong> sin valorización.
+                  Stock de hoy en <strong>{activeBranch?.name}</strong>.
                 </div>
               )}
 
@@ -665,10 +686,9 @@ export function ReportsPreviewScreen({
               </div>
             </div>
 
-            {isPeriodTab && (
-              <div role="note" aria-label="Horario del filtro">
-                Las fechas del reporte usan <strong>{serverTimezone}</strong> (America/La_Paz).
-                Los registros se almacenan en UTC y se muestran en la hora comercial.
+            {isPeriodTab && periodError && (
+              <div id="rep-period-error" className="mj-field-error" role="alert">
+                {periodError}
               </div>
             )}
           </div>
@@ -678,46 +698,44 @@ export function ReportsPreviewScreen({
             <div
               className="mj-subtabs"
               role="tablist"
-              aria-label="Secciones de reportes por sucursal"
+              aria-label="Tipo de reporte"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'sales'}
-                disabled={!isAdmin}
-                className={`mj-subtab-btn ${activeTab === 'sales' ? 'is-active' : ''}`}
-                onClick={() => handleSelectTab('sales')}
-                title={!isAdmin ? 'Disponible solo para administradores asignados' : undefined}
-              >
-                {isAdmin ? <ChartBarIcon size={16} /> : <LockIcon size={15} />}
-                <span>Ventas por fecha y caja</span>
-              </button>
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'sales'}
+                    className={`mj-subtab-btn ${activeTab === 'sales' ? 'is-active' : ''}`}
+                    onClick={() => handleSelectTab('sales')}
+                  >
+                    <ChartBarIcon size={16} />
+                    <span>Ventas</span>
+                  </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'products'}
-                disabled={!isAdmin}
-                className={`mj-subtab-btn ${activeTab === 'products' ? 'is-active' : ''}`}
-                onClick={() => handleSelectTab('products')}
-                title={!isAdmin ? 'Disponible solo para administradores asignados' : undefined}
-              >
-                {isAdmin ? <PackageIcon size={16} /> : <LockIcon size={15} />}
-                <span>Productos vendidos (SKU)</span>
-              </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'products'}
+                    className={`mj-subtab-btn ${activeTab === 'products' ? 'is-active' : ''}`}
+                    onClick={() => handleSelectTab('products')}
+                  >
+                    <PackageIcon size={16} />
+                    <span>Productos vendidos</span>
+                  </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'cash'}
-                disabled={!isAdmin}
-                className={`mj-subtab-btn ${activeTab === 'cash' ? 'is-active' : ''}`}
-                onClick={() => handleSelectTab('cash')}
-                title={!isAdmin ? 'Disponible solo para administradores asignados' : undefined}
-              >
-                {isAdmin ? <CashIcon size={16} /> : <LockIcon size={15} />}
-                <span>Movimientos y cierres de caja</span>
-              </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'cash'}
+                    className={`mj-subtab-btn ${activeTab === 'cash' ? 'is-active' : ''}`}
+                    onClick={() => handleSelectTab('cash')}
+                  >
+                    <CashIcon size={16} />
+                    <span>Caja</span>
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -750,7 +768,7 @@ export function ReportsPreviewScreen({
                 <div className="mj-toolbar" style={{ marginBottom: 16 }}>
                   <div className="mj-field" style={{ minWidth: 180 }}>
                     <label className="mj-label" htmlFor="rep-register-filter">
-                      Filtrar por caja
+                      Caja
                     </label>
                     <select
                       id="rep-register-filter"
@@ -761,10 +779,10 @@ export function ReportsPreviewScreen({
                         setPage(1);
                       }}
                     >
-                      <option value="">Todas las cajas de la sucursal</option>
+                      <option value="">Todas las cajas</option>
                       {branchRegisters.map((r) => (
                         <option key={r.id} value={r.id}>
-                          {r.name} (#{r.id})
+                          {r.name}
                         </option>
                       ))}
                     </select>
@@ -772,7 +790,7 @@ export function ReportsPreviewScreen({
 
                   <div className="mj-field" style={{ minWidth: 200 }}>
                     <label className="mj-label" htmlFor="rep-cashier-filter">
-                      Filtrar por responsable de sesión
+                      Cajera
                     </label>
                     <select
                       id="rep-cashier-filter"
@@ -786,7 +804,7 @@ export function ReportsPreviewScreen({
                       <option value="">Todas las personas</option>
                       {adminUsers.map((u) => (
                         <option key={u.id} value={u.id}>
-                          {u.name} ({u.role === 'admin' ? 'Admin' : 'Cajera'})
+                          {u.name}
                         </option>
                       ))}
                     </select>
@@ -795,7 +813,7 @@ export function ReportsPreviewScreen({
                   {activeTab === 'cash' && (
                     <div className="mj-field" style={{ minWidth: 210 }}>
                       <label className="mj-label" htmlFor="rep-cash-type-filter">
-                        Tipo de evento (filtra tabla, no resumen)
+                        Tipo de evento
                       </label>
                       <select
                         id="rep-cash-type-filter"
@@ -807,11 +825,11 @@ export function ReportsPreviewScreen({
                         }}
                       >
                         <option value="">Todos los eventos</option>
-                        <option value="opening">Aperturas (opening)</option>
-                        <option value="cash_sale">Ventas en efectivo (cash_sale)</option>
-                        <option value="in">Ingresos (in)</option>
-                        <option value="out">Egresos (out)</option>
-                        <option value="closing">Cierres físicos (closing)</option>
+                        <option value="opening">Aperturas</option>
+                        <option value="cash_sale">Ventas en efectivo</option>
+                        <option value="in">Ingresos</option>
+                        <option value="out">Egresos</option>
+                        <option value="closing">Cierres</option>
                       </select>
                     </div>
                   )}
@@ -826,7 +844,7 @@ export function ReportsPreviewScreen({
               >
                 <div className="mj-field" style={{ minWidth: 200 }}>
                   <label className="mj-label" htmlFor="rep-inv-mode-filter">
-                    Modalidad de stock
+                    Control de stock
                   </label>
                   <select
                     id="rep-inv-mode-filter"
@@ -837,7 +855,7 @@ export function ReportsPreviewScreen({
                       setPage(1);
                     }}
                   >
-                    <option value="all">Todas las modalidades</option>
+                    <option value="all">Todos</option>
                     <option value="controlled">Controlado</option>
                     <option value="unlimited">Ilimitado</option>
                     <option value="unconfigured">Sin configurar</option>
@@ -852,7 +870,8 @@ export function ReportsPreviewScreen({
                     id="rep-inv-search"
                     type="text"
                     className="mj-input"
-                    placeholder="Ej. DEMO-001 o Peluche..."
+                    placeholder="SKU o nombre del producto"
+                    maxLength={255}
                     value={inventorySearchInput}
                     onChange={(e) => setInventorySearchInput(e.target.value)}
                   />
@@ -902,10 +921,10 @@ export function ReportsPreviewScreen({
                   >
                     <option value="">Todos los tipos</option>
                     <option value="initial">Configuración inicial</option>
-                    <option value="mode_change">Cambio de modalidad</option>
+                    <option value="mode_change">Cambio de control</option>
                     <option value="entry">Entrada</option>
                     <option value="adjustment">Ajuste</option>
-                    <option value="count">Conteo físico</option>
+                    <option value="count">Conteo</option>
                     <option value="sale">Venta</option>
                   </select>
                 </div>
@@ -913,7 +932,7 @@ export function ReportsPreviewScreen({
                 {isAdmin && adminUsers.length > 0 ? (
                   <div className="mj-field" style={{ minWidth: 200 }}>
                     <label className="mj-label" htmlFor="rep-mov-user-filter">
-                      Filtrar por responsable
+                      Responsable
                     </label>
                     <select
                       id="rep-mov-user-filter"
@@ -927,50 +946,12 @@ export function ReportsPreviewScreen({
                       <option value="">Todas las personas</option>
                       {adminUsers.map((u) => (
                         <option key={u.id} value={u.id}>
-                          {u.name} (#{u.id})
+                          {u.name}
                         </option>
                       ))}
                     </select>
                   </div>
-                ) : (
-                  <div className="mj-field" style={{ width: 170 }}>
-                    <label className="mj-label" htmlFor="rep-mov-user-filter">
-                      ID usuario (opcional)
-                    </label>
-                    <input
-                      id="rep-mov-user-filter"
-                      type="number"
-                      min={1}
-                      step={1}
-                      className="mj-input"
-                      placeholder="Todos"
-                      value={movementUserIdFilter}
-                      onChange={(e) => {
-                        setMovementUserIdFilter(e.target.value);
-                        setPage(1);
-                      }}
-                    />
-                  </div>
-                )}
-
-                <div className="mj-field" style={{ width: 180 }}>
-                  <label className="mj-label" htmlFor="rep-mov-product-filter">
-                    ID producto (opcional)
-                  </label>
-                  <input
-                    id="rep-mov-product-filter"
-                    type="number"
-                    min={1}
-                    step={1}
-                    className="mj-input"
-                    placeholder="Todos"
-                    value={movementProductIdFilter}
-                    onChange={(e) => {
-                      setMovementProductIdFilter(e.target.value);
-                      setPage(1);
-                    }}
-                  />
-                </div>
+                ) : null}
               </div>
             )}
 
@@ -978,7 +959,7 @@ export function ReportsPreviewScreen({
             {loadingReport ? (
               <div className="mj-empty-state" style={{ padding: '28px 16px' }}>
                 <div className="mj-spinner" role="status" aria-label="Consultando reporte" />
-                <p style={{ marginTop: 10 }}>Consultando datos del servidor...</p>
+                <p style={{ marginTop: 10 }}>Consultando…</p>
               </div>
             ) : (
               <>
@@ -988,12 +969,12 @@ export function ReportsPreviewScreen({
                     <div className="mj-stats-grid" style={{ marginBottom: 16 }}>
                       <div className="mj-stat-card">
                         <div>
-                          <div className="mj-stat-label">Ventas en el período filtrado</div>
+                          <div className="mj-stat-label">Ventas en el período</div>
                           <div className="mj-stat-value" style={{ fontSize: 23 }}>
                             {salesReport.summary.sales_count}
                           </div>
                           <div className="mj-stat-note">
-                            Total de operaciones ({salesReport.from} a {salesReport.to} America/La_Paz)
+                            Del {formatServerDate(salesReport.from)} al {formatServerDate(salesReport.to)}
                           </div>
                         </div>
                         <div className="mj-stat-icon">
@@ -1008,10 +989,10 @@ export function ReportsPreviewScreen({
                             {formatCentsToBolivianos(salesReport.summary.total_cents)}
                           </div>
                           <div className="mj-stat-note">
-                            Cubre todo el período y filtros (nombres actuales de caja y persona)
+                            Con los filtros elegidos
                           </div>
                         </div>
-                        <div className="mj-stat-icon is-teal">
+                        <div className="mj-stat-icon">
                           <CashIcon />
                         </div>
                       </div>
@@ -1021,19 +1002,18 @@ export function ReportsPreviewScreen({
                       <div className="mj-empty-state">
                         <h3>Sin ventas registradas en este período</h3>
                         <p>
-                          No existen ventas para {activeBranch?.name} con los filtros y fechas locales
-                          indicados.
+                          No hay ventas en {activeBranch?.name} con estos filtros.
                         </p>
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table">
+                        <table className="mj-table mj-stack-table">
                           <thead>
                             <tr>
-                              <th>Fecha (America/La_Paz)</th>
+                              <th>Fecha</th>
                               <th>Caja</th>
-                              <th>Cajera responsable</th>
-                              <th>Cantidad de ventas</th>
+                              <th>Cajera</th>
+                              <th>Ventas</th>
                               <th>Total vendido</th>
                             </tr>
                           </thead>
@@ -1042,21 +1022,15 @@ export function ReportsPreviewScreen({
                               <tr
                                 key={`${row.sale_date}-${row.register_id}-${row.cashier_id}`}
                               >
-                                <td style={{ fontWeight: 700 }}>{row.sale_date}</td>
-                                <td>
-                                  <strong>{row.register_name}</strong>{' '}
-                                  <span style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                                    (#{row.register_id})
-                                  </span>
+                                <td className="is-stack-title" style={{ fontWeight: 700 }}>
+                                  {formatServerDate(row.sale_date)}
                                 </td>
-                                <td>
-                                  {row.cashier_name}{' '}
-                                  <span style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                                    (#{row.cashier_id})
-                                  </span>
+                                <td data-label="Caja">
+                                  <strong>{row.register_name}</strong>
                                 </td>
-                                <td>{row.sales_count}</td>
-                                <td style={{ fontWeight: 800 }}>
+                                <td data-label="Cajera">{row.cashier_name}</td>
+                                <td data-label="Ventas">{row.sales_count}</td>
+                                <td data-label="Total vendido" style={{ fontWeight: 800 }}>
                                   {formatCentsToBolivianos(row.total_cents)}
                                 </td>
                               </tr>
@@ -1081,7 +1055,7 @@ export function ReportsPreviewScreen({
                             {productsReport.summary.units} u.
                           </div>
                           <div className="mj-stat-note">
-                            Suma de unidades históricas en líneas de venta
+                            En el período elegido
                           </div>
                         </div>
                         <div className="mj-stat-icon">
@@ -1091,16 +1065,15 @@ export function ReportsPreviewScreen({
 
                       <div className="mj-stat-card">
                         <div>
-                          <div className="mj-stat-label">Importe histórico de líneas</div>
+                          <div className="mj-stat-label">Importe vendido</div>
                           <div className="mj-stat-value" style={{ fontSize: 23 }}>
                             {formatCentsToBolivianos(productsReport.summary.total_cents)}
                           </div>
                           <div className="mj-stat-note">
-                            Subtotales guardados al vender (sin recalcular precios actuales ni
-                            utilidad)
+                            Con los precios del momento de la venta
                           </div>
                         </div>
-                        <div className="mj-stat-icon is-teal">
+                        <div className="mj-stat-icon">
                           <CashIcon />
                         </div>
                       </div>
@@ -1110,32 +1083,33 @@ export function ReportsPreviewScreen({
                       <div className="mj-empty-state">
                         <h3>Sin productos vendidos en este período</h3>
                         <p>
-                          No se registraron líneas de venta en {activeBranch?.name} para el rango
-                          seleccionado.
+                          No hay productos vendidos en {activeBranch?.name} en estas fechas.
                         </p>
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table">
+                        <table className="mj-table mj-stack-table">
                           <thead>
                             <tr>
-                              <th>SKU histórico</th>
-                              <th>Productos distintos bajo este SKU</th>
+                              <th>SKU</th>
+                              <th>Productos con este SKU</th>
                               <th>Unidades vendidas</th>
-                              <th>Subtotal histórico</th>
+                              <th>Importe</th>
                             </tr>
                           </thead>
                           <tbody>
                             {productsReport.details.data.map((row) => (
                               <tr key={row.sku}>
-                                <td>
-                                  <span className="mj-sku-pill" style={{ whiteSpace: 'pre' }}>
+                                <td className="is-stack-title">
+                                  <span className="mj-sku-pill" title={row.sku}>
                                     {row.sku}
                                   </span>
                                 </td>
-                                <td>{row.product_count}</td>
-                                <td style={{ fontWeight: 700 }}>{row.units} u.</td>
-                                <td style={{ fontWeight: 800 }}>
+                                <td data-label="Productos con este SKU">{row.product_count}</td>
+                                <td data-label="Unidades vendidas" style={{ fontWeight: 700 }}>
+                                  {row.units} u.
+                                </td>
+                                <td data-label="Importe" style={{ fontWeight: 800 }}>
                                   {formatCentsToBolivianos(row.total_cents)}
                                 </td>
                               </tr>
@@ -1152,20 +1126,8 @@ export function ReportsPreviewScreen({
                 {/* 3) MOVIMIENTOS Y CIERRES DE CAJA */}
                 {activeTab === 'cash' && isAdmin && cashReport && (
                   <div>
-                    <p
-                      style={{
-                        fontSize: 12.5,
-                        color: 'var(--mj-ink-secondary)',
-                        marginTop: 0,
-                        marginBottom: 12,
-                      }}
-                    >
-                      <strong>Regla del contrato:</strong> cada evento se incluye por su propia
-                      fecha local aunque la sesión abarque otros días. Los conteos de cierre son
-                      arqueos físicos (no ingresos adicionales), por lo que{' '}
-                      <strong>no se suman los eventos para fabricar un saldo del período</strong>.
-                      Cuando existen registros históricos con <code>null</code>, las sumas conocidas
-                      son parciales.
+                    <p className="mj-report-note">
+                      Los cierres son conteos del efectivo, no se suman a los ingresos.
                     </p>
 
                     <div className="mj-stats-grid" style={{ marginBottom: 16 }}>
@@ -1175,7 +1137,7 @@ export function ReportsPreviewScreen({
                           ['cash_sale', 'Ventas en efectivo', cashReport.summary.cash_sale],
                           ['in', 'Ingresos manuales', cashReport.summary.in],
                           ['out', 'Egresos manuales', cashReport.summary.out],
-                          ['closing', 'Conteos físicos en cierres', cashReport.summary.closing],
+                          ['closing', 'Efectivo contado en cierres', cashReport.summary.closing],
                         ] as const
                       ).map(([key, label, bucket]) => {
                         const info = summarizeCashBucket(bucket);
@@ -1215,19 +1177,18 @@ export function ReportsPreviewScreen({
                       <div className="mj-empty-state">
                         <h3>Sin eventos de caja en este período</h3>
                         <p>
-                          No se registraron aperturas, ventas en efectivo, ingresos, egresos ni
-                          cierres con los filtros seleccionados.
+                          No hay movimientos de caja con estos filtros.
                         </p>
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table">
+                        <table className="mj-table mj-stack-table">
                           <thead>
                             <tr>
-                              <th>Evento / Fecha (America/La_Paz)</th>
-                              <th>Sesión y Caja</th>
-                              <th>Cajera / Actor</th>
-                              <th>Importe o Conteo</th>
+                              <th>Evento</th>
+                              <th>Caja</th>
+                              <th>Persona</th>
+                              <th>Importe</th>
                               <th>Efectivo esperado</th>
                               <th>Diferencia</th>
                               <th>Motivo</th>
@@ -1236,18 +1197,8 @@ export function ReportsPreviewScreen({
                           <tbody>
                             {cashReport.events.data.map((ev) => (
                               <tr key={`${ev.event_type}-${ev.event_id}-${ev.session_id}`}>
-                                <td>
-                                  <span
-                                    className={`mj-badge ${
-                                      ev.event_type === 'closing'
-                                        ? 'mj-badge-purple'
-                                        : ev.event_type === 'out'
-                                          ? 'mj-badge-pink'
-                                          : ev.event_type === 'in' || ev.event_type === 'cash_sale'
-                                            ? 'mj-badge-teal'
-                                            : 'mj-badge-gold'
-                                    }`}
-                                  >
+                                <td className="is-stack-title">
+                                  <span className={`mj-badge ${CASH_EVENT_BADGE[ev.event_type]}`}>
                                     {CASH_EVENT_LABELS[ev.event_type]}
                                   </span>
                                   <div
@@ -1257,16 +1208,13 @@ export function ReportsPreviewScreen({
                                       marginTop: 3,
                                     }}
                                   >
-                                    {formatLaPazTimestamp(ev.occurred_at)}
+                                    {formatServerDateTime(ev.occurred_at)}
                                   </div>
                                 </td>
-                                <td style={{ fontSize: 13 }}>
+                                <td data-label="Caja" style={{ fontSize: 13 }}>
                                   <strong>{ev.register_name}</strong>
-                                  <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                                    Sesión #{ev.session_id} · Evento #{ev.event_id}
-                                  </div>
                                 </td>
-                                <td style={{ fontSize: 13 }}>
+                                <td data-label="Persona" style={{ fontSize: 13 }}>
                                   <div>{ev.actor_name}</div>
                                   {ev.actor_id !== ev.cashier_id && (
                                     <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)' }}>
@@ -1274,15 +1222,21 @@ export function ReportsPreviewScreen({
                                     </div>
                                   )}
                                 </td>
-                                <td style={{ fontWeight: 700 }}>
+                                <td data-label="Importe" style={{ fontWeight: 700 }}>
                                   {formatNullableCents(ev.amount_cents, 'No disponible')}
                                 </td>
-                                <td style={{ fontWeight: 700 }}>
+                                <td
+                                  data-label="Efectivo esperado"
+                                  className={ev.event_type !== 'closing' ? 'is-stack-hide' : undefined}
+                                  style={{ fontWeight: 700 }}
+                                >
                                   {ev.event_type === 'closing'
                                     ? formatNullableCents(ev.expected_cents, 'No disponible')
                                     : '—'}
                                 </td>
                                 <td
+                                  data-label="Diferencia"
+                                  className={ev.event_type !== 'closing' ? 'is-stack-hide' : undefined}
                                   style={{
                                     fontWeight: 800,
                                     color:
@@ -1291,7 +1245,7 @@ export function ReportsPreviewScreen({
                                         : ev.difference_cents < 0
                                           ? 'var(--mj-red)'
                                           : ev.difference_cents > 0
-                                            ? 'var(--mj-teal-ink)'
+                                            ? 'var(--cb-success-ink)'
                                             : 'var(--mj-ink)',
                                   }}
                                 >
@@ -1299,7 +1253,13 @@ export function ReportsPreviewScreen({
                                     ? formatNullableCents(ev.difference_cents, 'No disponible')
                                     : '—'}
                                 </td>
-                                <td style={{ fontSize: 12.5 }}>{ev.reason ?? '—'}</td>
+                                <td
+                                  data-label="Motivo"
+                                  className={ev.reason ? undefined : 'is-stack-hide'}
+                                  style={{ fontSize: 12.5 }}
+                                >
+                                  {ev.reason ?? '—'}
+                                </td>
                               </tr>
                             ))}
                           </tbody>
@@ -1318,56 +1278,48 @@ export function ReportsPreviewScreen({
                       <div className="mj-empty-state">
                         <h3>Sin productos para los filtros seleccionados</h3>
                         <p>
-                          No se encontraron registros de inventario actual en {activeBranch?.name}.
+                          No hay productos en {activeBranch?.name} con estos filtros.
                         </p>
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table">
+                        <table className="mj-table mj-stack-table">
                           <thead>
                             <tr>
-                              <th>SKU</th>
                               <th>Producto</th>
-                              {isAdmin && <th>Estado catálogo</th>}
-                              <th>Modalidad</th>
-                              <th>Disponibilidad actual</th>
+                              <th>SKU</th>
+                              {isAdmin && <th>Estado</th>}
+                              <th>Stock</th>
                             </tr>
                           </thead>
                           <tbody>
                             {inventoryReport.data.map((item) => (
                               <tr key={item.product_id}>
-                                <td>
-                                  <span className="mj-sku-pill" style={{ whiteSpace: 'pre' }}>
+                                <td className="is-stack-title" style={{ fontWeight: 700 }}>
+                                  {item.name}
+                                </td>
+                                <td data-label="SKU">
+                                  <span className="mj-sku-pill" title={item.sku}>
                                     {item.sku}
                                   </span>
                                 </td>
-                                <td style={{ fontWeight: 700 }}>{item.name}</td>
                                 {isAdmin && (
-                                  <td>
+                                  <td data-label="Estado">
                                     <span
                                       className={`mj-badge ${
-                                        item.active ? 'mj-badge-teal' : 'mj-badge-gray'
+                                        item.active ? 'mj-badge-success' : 'mj-badge-neutral'
                                       }`}
                                     >
+                                      <span
+                                        className={`mj-dot ${item.active ? '' : 'is-hollow'}`}
+                                        aria-hidden="true"
+                                      />
                                       {item.active ? 'Activo' : 'Inactivo'}
                                     </span>
                                   </td>
                                 )}
-                                <td>
-                                  {!item.configured ? (
-                                    <span className="mj-badge mj-badge-gray">Sin configurar</span>
-                                  ) : item.mode === 'unlimited' ? (
-                                    <span className="mj-badge mj-badge-teal">∞ Ilimitado</span>
-                                  ) : (
-                                    <span className="mj-badge mj-badge-purple">● Controlado</span>
-                                  )}
-                                </td>
-                                <td style={{ fontWeight: 800 }}>
-                                  {!item.configured
-                                    ? 'Sin configurar'
-                                    : item.mode === 'unlimited'
-                                      ? 'Ilimitado'
-                                      : `${item.units ?? 0} unidades`}
+                                <td data-label="Stock">
+                                  <InventoryStockBadge stock={item} />
                                 </td>
                               </tr>
                             ))}
@@ -1383,39 +1335,24 @@ export function ReportsPreviewScreen({
                 {/* 5) MOVIMIENTOS DE INVENTARIO EN EL PERÍODO */}
                 {activeTab === 'inventory-movements' && movementsReport && (
                   <div>
-                    <p
-                      style={{
-                        fontSize: 12.5,
-                        color: 'var(--mj-ink-secondary)',
-                        marginTop: 0,
-                        marginBottom: 12,
-                      }}
-                    >
-                      Trazabilidad histórica desde la implementación del módulo de movimientos (no
-                      reconstruye cambios previos). En ventas sobre stock <code>Ilimitado</code> se
-                      registran las unidades vendidas mientras las existencias anterior y posterior
-                      permanecen sin saldo numérico ficticio.
-                    </p>
-
                     {movementsReport.movements.data.length === 0 ? (
                       <div className="mj-empty-state">
                         <h3>Sin movimientos de inventario en este período</h3>
                         <p>
-                          No existen movimientos registrados en {activeBranch?.name} para los
-                          filtros y fechas locales indicados.
+                          No hay movimientos en {activeBranch?.name} con estos filtros.
                         </p>
                       </div>
                     ) : (
                       <div className="mj-table-wrap">
-                        <table className="mj-table">
+                        <table className="mj-table mj-stack-table">
                           <thead>
                             <tr>
-                              <th>Fecha (America/La_Paz)</th>
-                              <th>SKU / Producto</th>
-                              <th>Tipo y Venta</th>
-                              <th>Variación / Unidades</th>
-                              <th>Antes → Después</th>
-                              <th>Responsable y Motivo</th>
+                              <th>Producto</th>
+                              <th>Fecha</th>
+                              <th>Tipo</th>
+                              <th>Cantidad</th>
+                              <th>Stock</th>
+                              <th>Responsable</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1438,58 +1375,50 @@ export function ReportsPreviewScreen({
 
                               return (
                                 <tr key={mv.id}>
-                                  <td style={{ fontSize: 12.5 }}>
-                                    {formatLaPazTimestamp(mv.created_at)}
-                                    <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)' }}>
-                                      Mov. #{mv.id}
-                                    </div>
-                                  </td>
-                                  <td>
-                                    <span className="mj-sku-pill" style={{ whiteSpace: 'pre' }}>
-                                      {mv.sku}
-                                    </span>
-                                    <div style={{ fontWeight: 700, marginTop: 3 }}>
-                                      {mv.product_name}{' '}
-                                      <span
-                                        style={{
-                                          fontWeight: 500,
-                                          fontSize: 11.5,
-                                          color: 'var(--mj-ink-muted)',
-                                        }}
-                                      >
-                                        (#{mv.product_id})
+                                  <td className="is-stack-title">
+                                    <div>
+                                      <div style={{ fontWeight: 700 }}>{mv.product_name}</div>
+                                      <span className="mj-sku-pill" title={mv.sku}>
+                                        {mv.sku}
                                       </span>
                                     </div>
                                   </td>
-                                  <td>
-                                    <span className="mj-badge mj-badge-purple">
-                                      {INVENTORY_MOVEMENT_LABELS[mv.type]}
-                                    </span>
-                                    {mv.sale_id !== null && (
-                                      <div style={{ marginTop: 4 }}>
-                                        <span className="mj-badge mj-badge-teal">
+                                  <td data-label="Fecha" style={{ fontSize: 12.5 }}>
+                                    {formatServerDateTime(mv.created_at)}
+                                  </td>
+                                  <td data-label="Tipo">
+                                    <div className="mj-chip-list">
+                                      <span className={`mj-badge ${MOVEMENT_BADGE[mv.type]}`}>
+                                        {INVENTORY_MOVEMENT_LABELS[mv.type]}
+                                      </span>
+                                      {mv.sale_id !== null && (
+                                        <span className="mj-badge mj-badge-neutral">
                                           Venta #{mv.sale_id}
                                         </span>
-                                      </div>
-                                    )}
+                                      )}
+                                    </div>
                                   </td>
-                                  <td style={{ fontWeight: 800 }}>{qtyText}</td>
-                                  <td style={{ fontSize: 12.5 }}>
+                                  <td data-label="Cantidad" style={{ fontWeight: 800 }}>
+                                    {qtyText}
+                                  </td>
+                                  <td data-label="Stock" style={{ fontSize: 12.5 }}>
                                     <div>
                                       {beforeText} → <strong>{afterText}</strong>
                                     </div>
-                                    <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)' }}>
-                                      {formatModeLabel(mv.mode_before)} →{' '}
-                                      {formatModeLabel(mv.mode_after)}
-                                    </div>
+                                    {mv.mode_before !== mv.mode_after && (
+                                      <div style={{ fontSize: 11.5, color: 'var(--mj-ink-muted)' }}>
+                                        {formatModeLabel(mv.mode_before)} → {formatModeLabel(mv.mode_after)}
+                                      </div>
+                                    )}
                                   </td>
-                                  <td style={{ fontSize: 12.5 }}>
-                                    <strong>{mv.user_name}</strong>{' '}
-                                    <span style={{ color: 'var(--mj-ink-muted)' }}>
-                                      (#{mv.user_id})
-                                    </span>
-                                    <div style={{ color: 'var(--mj-ink-secondary)', marginTop: 2 }}>
-                                      {mv.reason}
+                                  <td data-label="Responsable" style={{ fontSize: 12.5 }}>
+                                    <div>
+                                      <strong>{mv.user_name}</strong>
+                                      {mv.reason && (
+                                        <div style={{ color: 'var(--mj-ink-secondary)', marginTop: 2 }}>
+                                          {mv.reason}
+                                        </div>
+                                      )}
                                     </div>
                                   </td>
                                 </tr>

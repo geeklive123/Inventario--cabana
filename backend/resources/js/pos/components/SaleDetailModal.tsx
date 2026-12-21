@@ -1,27 +1,45 @@
-import type { SaleDetailResponse } from '../types/api';
+import { useDialog } from '../hooks/useDialog';
+import type { ProductPresentation, SaleDetailLine, SaleDetailResponse } from '../types/api';
+import { formatServerDateTime } from '../utils/datetime';
 import { formatCentsToBolivianos, formatNullableCents } from '../utils/money';
+import { XIcon } from './CashierIcons';
 
 interface SaleDetailModalProps {
   sale: SaleDetailResponse | null;
   onClose: () => void;
 }
 
-function formatDateTime(value: string): string {
-  if (!value) return '—';
-  const normalized = value.includes('T') ? value : value.replace(' ', 'T');
-  const d = new Date(normalized);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('es-BO', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+/** Campos de presentación que el servidor devuelve en ventas nuevas; en ventas antiguas vienen null. */
+type LineWithPresentation = SaleDetailLine & {
+  presentation?: ProductPresentation | null;
+  presentation_quantity?: number | null;
+};
+
+/** "2 cajas de 24", "1 docena", "5 unidades"; null si la venta es antigua y no guardó la presentación. */
+export function describePresentation(line: LineWithPresentation): string | null {
+  const pres = line.presentation;
+  const qty = line.presentation_quantity;
+  if (!pres || !qty || !Number.isSafeInteger(qty) || qty < 1) return null;
+  if (pres === 'unit') return qty === 1 ? '1 unidad' : `${qty} unidades`;
+  if (pres === 'dozen') return qty === 1 ? '1 docena' : `${qty} docenas`;
+  const perBox = Math.round(line.units / qty);
+  const boxes = qty === 1 ? '1 caja' : `${qty} cajas`;
+  return perBox > 0 && perBox * qty === line.units ? `${boxes} de ${perBox}` : boxes;
+}
+
+function paymentLabel(method: string): string {
+  if (method === 'cash') return 'Efectivo';
+  if (method === 'qr') return 'QR';
+  return method;
 }
 
 export function SaleDetailModal({ sale, onClose }: SaleDetailModalProps) {
   if (!sale) return null;
+  return <SaleDetailDialog sale={sale} onClose={onClose} />;
+}
+
+function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose: () => void }) {
+  const boxRef = useDialog<HTMLDivElement>({ onClose });
 
   return (
     <div
@@ -29,49 +47,34 @@ export function SaleDetailModal({ sale, onClose }: SaleDetailModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-sale-detail-title"
+      onClick={onClose}
     >
-      <div className="mj-modal mj-modal-lg">
+      <div className="mj-modal mj-modal-lg" ref={boxRef} onClick={(e) => e.stopPropagation()}>
         <div className="mj-modal-header">
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span className="mj-badge mj-badge-purple">Venta #{sale.id}</span>
-              <span className="mj-badge mj-badge-neutral">
-                Sesión de caja #{sale.register_session_id}
-              </span>
-              <span className="mj-badge mj-badge-teal">
-                {sale.payment_method === 'cash' ? 'Efectivo' : sale.payment_method}
-              </span>
-            </div>
-            <h2
-              id="modal-sale-detail-title"
-              className="mj-modal-title"
-              style={{ marginTop: 8 }}
-            >
-              Detalle histórico de venta #{sale.id}
+            <h2 id="modal-sale-detail-title" className="mj-modal-title">
+              Venta #{sale.id}
             </h2>
-            <div style={{ fontSize: 12.5, color: 'var(--mj-ink-muted)' }}>
-              Registrada: {formatDateTime(sale.created_at)}
+            <div className="cb-sale-meta">
+              <span>{formatServerDateTime(sale.created_at)}</span>
+              <span className="mj-badge mj-badge-success">{paymentLabel(sale.payment_method)}</span>
+              <span>Sesión #{sale.register_session_id}</span>
             </div>
           </div>
 
           <button
             type="button"
-            className="mj-banner-close"
+            className="mj-banner-close cb-modal-close"
             onClick={onClose}
             aria-label="Cerrar detalle de venta"
           >
-            ✕
+            <XIcon size={18} />
           </button>
         </div>
 
-        <div className="mj-detail-grid">
-          <div
-            className="mj-detail-box"
-            style={{ background: 'var(--mj-purple-soft)', borderColor: 'var(--mj-purple-border)' }}
-          >
-            <div className="mj-detail-box-label" style={{ color: 'var(--mj-purple)' }}>
-              Total cobrado
-            </div>
+        <div className="mj-detail-grid cb-kpi-grid">
+          <div className="mj-detail-box cb-detail-box-strong">
+            <div className="mj-detail-box-label">Total cobrado</div>
             <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
               {formatCentsToBolivianos(sale.total_cents)}
             </div>
@@ -96,40 +99,44 @@ export function SaleDetailModal({ sale, onClose }: SaleDetailModalProps) {
           <table className="mj-table">
             <thead>
               <tr>
-                <th>SKU histórico</th>
+                <th>SKU</th>
                 <th>Producto</th>
-                <th>Unidades</th>
+                <th>Cantidad</th>
                 <th>Precio unitario</th>
                 <th style={{ textAlign: 'right' }}>Subtotal</th>
               </tr>
             </thead>
             <tbody>
-              {sale.lines.map((line, idx) => (
-                <tr key={`${line.product_id}-${idx}`}>
-                  <td>
-                    <span className="mj-sku-pill">{line.sku}</span>
-                  </td>
-                  <td style={{ fontWeight: 700 }}>{line.name}</td>
-                  <td>{line.units} u.</td>
-                  <td>{formatCentsToBolivianos(line.unit_price_cents)}</td>
-                  <td style={{ textAlign: 'right', fontWeight: 800 }}>
-                    {formatCentsToBolivianos(line.subtotal_cents)}
-                  </td>
-                </tr>
-              ))}
+              {sale.lines.map((line, idx) => {
+                const presentation = describePresentation(line as LineWithPresentation);
+                return (
+                  <tr key={`${line.product_id}-${idx}`}>
+                    <td>
+                      <span className="mj-sku-pill">{line.sku}</span>
+                    </td>
+                    <td style={{ fontWeight: 700 }}>{line.name}</td>
+                    <td>
+                      {presentation ? (
+                        <>
+                          <div style={{ fontWeight: 700 }}>{presentation}</div>
+                          <div className="cb-muted-sm">{line.units} u.</div>
+                        </>
+                      ) : (
+                        `${line.units} u.`
+                      )}
+                    </td>
+                    <td>{formatCentsToBolivianos(line.unit_price_cents)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 800 }}>
+                      {formatCentsToBolivianos(line.subtotal_cents)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
 
         <div className="mj-modal-footer">
-          <button
-            type="button"
-            className="mj-btn mj-btn-ghost"
-            disabled
-            title="La impresión física de tickets se habilitará en una etapa posterior"
-          >
-            Imprimir ticket (deshabilitado)
-          </button>
           <button type="button" className="mj-btn mj-btn-primary" onClick={onClose}>
             Cerrar
           </button>

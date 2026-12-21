@@ -27,6 +27,7 @@ import type {
   QrAttemptRecord,
 } from '../types/api';
 import { isLocalQrDesignPreviewEnabled } from '../utils/env';
+import { formatServerDateTime } from '../utils/datetime';
 import { formatCentsToBolivianos } from '../utils/money';
 
 interface AdminQrIncidentsScreenProps {
@@ -43,17 +44,65 @@ type LabQrScenario =
   | 'recovered'
   | 'review_paid';
 
+const STATUS_LABELS: Record<string, string> = {
+  prepared: 'Preparado',
+  generating: 'Generando QR',
+  pending: 'Esperando pago',
+  unknown: 'Estado incierto',
+  review: 'En revisión',
+  completed: 'Finalizado',
+  cancelled: 'Cancelado',
+};
+
+const EVENT_LABELS: Record<string, string> = {
+  created: 'Intento creado',
+  generation_claimed: 'Generación iniciada',
+  generation_result: 'QR generado',
+  generation_uncertain: 'Generación sin respuesta',
+  generated: 'QR generado',
+  bank_checked: 'Consulta al banco',
+  bank_check_failed: 'Consulta al banco fallida',
+  payment_observed: 'Pago detectado',
+  admin_retry: 'Reintento de administración',
+  cancelled: 'Cancelado',
+  completed: 'Venta registrada',
+};
+
+function statusLabel(status: string | null | undefined): string {
+  if (!status) return '—';
+  return STATUS_LABELS[status] ?? status;
+}
+
+function eventLabel(event: string): string {
+  return EVENT_LABELS[event] ?? event.replace(/_/g, ' ');
+}
+
 function statusBadge(status: string) {
   if (status === 'review') {
-    return <span className="mj-badge mj-badge-red">▲ En revisión</span>;
+    return (
+      <span className="mj-badge mj-badge-danger">
+        <span className="mj-dot" aria-hidden="true" />
+        En revisión
+      </span>
+    );
   }
   if (status === 'unknown') {
-    return <span className="mj-badge mj-badge-gold">● Estado incierto</span>;
+    return (
+      <span className="mj-badge mj-badge-warning">
+        <span className="mj-dot" aria-hidden="true" />
+        Estado incierto
+      </span>
+    );
   }
   if (status === 'completed') {
-    return <span className="mj-badge mj-badge-teal">✓ Finalizado</span>;
+    return (
+      <span className="mj-badge mj-badge-success">
+        <span className="mj-dot" aria-hidden="true" />
+        Finalizado
+      </span>
+    );
   }
-  return <span className="mj-badge mj-badge-neutral">{status}</span>;
+  return <span className="mj-badge mj-badge-neutral">{statusLabel(status)}</span>;
 }
 
 export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
@@ -181,13 +230,13 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
 
     const trimmed = retryReason.trim();
     if (trimmed === '') {
-      setDetailError('Ingresa el motivo obligatorio de resolución / reintento.');
+      setDetailError('Escribe el motivo del reintento.');
       return;
     }
 
     if (usingSimulatedIncidents) {
       setDetailError(
-        'Modo de vista previa simulada: no se ejecutan finalizaciones ni ventas ficticias.',
+        'Con datos de ejemplo no se registran ventas.',
       );
       return;
     }
@@ -202,11 +251,11 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
       setRetryReason('');
       if (res.status === 'completed' && res.sale_id !== null) {
         setSuccessMsg(
-          `Incidencia ${res.id} resuelta con evidencia bancaria previa: Venta #${res.sale_id} finalizada.`,
+          `Cobro resuelto: Venta #${res.sale_id} finalizada.`,
         );
       } else {
         setSuccessMsg(
-          `Reintento registrado para ${res.id}. Estado actual devuelto por el servidor: ${res.status}.`,
+          `Reintento registrado. Estado actual: ${statusLabel(res.status)}.`,
         );
       }
       if (selectedBranchId !== null) {
@@ -229,11 +278,9 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
     <div>
       <div className="mj-page-header">
         <div>
-          <div className="mj-page-eyebrow">Administración · Conciliación Bancaria</div>
-          <h1 className="mj-page-title">Incidencias de cobro QR</h1>
+          <h1 className="mj-page-title">Incidencias QR</h1>
           <p className="mj-page-subtitle">
-            Revisa intentos en estado de revisión o incertidumbre, verifica indicadores de evidencia
-            bancaria y reintenta la finalización únicamente cuando la evidencia ya esté validada.
+            Cobros QR que quedaron sin terminar. Revisa lo que reportó el banco antes de reintentar.
           </p>
         </div>
 
@@ -262,9 +309,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
             </span>
           </div>
           <div style={{ fontSize: 13, marginBottom: 10 }}>
-             El cobro QR permanece deshabilitado en el Punto de Venta normal hasta integrar la rama
-            de backend. Desde este laboratorio de pruebas puedes inspeccionar todos los estados
-            aprobados de la ventana de cobro QR y la vista de incidencias:
+            Revisa cómo se ven los estados del cobro QR con datos de ejemplo:
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
             <button
@@ -338,13 +383,13 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
       {loadingBranches ? (
         <div className="mj-card mj-empty-state">
           <div className="mj-spinner" style={{ margin: '0 auto 12px' }} />
-          <p>Consultando sucursales asignadas...</p>
+          <p>Cargando tus sucursales…</p>
         </div>
       ) : branches.length === 0 ? (
         <div className="mj-card mj-empty-state">
           <BranchIcon size={28} />
-          <h3>Sin sucursales asignadas para revisar incidencias QR</h3>
-          <p>Asígnate una sucursal en «Asignación de sucursales» para auditar sus intentos QR.</p>
+          <h3>No tienes sucursales asignadas</h3>
+          <p>Asígnate una sucursal desde «Usuarios» para revisar sus cobros QR.</p>
         </div>
       ) : (
         <>
@@ -373,10 +418,12 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
             <div className="mj-card" style={{ marginBottom: 0 }}>
               <div className="mj-card-header">
                 <h2 className="mj-card-title">
-                  Intentos que requieren atención ({total})
+                  {total === 0
+                    ? 'Cobros por revisar'
+                    : `${total} ${total === 1 ? 'cobro por revisar' : 'cobros por revisar'}`}
                   {usingSimulatedIncidents && (
-                    <span className="mj-badge mj-badge-gold" style={{ marginLeft: 8 }}>
-                      Simulación de prueba
+                    <span className="mj-badge mj-badge-warning" style={{ marginLeft: 8 }}>
+                      Datos de ejemplo
                     </span>
                   )}
                 </h2>
@@ -385,22 +432,22 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
               {loadingList ? (
                 <div className="mj-empty-state">
                   <div className="mj-spinner" style={{ margin: '0 auto 10px' }} />
-                  <p>Cargando incidencias QR...</p>
+                  <p>Cargando cobros…</p>
                 </div>
               ) : incidents.length === 0 ? (
                 <div className="mj-empty-state" style={{ padding: '28px 16px' }}>
                   <CheckCircleIcon size={28} />
-                  <h3>Sin incidencias QR pendientes</h3>
-                  <p>No existen intentos en estado de revisión o incertidumbre en esta sucursal.</p>
+                  <h3>Todo en orden</h3>
+                  <p>No hay cobros QR por revisar en esta sucursal.</p>
                 </div>
               ) : (
                 <div className="mj-table-wrap">
-                  <table className="mj-table mj-table-compact">
+                  <table className="mj-table mj-table-compact mj-stack-table">
                     <thead>
                       <tr>
-                        <th>Intento / Sesión</th>
+                        <th>Cobro</th>
                         <th>Estado</th>
-                        <th>Pago banco</th>
+                        <th>Pago en el banco</th>
                         <th style={{ textAlign: 'right' }}>Importe</th>
                         <th style={{ textAlign: 'right' }}>Acción</th>
                       </tr>
@@ -415,30 +462,36 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
                               isSelected ? { background: 'var(--cb-blue-soft)' } : undefined
                             }
                           >
-                            <td>
-                              <span className="mj-sku-pill">{item.public_id}</span>
-                              <div
-                                style={{
-                                  fontSize: 11,
-                                  color: 'var(--cb-text-secondary)',
-                                  marginTop: 2,
-                                }}
-                              >
-                                Sesión #{item.register_session_id}
-                                {item.issue_code ? ` · ${item.issue_code}` : ''}
+                            <td className="is-stack-title">
+                              <div>
+                                <span className="mj-sku-pill" title={item.public_id}>
+                                  {item.public_id}
+                                </span>
+                                {item.created_at && (
+                                  <div
+                                    style={{
+                                      fontSize: 12,
+                                      color: 'var(--cb-text-secondary)',
+                                      marginTop: 2,
+                                    }}
+                                  >
+                                    {formatServerDateTime(item.created_at)}
+                                  </div>
+                                )}
                               </div>
                             </td>
-                            <td>{statusBadge(item.status)}</td>
-                            <td>
+                            <td data-label="Estado">{statusBadge(item.status)}</td>
+                            <td data-label="Pago en el banco">
                               {item.bank_payment_confirmed ? (
-                                <span className="mj-badge mj-badge-teal">Confirmado</span>
+                                <span className="mj-badge mj-badge-success">Confirmado</span>
                               ) : item.bank_reported_paid ? (
-                                <span className="mj-badge mj-badge-gold">Reportado</span>
+                                <span className="mj-badge mj-badge-warning">Reportado</span>
                               ) : (
                                 <span className="mj-badge mj-badge-neutral">Sin confirmar</span>
                               )}
                             </td>
                             <td
+                              data-label="Importe"
                               style={{
                                 textAlign: 'right',
                                 fontWeight: 800,
@@ -447,7 +500,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
                             >
                               {formatCentsToBolivianos(item.total_cents)}
                             </td>
-                            <td style={{ textAlign: 'right' }}>
+                            <td className="is-stack-actions" style={{ textAlign: 'right' }}>
                               <button
                                 type="button"
                                 className="mj-btn mj-btn-secondary mj-btn-sm"
@@ -503,19 +556,18 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
               {!selectedDetail ? (
                 <div className="mj-empty-state" style={{ padding: '32px 16px' }}>
                   <QrCodeIcon size={28} />
-                  <h3>Selecciona una incidencia QR</h3>
-                  <p>
-                    Pulsa «Revisar» en cualquier intento para inspeccionar sus indicadores de
-                    evidencia bancaria, bitácora de eventos y opciones de resolución.
-                  </p>
+                  <h3>Elige un cobro</h3>
+                  <p>Pulsa «Revisar» para ver lo que reportó el banco y su historial.</p>
                 </div>
               ) : (
                 <div>
                   <div className="mj-card-header" style={{ marginBottom: 10 }}>
                     <div>
-                      <span className="mj-sku-pill">{selectedDetail.attempt.public_id}</span>
+                      <span className="mj-sku-pill" title={selectedDetail.attempt.public_id}>
+                        {selectedDetail.attempt.public_id}
+                      </span>
                       <h2 className="mj-card-title" style={{ marginTop: 4 }}>
-                        Importe bloqueado:{' '}
+                        Importe:{' '}
                         {formatCentsToBolivianos(selectedDetail.attempt.total_cents)}
                       </h2>
                     </div>
@@ -563,7 +615,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
                     <div className="mj-qr-rule-note" style={{ marginBottom: 12 }}>
                       <CheckCircleIcon size={17} />
                       <span>
-                        Venta asociada registrada: <strong>Venta #{selectedDetail.sale_id}</strong>
+                        Venta registrada: <strong>Venta #{selectedDetail.sale_id}</strong>
                       </span>
                     </div>
                   )}
@@ -571,25 +623,34 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
                   {/* BITÁCORA INMUTABLE DE EVENTOS */}
                   <div style={{ marginBottom: 14 }}>
                     <div className="mj-label" style={{ marginBottom: 6 }}>
-                      Bitácora inmutable de eventos ({selectedDetail.events.data.length})
+                      Historial
                     </div>
                     <div className="mj-table-wrap">
-                      <table className="mj-table mj-table-compact">
+                      <table className="mj-table mj-table-compact mj-stack-table">
                         <thead>
                           <tr>
                             <th>Evento</th>
-                            <th>Transición</th>
-                            <th>Detalle / Motivo</th>
+                            <th>Fecha</th>
+                            <th>Estado</th>
+                            <th>Detalle</th>
                           </tr>
                         </thead>
                         <tbody>
                           {selectedDetail.events.data.map((ev) => (
                             <tr key={ev.id}>
-                              <td style={{ fontWeight: 700 }}>{ev.event}</td>
-                              <td style={{ fontSize: 12 }}>
-                                {ev.from_status ?? '—'} → <strong>{ev.to_status ?? '—'}</strong>
+                              <td className="is-stack-title" style={{ fontWeight: 700 }}>
+                                {eventLabel(ev.event)}
                               </td>
-                              <td style={{ fontSize: 12 }}>{ev.reason ?? '—'}</td>
+                              <td data-label="Fecha" style={{ fontSize: 12 }}>
+                                {formatServerDateTime(ev.created_at)}
+                              </td>
+                              <td data-label="Estado" style={{ fontSize: 12 }}>
+                                {ev.from_status ? `${statusLabel(ev.from_status)} → ` : ''}
+                                <strong>{statusLabel(ev.to_status)}</strong>
+                              </td>
+                              <td data-label="Detalle" style={{ fontSize: 12 }}>
+                                {ev.reason ?? '—'}
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -602,10 +663,8 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
                     <div className="mj-qr-rule-note">
                       <ShieldIcon size={16} />
                       <span>
-                        Esta acción <strong>no confirma pagos manualmente</strong>. Solo registra tu
-                        motivo en auditoría y solicita al servidor reintentar la finalización de
-                        venta si la evidencia bancaria ya fue verificada (por ejemplo, tras reponer
-                        stock controlado).
+                        Esto <strong>no confirma pagos a mano</strong>: solo vuelve a intentar
+                        registrar la venta si el banco ya confirmó el pago.
                       </span>
                     </div>
 
@@ -618,7 +677,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
                         type="text"
                         className="mj-input"
                         maxLength={255}
-                        placeholder="Ej. Stock controlado ajustado tras conteo físico en tienda..."
+                        placeholder="Ej. Se repuso el stock tras el conteo"
                         value={retryReason}
                         onChange={(e) => setRetryReason(e.target.value)}
                         disabled={retrying || selectedDetail.sale_id !== null}
@@ -633,7 +692,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
                       <RefreshIcon size={16} />
                       <span>
                         {retrying
-                          ? 'Solicitando reintento al servidor...'
+                          ? 'Reintentando…'
                           : 'Reintentar finalización con evidencia verificada'}
                       </span>
                     </button>
@@ -661,7 +720,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
           }
           totalCents={5700}
           cashierName={user.name}
-          registerLabel="DEMO - Caja 1 · Sesión #1"
+          registerLabel="Caja 1 · Sesión #1"
           linesSummary="1 línea · 3 u."
           lockedLines={[
             {

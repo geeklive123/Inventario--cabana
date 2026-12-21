@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 
+use App\Support\TextInput;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -18,18 +19,36 @@ class AdminController extends Controller {
         $ids=DB::table('users')->orderBy('name')->orderBy('id')->pluck('id');
         return response()->json($ids->map(fn($id)=>$this->userData((int)$id)));
     }
+    /** Reglas únicas de contraseña (alta, restablecimiento y cambio propio). */
+    public static function passwordRules(): array {
+        return ['required','string','min:12',function ($attribute,$value,$fail) {
+            if (is_string($value) && (strlen($value)>72 || str_contains($value,"\0"))) $fail('La contraseña admite como máximo 72 bytes y no admite caracteres nulos.');
+            elseif (is_string($value) && trim($value) === '') $fail('La contraseña no puede contener solo espacios.');
+        }];
+    }
+    private function emailRules(?int $ignore=null, ?string $current=null): array {
+        return ['required','string','email','max:255',TextInput::plain(),
+            TextInput::uniqueCi('users','email',$ignore,[],$current,'Ya existe un usuario con ese correo.')];
+    }
+    private function nameRules(): array { return ['required','string','max:255',TextInput::plain()]; }
+    private static function email(string $value): string { return mb_strtolower((string)TextInput::trim($value),'UTF-8'); }
     public function createUser(Request $request) {
-        $data=$request->validate(['name'=>'required|string|max:255','email'=>'required|email|max:255|unique:users,email',
-            'password'=>['required','string','min:12',function ($attribute,$value,$fail) {
-                if (is_string($value) && (strlen($value)>72 || str_contains($value,"\0"))) $fail('La contraseña admite como máximo 72 bytes y no admite caracteres nulos.');
-            }], 'role'=>'required|in:admin,cashier']);
-        $id=DB::table('users')->insertGetId(['name'=>$data['name'],'email'=>$data['email'],'role'=>$data['role'],
+        $request->merge(['email'=>is_string($request->input('email')) ? self::email($request->input('email')) : $request->input('email')]);
+        $data=$request->validate(['name'=>$this->nameRules(),'email'=>$this->emailRules(),
+            'password'=>self::passwordRules(), 'role'=>'required|in:admin,cashier']);
+        $id=DB::table('users')->insertGetId(['name'=>TextInput::trim($data['name']),'email'=>$data['email'],'role'=>$data['role'],
             'password'=>Hash::make($data['password']),'active'=>true,'created_at'=>now(),'updated_at'=>now()]);
         return response()->json($this->userData($id),201);
     }
     public function updateUser(Request $request, int $user) {
-        abort_unless(DB::table('users')->where('id',$user)->exists(),404);
-        $data=$request->validate(['name'=>'required|string|max:255','email'=>['required','email','max:255',Rule::unique('users','email')->ignore($user)],
+        $current=DB::table('users')->where('id',$user)->value('email');
+        abort_unless($current !== null,404);
+        if (is_string($request->input('email'))) {
+            // Un correo antiguo con mayúsculas que no cambia se conserva tal cual para no chocar con duplicados heredados.
+            $normalized=self::email($request->input('email'));
+            $request->merge(['email'=>$normalized === mb_strtolower($current,'UTF-8') && $normalized !== $current && DB::table('users')->where('id','!=',$user)->whereRaw('LOWER(email) = LOWER(?)',[$normalized])->exists() ? $current : $normalized]);
+        }
+        $data=$request->validate(['name'=>$this->nameRules(),'email'=>$this->emailRules($user,$current),
             'role'=>'required|in:admin,cashier','active'=>'required|boolean','password'=>'prohibited']);
         DB::transaction(function () use ($request,$user,$data) {
             $admins=DB::table('users')->where('role','admin')->where('active',true)->orderBy('id')->lockForUpdate()->get();
@@ -41,7 +60,7 @@ class AdminController extends Controller {
                 throw ValidationException::withMessages(['user'=>'Debe quedar al menos un administrador activo.']);
             if ((!$data['active'] || $data['role'] !== $target->role) && DB::table('register_sessions')->where('user_id',$user)->whereNull('closed_at')->exists())
                 throw ValidationException::withMessages(['user'=>'No se puede desactivar ni cambiar el rol con una caja abierta.']);
-            $update=['name'=>$data['name'],'email'=>$data['email'],'role'=>$data['role'],'active'=>$data['active'],'updated_at'=>now()];
+            $update=['name'=>TextInput::trim($data['name']),'email'=>$data['email'],'role'=>$data['role'],'active'=>$data['active'],'updated_at'=>now()];
             DB::table('users')->where('id',$user)->update($update);
         },3);
         return response()->json($this->userData($user));
@@ -67,33 +86,72 @@ class AdminController extends Controller {
         return response()->json(DB::table('branches')->select('id','name')->orderBy('name')->orderBy('id')->get());
     }
     public function createBranch(Request $request) {
-        $data=$request->validate(['name'=>'required|string|max:255|unique:branches,name']);
+        $data=$request->validate(['name'=>[...$this->nameRules(),TextInput::uniqueCi('branches','name',null,[],null,'Ya existe una sucursal con ese nombre.')]]);
+        $data['name']=TextInput::trim($data['name']);
         $id=DB::table('branches')->insertGetId(['name'=>$data['name'],'created_at'=>now(),'updated_at'=>now()]);
         return response()->json(['id'=>$id,'name'=>$data['name']],201);
     }
     public function updateBranch(Request $request, int $branch) {
-        abort_unless(DB::table('branches')->where('id',$branch)->exists(),404);
-        $data=$request->validate(['name'=>['required','string','max:255',Rule::unique('branches','name')->ignore($branch)]]);
+        $current=DB::table('branches')->where('id',$branch)->value('name');
+        abort_unless($current !== null,404);
+        $data=$request->validate(['name'=>[...$this->nameRules(),TextInput::uniqueCi('branches','name',$branch,[],$current,'Ya existe una sucursal con ese nombre.')]]);
+        $data['name']=TextInput::trim($data['name']);
         DB::table('branches')->where('id',$branch)->update(['name'=>$data['name'],'updated_at'=>now()]);
         return response()->json(['id'=>$branch,'name'=>$data['name']]);
     }
     public function registers(int $branch) {
         abort_unless(DB::table('branches')->where('id',$branch)->exists(),404);
         $rows=DB::table('registers')->where('branch_id',$branch)->orderBy('name')->get();
-        $open=DB::table('register_sessions')->whereIn('register_id',$rows->pluck('id'))->whereNull('closed_at')->get()->keyBy('register_id');
-        return response()->json($rows->map(fn($r)=>['id'=>$r->id,'branch_id'=>$r->branch_id,'name'=>$r->name,'is_open'=>$open->has($r->id)]));
+        $open=DB::table('register_sessions')->join('users','register_sessions.user_id','=','users.id')
+            ->whereIn('register_sessions.register_id',$rows->pluck('id'))->whereNull('register_sessions.closed_at')
+            ->select('register_sessions.id','register_sessions.register_id','register_sessions.opened_at','users.name as user_name')->get()->keyBy('register_id');
+        return response()->json($rows->map(function ($r) use ($open) {
+            $s=$open->get($r->id);
+            return ['id'=>$r->id,'branch_id'=>$r->branch_id,'name'=>$r->name,'is_open'=>$s !== null,
+                'open_session_id'=>$s ? (int)$s->id : null,'open_session_user_name'=>$s?->user_name,
+                'open_session_opened_at'=>$s ? \Illuminate\Support\Carbon::parse($s->opened_at,'UTC')->utc()->format('Y-m-d H:i:s') : null];
+        }));
     }
     public function createRegister(Request $request, int $branch) {
         abort_unless(DB::table('branches')->where('id',$branch)->exists(),404);
-        $data=$request->validate(['name'=>['required','string','max:255',Rule::unique('registers','name')->where('branch_id',$branch)]]);
+        $data=$request->validate(['name'=>[...$this->nameRules(),TextInput::uniqueCi('registers','name',null,['branch_id'=>$branch],null,'Ya existe una caja con ese nombre en esta sucursal.')]]);
+        $data['name']=TextInput::trim($data['name']);
         $id=DB::table('registers')->insertGetId(['branch_id'=>$branch,'name'=>$data['name']]);
         return response()->json(['id'=>$id,'branch_id'=>$branch,'name'=>$data['name'],'is_open'=>false],201);
     }
     public function updateRegister(Request $request, int $branch, int $register) {
-        abort_unless(DB::table('registers')->where('id',$register)->where('branch_id',$branch)->exists(),404);
-        $data=$request->validate(['name'=>['required','string','max:255',Rule::unique('registers','name')->where('branch_id',$branch)->ignore($register)]]);
+        $current=DB::table('registers')->where('id',$register)->where('branch_id',$branch)->value('name');
+        abort_unless($current !== null,404);
+        $data=$request->validate(['name'=>[...$this->nameRules(),TextInput::uniqueCi('registers','name',$register,['branch_id'=>$branch],$current,'Ya existe una caja con ese nombre en esta sucursal.')]]);
+        $data['name']=TextInput::trim($data['name']);
         DB::table('registers')->where('id',$register)->where('branch_id',$branch)->update(['name'=>$data['name']]);
         return response()->json(['id'=>$register,'branch_id'=>$branch,'name'=>$data['name'],
             'is_open'=>DB::table('register_sessions')->where('register_id',$register)->whereNull('closed_at')->exists()]);
+    }
+    /** Cierra las sesiones web guardadas de un usuario (salvo la actual) tras cambiar su contraseña. */
+    private function dropSessions(int $user, ?string $keep=null): void {
+        if (config('session.driver') !== 'database') return;
+        $table=(string)config('session.table','sessions');
+        if (!\Illuminate\Support\Facades\Schema::hasTable($table)) return;
+        DB::table($table)->where('user_id',$user)->when($keep !== null,fn($q)=>$q->where('id','!=',$keep))->delete();
+    }
+    public function resetPassword(Request $request, int $user) {
+        abort_unless(DB::table('users')->where('id',$user)->exists(),404);
+        $data=$request->validate(['password'=>self::passwordRules()]);
+        DB::table('users')->where('id',$user)->update(['password'=>Hash::make($data['password']),'remember_token'=>null,'updated_at'=>now()]);
+        $this->dropSessions($user,(int)$request->user()->id === $user ? $request->session()->getId() : null);
+        return response()->noContent();
+    }
+    public function changeOwnPassword(Request $request) {
+        $data=$request->validate(['current_password'=>'required|string|max:1024','password'=>self::passwordRules()]);
+        $user=$request->user();
+        $hash=DB::table('users')->where('id',$user->id)->value('password');
+        if (!is_string($hash) || !Hash::check($data['current_password'],$hash))
+            throw ValidationException::withMessages(['current_password'=>'La contraseña actual no es correcta.']);
+        if (hash_equals($data['current_password'],$data['password']))
+            throw ValidationException::withMessages(['password'=>'La nueva contraseña debe ser distinta de la actual.']);
+        DB::table('users')->where('id',$user->id)->update(['password'=>Hash::make($data['password']),'remember_token'=>null,'updated_at'=>now()]);
+        $this->dropSessions((int)$user->id,$request->session()->getId());
+        return response()->noContent();
     }
 }

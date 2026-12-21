@@ -13,6 +13,10 @@ use App\Http\Controllers\QrIncidentController;
 use App\Http\Middleware\EnsureActiveUser;
 use App\Http\Middleware\RequireAdmin;
 
+// IDs numéricos en todas las rutas (los intentos QR usan un identificador público UUID): un valor no válido responde 404, no 500.
+Route::patterns(['id'=>'[A-Za-z0-9\-]{1,64}','session'=>'[0-9]{1,18}','sale'=>'[0-9]{1,18}','branch'=>'[0-9]{1,18}','product'=>'[0-9]{1,18}',
+    'import'=>'[0-9]{1,18}','row'=>'[0-9]{1,18}','register'=>'[0-9]{1,18}','user'=>'[0-9]{1,18}']);
+
 Route::get('/', function () {
     return view('pos');
 });
@@ -26,11 +30,12 @@ Route::get('/api/sqlite-temporal-health', function () {
     \Illuminate\Support\Facades\DB::select('SELECT 1');
     return response()->json(['service'=>'mundo-juguete','environment'=>'sqlite-temporal','database'=>'sqlite','ok'=>true]);
 });
-Route::post('/api/login', [PosController::class, 'login'])->middleware('throttle:10,1');
+Route::post('/api/login', [PosController::class, 'login'])->middleware('throttle:login');
 Route::middleware(['auth', EnsureActiveUser::class])->get('/media/products/{filename}', [ProductController::class, 'serveImage'])->where('filename', '[a-f0-9\-]+\.(jpg|jpeg|png|webp)');
 Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(function () {
     Route::post('/logout', [PosController::class, 'logout']);
     Route::get('/me', [PosController::class, 'me']);
+    Route::put('/me/password', [AdminController::class, 'changeOwnPassword'])->middleware('throttle:10,1');
     Route::get('/pos-capabilities', fn () => response()->json(['qr_checkout_enabled' => app()->environment('testing') && (bool) config('baneco.enabled') && (bool) config('baneco.pos_enabled')]));
     Route::get('/branches', [PosController::class, 'branches']);
     Route::get('/registers', [PosController::class, 'registers']);
@@ -88,6 +93,8 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
         Route::post('/users', [AdminController::class, 'createUser']);
         Route::put('/users/{user}', [AdminController::class, 'updateUser']);
         Route::put('/users/{user}/branches', [AdminController::class, 'assignBranches']);
+        Route::put('/users/{user}/password', [AdminController::class, 'resetPassword']);
+        Route::post('/register-sessions/{session}/force-close', [PosController::class, 'forceClose']);
         Route::get('/branches', [AdminController::class, 'branches']);
         Route::post('/branches', [AdminController::class, 'createBranch']);
         Route::put('/branches/{branch}', [AdminController::class, 'updateBranch']);

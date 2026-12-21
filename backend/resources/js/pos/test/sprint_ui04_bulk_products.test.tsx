@@ -104,11 +104,11 @@ describe('Fase UI-04 — Registro rápido tipo Excel (Tabla Simplificada, Fotos,
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Administración de productos')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Productos' })).toBeInTheDocument();
     });
 
     // 1) Abrir vista de registro rápido tipo Excel
-    fireEvent.click(screen.getByRole('button', { name: /Agregar varios \(tipo Excel\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Agregar varios$/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Agregar varios productos')).toBeInTheDocument();
@@ -151,7 +151,7 @@ describe('Fase UI-04 — Registro rápido tipo Excel (Tabla Simplificada, Fotos,
     expect(screen.getByLabelText('Cantidad de stock fila 2')).toHaveValue('24');
 
     // 4) Activar interruptor "Mostrar Costo y Cód. fábrica" y completar costo en fila 1
-    fireEvent.click(screen.getByRole('switch', { name: /Mostrar Costo y Cód\. fábrica/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /Mostrar costo y código de fábrica/i }));
     expect(screen.getByText('Costo Bs.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Costo fila 1'), { target: { value: '42.00' } });
     fireEvent.change(screen.getByLabelText('Código de fábrica fila 1'), {

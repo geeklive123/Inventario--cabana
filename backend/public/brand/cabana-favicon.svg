@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1240">
+<title>Importadora Cabana</title>
+<circle cx="620" cy="620" r="610" fill="#FFFFFF"/>
+<circle cx="620" cy="620" r="530" fill="#2C87C8"/>
+<g transform="translate(620 600) scale(1.18) translate(-618 -840)">
+<path fill="#F9ED30" d="M323 775 Q321 761 333 766 C508 844 721 847 896 771 Q910 765 906 781 C874 895 742 980 614 980 C480 980 356 887 323 775 Z M265 801 C236 767 273 700 319 708 Q330 710 322 718 C299 741 283 771 273 800 Q271 807 265 801 Z M910 717 Q902 709 914 707 C957 701 1000 761 969 800 Q960 810 957 799 C949 768 932 740 910 717 Z"/>
+</g>
+</svg>

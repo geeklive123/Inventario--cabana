@@ -151,3 +151,40 @@ El requisito comercial cambió a un ticket automático de cliente por venta. El 
 
 Verificación del cambio: 4 pruebas específicas del piloto, suite PHP completa de 84 pruebas y 978 aserciones, compilación Vite y 37 pruebas React aprobadas. Las pruebas automatizadas no imprimieron; posteriormente el propietario observó y aprobó la venta y un solo ticket físico. El paquete JavaScript mantiene el aviso de tamaño superior a 500 kB.
 
+
+## Rama local `consolidado/propuesta-rodrigo` — revisión de calidad, interfaz y navegación
+
+Propuesta sobre la rama consolidada, sin publicar ni fusionar. Se revisaron flujos, validaciones y robustez, y se corrigió lo encontrado:
+- **Backend:** el cobro rechaza con `409 PRICE_CHANGED` y la cotización nueva si el total cambió con el carrito abierto. También se agregaron:
+  - presentación guardada en `sale_lines`;
+  - nota de diferencia en el cierre y cierre forzado por administración con motivo;
+  - restablecimiento y cambio de contraseña;
+  - idempotencia en movimientos de inventario;
+  - topes de importes y cantidades;
+  - normalización de texto para evitar duplicados de SKU y correo;
+  - re-codificación de imágenes;
+  - límite de intentos de acceso;
+  - mensajes en español.
+
+  La migración aditiva `2026_12_21_000020_qa_hardening` se aplicó solo a `runtime/sqlite-temporal/catalogo.sqlite`.
+- **Frontend:**
+  - identidad Cabana sin degradados y diseño adaptable a celular;
+  - carrito que sobrevive a recargar;
+  - fechas en hora de Bolivia;
+  - montos con coma o punto;
+  - desplegables con diseño propio.
+- **Navegación:**
+  - la cajera tiene **Vender** (abrir caja + cobrar), **Mi turno** (efectivo, ingresos, retiros y cierre) y **Productos** (precios, stock e historial);
+  - administración supervisa y no vende: Panel con ventas del día y cajas en uso, Inventario, Reportes, Productos, Migración de catálogo, Incidencias QR, Usuarios (con asignación) y Sucursales y cajas.
+
+  El servidor sigue permitiendo que un administrador asignado venda: ocultarlo es una decisión de menú pendiente de validar con el negocio.
+
+Pruebas con datos ficticios y SQLite en memoria: **108 pruebas PHP (1 omitida) y 1279 aserciones**, y **133 pruebas React en 23 archivos**, todas aprobadas, más compilación Vite. Pruebas nuevas:
+- `QaHardeningTest` (16 de integración);
+- unitarias PHP de `TextInput` y `PriceChangedException`;
+- unitarias React de reglas de pantalla por rol, fechas de Bolivia, borrador de carrito, última pantalla, fotos y montos;
+- pruebas del Panel y de los formularios de administración.
+
+Las pruebas Python no se ejecutaron en esta revisión. Quedan pendientes de acordar con el negocio: anulación y devoluciones, arqueo ciego y descuentos. La concurrencia real sigue requiriendo una base InnoDB dedicada.
+
+Propuesta de migración: usar una copia de la base del sistema anterior como fuente principal y el Excel como validación. Detalle en [PROPUESTA_MIGRACION_BD_ANTERIOR.md](../docs/PROPUESTA_MIGRACION_BD_ANTERIOR.md). Pendiente de conversar; no se implementó nada.
