@@ -38,6 +38,23 @@ class OnlinePrintQueueTest extends TestCase {
         $this->expectException(\RuntimeException::class);
         (new OnlinePrintQueue())->claim($device);
     }
+    public function test_cash_sale_enqueues_once_in_same_transaction(): void {
+        config(['cabana_print.online_enabled'=>true]);
+        $cashier=\App\Models\User::factory()->create(['role'=>'cashier']);
+        $branch=DB::table('branches')->insertGetId(['name'=>'Ficticia']);
+        DB::table('branch_user')->insert(['branch_id'=>$branch,'user_id'=>$cashier->id]);
+        $register=DB::table('registers')->insertGetId(['branch_id'=>$branch,'name'=>'Caja']);
+        $session=DB::table('register_sessions')->insertGetId(['register_id'=>$register,'user_id'=>$cashier->id,'opening_cents'=>0,'opened_at'=>now()]);
+        $product=DB::table('products')->insertGetId(['sku'=>'TEST-123','name'=>'Auto','retail_cents'=>2000,'wholesale_cents'=>1500]);
+        DB::table('stocks')->insert(['branch_id'=>$branch,'product_id'=>$product,'mode'=>'controlled','units'=>10]);
+        $body=['session_id'=>$session,'payment_method'=>'cash','received_cents'=>5000,'items'=>[['sku'=>'TEST-123','presentation'=>'unit','quantity'=>3]]];
+        $headers=['Idempotency-Key'=>'cola-test-00000001'];
+        $this->actingAs($cashier)->json('POST','/api/sales',$body,$headers)->assertCreated()->assertJsonPath('total_cents',4500);
+        $this->json('POST','/api/sales',$body,$headers)->assertCreated()->assertHeader('Idempotent-Replay','true');
+        $this->assertDatabaseCount('sales',1); $this->assertDatabaseCount('online_print_jobs',1);
+        $this->assertDatabaseHas('stocks',['product_id'=>$product,'units'=>7]);
+        $this->assertDatabaseHas('sale_lines',['sale_id'=>DB::table('sales')->value('id'),'unit_price_cents'=>1500]);
+    }
     public function test_sale_must_be_enqueued_in_transaction(): void {
         $this->expectException(\LogicException::class);
         (new OnlinePrintQueue())->enqueueSale(1);

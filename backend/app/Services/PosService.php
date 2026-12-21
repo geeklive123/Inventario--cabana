@@ -199,6 +199,7 @@ class PosService {
                     'presentation'=>$presentation,'presentation_quantity'=>$presentation === null ? null : $presentationQuantity]);
             }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }
+            if (config('cabana_print.online_enabled') === true) app(OnlinePrintQueue::class)->enqueueSale((int)$sale);
             app(LocalPrintPilot::class)->enqueue((int)$sale);
             if (in_array($method,['qr','mixed'],true)) DB::afterCommit(function () use ($sale) {
                 try { app(LocalPrintPilot::class)->process((int)$sale); } catch (\Throwable) { /* La venta ya está confirmada. */ }
