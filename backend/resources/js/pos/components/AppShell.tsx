@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AppScreen, MeResponse, SelectedWorkstation } from '../types/api';
 import { BrandLogo, BrandMark } from './BrandLogo';
 import { confirmNavigation } from '../utils/navigationGuard';
@@ -10,6 +10,7 @@ import {
   BranchIcon,
   CartIcon,
   CashIcon,
+  ChevronRightIcon,
   CloseIcon,
   ChartBarIcon,
   HomeIcon,
@@ -96,6 +97,14 @@ const ADMIN_OPERATION_ITEMS: NavItem[] = [
   { screen: 'admin-reports', label: 'Reportes', icon: <ChartBarIcon /> },
 ];
 
+/** Breve descripción de cada sección en la hoja "Más" del móvil. */
+const MORE_HINTS: Partial<Record<AppScreen, string>> = {
+  'admin-catalog-imports': 'Importar y revisar el catálogo',
+  'admin-qr-incidents': 'Cobros QR por revisar',
+  'admin-users': 'Cuentas del personal',
+  'admin-branches': 'Sucursales, cajas y asignaciones',
+};
+
 const ADMIN_ITEMS: NavItem[] = [
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
   {
@@ -131,7 +140,9 @@ export function AppShell({
   hasUncertainPosSale = false,
   children,
 }: AppShellProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const moreSheetRef = useRef<HTMLDivElement>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarPreference);
   const [railTip, setRailTip] = useState<RailTip | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -139,7 +150,7 @@ export function AppShell({
   const branchScope = useAdminBranch();
 
   const isNarrow = useMediaQuery('(max-width: 960px)');
-  // En pantallas angostas el menú es un panel deslizable: siempre completo.
+  // En pantallas angostas el menú lateral no se muestra: navegan la barra inferior y la hoja "Más".
   const compact = sidebarCollapsed && !isNarrow;
 
   const isAdmin = user.role === 'admin';
@@ -175,22 +186,42 @@ export function AppShell({
         icon,
       }));
 
+  // Secciones de administración que no caben en la barra inferior.
+  const moreItems = isAdmin
+    ? ADMIN_ITEMS.filter((item) => !quickItems.some((quick) => quick.screen === item.screen))
+    : [];
+
   useEffect(() => {
-    if (!mobileMenuOpen && !accountOpen) return;
+    if (!moreOpen && !accountOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setMobileMenuOpen(false);
+        if (moreOpen) moreButtonRef.current?.focus();
+        setMoreOpen(false);
         setAccountOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mobileMenuOpen, accountOpen]);
+  }, [moreOpen, accountOpen]);
+
+  useEffect(() => {
+    if (moreOpen) moreSheetRef.current?.focus();
+  }, [moreOpen]);
+
+  // Si la pantalla se agranda con la hoja abierta, se cierra sola.
+  useEffect(() => {
+    if (!isNarrow) setMoreOpen(false);
+  }, [isNarrow]);
 
   function handleSelect(screen: AppScreen) {
     if (screen !== activeScreen && !confirmNavigation()) return;
-    setMobileMenuOpen(false);
+    setMoreOpen(false);
     onNavigate(screen);
+  }
+
+  function closeMore() {
+    setMoreOpen(false);
+    moreButtonRef.current?.focus();
   }
 
   function toggleSidebar() {
@@ -259,14 +290,8 @@ export function AppShell({
 
   return (
     <div className={`mj-shell ${compact ? 'is-collapsed' : ''}`}>
-      <div
-        className={`mj-mobile-backdrop ${mobileMenuOpen ? 'is-open' : ''}`}
-        onClick={() => setMobileMenuOpen(false)}
-        aria-hidden="true"
-      />
-
       <aside
-        className={`mj-sidebar ${mobileMenuOpen ? 'is-open' : ''} ${compact ? 'is-collapsed' : ''}`}
+        className={`mj-sidebar ${compact ? 'is-collapsed' : ''}`}
         aria-label="Navegación principal"
         onMouseOver={showRailTip}
         onFocus={showRailTip}
@@ -282,16 +307,6 @@ export function AppShell({
             <div className="mj-sidebar-brand-wrap">
               <BrandLogo inverted />
             </div>
-          )}
-          {isNarrow && (
-            <button
-              type="button"
-              className="mj-sidebar-close"
-              onClick={() => setMobileMenuOpen(false)}
-              aria-label="Cerrar menú"
-            >
-              <CloseIcon />
-            </button>
           )}
         </div>
 
@@ -446,7 +461,7 @@ export function AppShell({
       )}
 
       <div className="mj-main-wrapper">
-        <header className="mj-mobile-topbar">
+        <header className={`mj-mobile-topbar ${accountOpen ? 'is-account-open' : ''}`}>
           <BrandLogo />
           {!isAdmin && (
             <button
@@ -474,7 +489,11 @@ export function AppShell({
             </button>
             {accountOpen && (
               <>
-                <div className="mj-account-backdrop" onClick={() => setAccountOpen(false)} aria-hidden="true" />
+                <div
+                  className="mj-account-backdrop"
+                  onClick={() => setAccountOpen(false)}
+                  aria-hidden="true"
+                />
                 <div className="mj-account-pop" role="dialog" aria-label="Tu cuenta">
                   <div className="mj-account-head">
                     <div className={`mj-avatar ${!isAdmin ? 'is-cashier' : ''}`} aria-hidden="true">
@@ -488,18 +507,21 @@ export function AppShell({
                     </div>
                   </div>
                   {isAdmin && <BranchSwitcher tone="light" />}
-                  <button
-                    type="button"
-                    className="mj-account-action"
-                    onClick={() => {
-                      setAccountOpen(false);
-                      void handleLogoutClick();
-                    }}
-                    disabled={loggingOut}
-                  >
-                    <LogoutIcon />
-                    <span>{loggingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}</span>
-                  </button>
+                  <div className="mj-account-divider" aria-hidden="true" />
+                  <div className="mj-account-actions">
+                    <button
+                      type="button"
+                      className="mj-account-action is-danger"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        void handleLogoutClick();
+                      }}
+                      disabled={loggingOut}
+                    >
+                      <LogoutIcon />
+                      <span>{loggingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}</span>
+                    </button>
+                  </div>
                 </div>
               </>
             )}
@@ -511,36 +533,101 @@ export function AppShell({
 
       <nav className="mj-bottom-nav" aria-label="Acceso rápido">
         {quickItems.map((item) => {
-          const isActive = currentNav === item.screen;
+          const isActive = !moreOpen && currentNav === item.screen;
+          const alert = item.screen === 'pos' && hasUncertainPosSale;
           return (
             <button
               key={item.screen}
               type="button"
               className={`mj-bottom-nav-btn ${isActive ? 'is-active' : ''}`}
               data-label={item.label}
-              aria-label={`Ir a ${item.label}`}
-              aria-current={isActive ? 'page' : undefined}
+              aria-label={
+                alert ? `Ir a ${item.label}, hay un cobro sin verificar` : `Ir a ${item.label}`
+              }
+              aria-current={currentNav === item.screen ? 'page' : undefined}
               onClick={() => handleSelect(item.screen)}
             >
-              {item.icon}
+              <span className="mj-bottom-nav-icon">
+                {item.icon}
+                {alert && <span className="mj-bottom-nav-alert" aria-hidden="true" />}
+              </span>
             </button>
           );
         })}
-        <button
-          type="button"
-          className={`mj-bottom-nav-btn ${
-            mobileMenuOpen || !quickItems.some((item) => item.screen === currentNav)
-              ? 'is-active'
-              : ''
-          }`}
-          data-label="Más"
-          aria-label="Abrir menú completo"
-          aria-expanded={mobileMenuOpen}
-          onClick={() => setMobileMenuOpen(true)}
-        >
-          <MoreIcon />
-        </button>
+        {moreItems.length > 0 && (
+          <button
+            ref={moreButtonRef}
+            type="button"
+            className={`mj-bottom-nav-btn ${
+              moreOpen || moreItems.some((item) => item.screen === currentNav) ? 'is-active' : ''
+            }`}
+            data-label="Más"
+            aria-label="Más secciones"
+            aria-haspopup="dialog"
+            aria-expanded={moreOpen}
+            onClick={() => (moreOpen ? closeMore() : setMoreOpen(true))}
+          >
+            <span className="mj-bottom-nav-icon">
+              <MoreIcon />
+            </span>
+          </button>
+        )}
       </nav>
+
+      {moreOpen && (
+        <>
+          <div className="mj-more-backdrop" onClick={closeMore} aria-hidden="true" />
+          <div
+            ref={moreSheetRef}
+            className="mj-more-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mj-more-title"
+            tabIndex={-1}
+          >
+            <div className="mj-more-grabber" aria-hidden="true" />
+            <div className="mj-more-head">
+              <h2 id="mj-more-title" className="mj-more-title">
+                Más secciones
+              </h2>
+              <button
+                type="button"
+                className="mj-more-close"
+                onClick={closeMore}
+                aria-label="Cerrar"
+              >
+                <CloseIcon size={18} />
+              </button>
+            </div>
+            <ul className="mj-more-list">
+              {moreItems.map((item) => {
+                const isActive = currentNav === item.screen;
+                return (
+                  <li key={item.screen}>
+                    <button
+                      type="button"
+                      className={`mj-more-item ${isActive ? 'is-active' : ''}`}
+                      aria-current={isActive ? 'page' : undefined}
+                      onClick={() => handleSelect(item.screen)}
+                    >
+                      <span className="mj-more-item-icon" aria-hidden="true">
+                        {item.icon}
+                      </span>
+                      <span className="mj-more-item-text">
+                        <span className="mj-more-item-label">{item.label}</span>
+                        {MORE_HINTS[item.screen] && (
+                          <span className="mj-more-item-hint">{MORE_HINTS[item.screen]}</span>
+                        )}
+                      </span>
+                      <ChevronRightIcon size={18} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </>
+      )}
     </div>
   );
 }

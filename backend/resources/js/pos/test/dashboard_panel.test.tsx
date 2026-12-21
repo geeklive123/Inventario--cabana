@@ -136,7 +136,7 @@ describe('Panel de administración', () => {
     expect(within(cajas).getByText('desde 08:15')).toBeInTheDocument();
     // Con varias sucursales, cada caja dice de cuál es
     expect(within(cajas).getByText('Sucursal Norte · Caja 1')).toBeInTheDocument();
-    expect(screen.getByText('1 de 3')).toBeInTheDocument();
+    expect(screen.getByLabelText('1 de 3')).toBeInTheDocument();
   });
 
   it('ordena lo más vendido sumando el mismo SKU entre sucursales', async () => {

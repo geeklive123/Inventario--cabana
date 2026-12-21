@@ -1,0 +1,23 @@
+Credenciales de prueba — solo base local ficticia (backend/runtime/sqlite-temporal/catalogo.sqlite)
+No usar en producción: son cuentas ficticias que solo existen en la base demo local.
+
+URL local: http://127.0.0.1:8085/
+Contraseña de todos: DemoLocal2026!
+
+Administración
+  admin.demo@example.test         Administración · Central y Quillacollo
+  supervision.demo@example.test   Supervisión · solo Central
+
+Cajeras
+  cajera1.demo@example.test   Central · caja 1 abierta hoy
+  cajera2.demo@example.test   Central · caja 2 abierta hoy
+  cajera3.demo@example.test   Central · sin caja abierta (puede abrir una)
+  cajera4.demo@example.test   Central · caja 4 abierta hoy
+  cajera5.demo@example.test   Central y Quillacollo · caja 2 de Quillacollo abierta (caso de varias sucursales)
+  cajera6.demo@example.test   Quillacollo · caja 1 abierta hoy
+  cajera7.demo@example.test   Cuenta desactivada: no puede entrar
+  cajera8.demo@example.test   Sin sucursal asignada
+
+Volver a cargar los datos demo (sobre una base sin ventas):
+  cd backend
+  MUNDO_JUGUETE_SQLITE_TEMPORAL=1 MUNDO_JUGUETE_DEMO_PASSWORD='DemoLocal2026!' php artisan db:seed --class=DemoCompletoSeeder

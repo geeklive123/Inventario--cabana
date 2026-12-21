@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getBranchProductsReport,
   getBranchSalesReport,
@@ -10,7 +10,16 @@ import {
 import { ApiError } from '../api/errors';
 import { useAdminBranch } from '../hooks/adminBranch';
 import { FeedbackBanner } from '../components/FeedbackBanner';
-import { ChevronRightIcon, RefreshIcon } from '../components/Icons';
+import {
+  ArrowUpRightIcon,
+  CashIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  PackageIcon,
+  RefreshIcon,
+  RegisterIcon,
+  UsersIcon,
+} from '../components/Icons';
 import type {
   AdminRegister,
   AppScreen,
@@ -259,109 +268,133 @@ export function DashboardScreen({
         />
       )}
 
-      <div className="mj-stats-grid mj-dash-stats">
-        <div className="mj-stat-card">
-          <div>
-            <div className="mj-stat-label">Vendido hoy</div>
-            <div className="mj-stat-value">
-              {loading ? '…' : formatCentsToBolivianos(today.totalCents)}
-            </div>
-            <div className="mj-stat-note">
-              {loading
-                ? 'Consultando…'
-                : `${today.salesCount} ${today.salesCount === 1 ? 'venta' : 'ventas'}`}
-            </div>
-          </div>
-        </div>
-        <div className="mj-stat-card">
-          <div>
-            <div className="mj-stat-label">Unidades vendidas</div>
-            <div className="mj-stat-value">{loading ? '…' : today.units}</div>
-            <div className="mj-stat-note">
-              {loading || today.salesCount === 0
-                ? 'Desde las 00:00'
-                : `${(today.units / today.salesCount).toFixed(1)} por venta`}
-            </div>
-          </div>
-        </div>
-        <div className="mj-stat-card">
-          <div>
-            <div className="mj-stat-label">Cajas abiertas</div>
-            <div className="mj-stat-value">
-              {loading ? '…' : `${openRegisters.length} de ${registers.length}`}
-            </div>
-            <div className="mj-stat-note">
-              {loading
-                ? 'Consultando…'
-                : openRegisters.length === 0
-                  ? 'Ninguna en uso'
-                  : `${openRegisters.length === 1 ? 'Una persona' : `${openRegisters.length} personas`} atendiendo`}
-            </div>
-          </div>
-        </div>
-        <div className="mj-stat-card">
-          <div>
-            <div className="mj-stat-label">Personal activo</div>
-            <div className="mj-stat-value">{loading ? '…' : activeStaff.active}</div>
-            <div className="mj-stat-note">
-              {loading
-                ? 'Consultando…'
-                : activeStaff.total > activeStaff.active
-                  ? `${activeStaff.total - activeStaff.active} ${activeStaff.total - activeStaff.active === 1 ? 'cuenta inactiva' : 'cuentas inactivas'}`
-                  : 'Todas las cuentas activas'}
-            </div>
-          </div>
-        </div>
+      <div className="mj-fl-stats">
+        <StatTile
+          tone="is-yellow"
+          icon={<CashIcon size={18} />}
+          label="Vendido hoy"
+          value={loading ? '…' : formatCentsToBolivianos(today.totalCents)}
+          note={
+            loading
+              ? 'Consultando…'
+              : `${today.salesCount} ${today.salesCount === 1 ? 'venta' : 'ventas'}`
+          }
+          goLabel="Ver ventas en Reportes"
+          onGo={() => onNavigate('admin-reports')}
+        />
+        <StatTile
+          tone="is-sky"
+          icon={<PackageIcon size={18} />}
+          label="Unidades vendidas"
+          value={loading ? '…' : String(today.units)}
+          note={
+            loading || today.salesCount === 0
+              ? 'Desde las 00:00'
+              : `${(today.units / today.salesCount).toFixed(1)} por venta`
+          }
+          goLabel="Ver inventario"
+          onGo={() => onNavigate('inventory')}
+        />
+        <StatTile
+          tone="is-blue"
+          icon={<RegisterIcon size={18} />}
+          label="Cajas abiertas"
+          value={loading ? '…' : String(openRegisters.length)}
+          of={loading ? undefined : registers.length}
+          ariaValue={loading ? undefined : `${openRegisters.length} de ${registers.length}`}
+          note={
+            loading
+              ? 'Consultando…'
+              : openRegisters.length === 0
+                ? 'Ninguna en uso'
+                : `${openRegisters.length === 1 ? 'Una persona' : `${openRegisters.length} personas`} atendiendo`
+          }
+          ticks={loading ? undefined : { on: openRegisters.length, total: registers.length }}
+          goLabel="Administrar cajas"
+          onGo={() => onNavigate('admin-branches')}
+        />
+        <StatTile
+          tone="is-ink"
+          icon={<UsersIcon size={18} />}
+          label="Personal activo"
+          value={loading ? '…' : String(activeStaff.active)}
+          of={loading ? undefined : activeStaff.total}
+          note={
+            loading
+              ? 'Consultando…'
+              : activeStaff.total > activeStaff.active
+                ? `${activeStaff.total - activeStaff.active} ${activeStaff.total - activeStaff.active === 1 ? 'cuenta inactiva' : 'cuentas inactivas'}`
+                : 'Todas las cuentas activas'
+          }
+          ticks={loading ? undefined : { on: activeStaff.active, total: activeStaff.total }}
+          goLabel="Ver usuarios"
+          onGo={() => onNavigate('admin-users')}
+        />
       </div>
 
-      <div className="mj-dash-split">
-        <section className="mj-card mj-dash-panel" aria-labelledby="dash-registers-title">
-          <div className="mj-card-header">
-            <h2 id="dash-registers-title" className="mj-card-title">
+      <div className="mj-fl-split">
+        <section className="mj-fl-group" aria-labelledby="dash-registers-title">
+          <div className="mj-fl-group-head">
+            <h2 id="dash-registers-title" className="mj-fl-group-title">
+              <span className="mj-fl-dot is-live" aria-hidden="true" />
               Cajas
             </h2>
-            <button
-              type="button"
-              className="mj-btn mj-btn-ghost mj-btn-sm"
-              onClick={() => onNavigate('admin-branches')}
-            >
-              <span>Administrar</span>
-              <ChevronRightIcon size={16} />
-            </button>
+            <div className="mj-fl-group-meta">
+              {!loading && registers.length > 0 && (
+                <span>
+                  {openRegisters.length} en uso · {registers.length - openRegisters.length} libres
+                </span>
+              )}
+              <button
+                type="button"
+                className="mj-btn mj-btn-ghost mj-btn-sm"
+                onClick={() => onNavigate('admin-branches')}
+              >
+                <span>Administrar</span>
+                <ChevronRightIcon size={16} />
+              </button>
+            </div>
           </div>
 
           {loading ? (
-            <p className="mj-dash-empty">Consultando cajas…</p>
+            <p className="mj-fl-empty">Consultando cajas…</p>
           ) : registers.length === 0 ? (
-            <p className="mj-dash-empty">Todavía no hay cajas en tus sucursales.</p>
+            <p className="mj-fl-empty">Todavía no hay cajas en tus sucursales.</p>
           ) : (
-            <ul className="mj-dash-register-list">
+            <ul className="mj-fl-rows">
               {registers.map((reg) => {
                 const isMine =
                   reg.is_open &&
                   reg.open_session_id != null &&
                   reg.open_session_id === (workstation?.sessionId ?? mySession?.sessionId);
+                const who = isMine ? 'Tú' : (reg.open_session_user_name ?? 'En uso');
                 return (
-                  <li key={reg.id} className={`mj-dash-register ${reg.is_open ? 'is-open' : ''}`}>
-                    <span className="mj-dash-register-name">
-                      {multiBranch ? `${reg.branchName} · ${reg.name}` : reg.name}
-                    </span>
+                  <li key={reg.id} className="mj-fl-row">
+                    <div className="mj-fl-row-main">
+                      <div className="mj-fl-row-title">
+                        {multiBranch ? `${reg.branchName} · ${reg.name}` : reg.name}
+                      </div>
+                      <div className="mj-fl-row-sub">{reg.is_open ? 'Abierta' : 'Libre'}</div>
+                    </div>
+                    <span className="mj-fl-sep" aria-hidden="true" />
                     {reg.is_open ? (
-                      <span className="mj-dash-register-who">
-                        <span className="mj-dot is-ok" aria-hidden="true" />
-                        {isMine ? 'Tú' : (reg.open_session_user_name ?? 'En uso')}
-                        {reg.open_session_opened_at && (
-                          <span className="mj-dash-register-since">
-                            desde {formatServerTime(reg.open_session_opened_at)}
-                          </span>
-                        )}
+                      <span className="mj-fl-chip">
+                        <span className="mj-fl-chip-avatar" aria-hidden="true">
+                          {initials(who)}
+                        </span>
+                        {who}
                       </span>
                     ) : (
-                      <span className="mj-dash-register-who is-free">
-                        <span className="mj-dot is-hollow" aria-hidden="true" />
-                        Libre
-                      </span>
+                      <span className="mj-fl-chip is-empty">Sin asignar</span>
                     )}
+                    <span className="mj-fl-time">
+                      {reg.is_open && reg.open_session_opened_at ? (
+                        <>
+                          <ClockIcon size={15} />
+                          desde {formatServerTime(reg.open_session_opened_at)}
+                        </>
+                      ) : null}
+                    </span>
                   </li>
                 );
               })}
@@ -369,46 +402,108 @@ export function DashboardScreen({
           )}
         </section>
 
-        <section className="mj-card mj-dash-panel" aria-labelledby="dash-top-title">
-          <div className="mj-card-header">
-            <h2 id="dash-top-title" className="mj-card-title">
+        <section className="mj-fl-group" aria-labelledby="dash-top-title">
+          <div className="mj-fl-group-head">
+            <h2 id="dash-top-title" className="mj-fl-group-title">
+              <span className="mj-fl-dot is-brand" aria-hidden="true" />
               Más vendido hoy
             </h2>
-            <button
-              type="button"
-              className="mj-btn mj-btn-ghost mj-btn-sm"
-              onClick={() => onNavigate('admin-reports')}
-            >
-              <span>Reportes</span>
-              <ChevronRightIcon size={16} />
-            </button>
+            <div className="mj-fl-group-meta">
+              <button
+                type="button"
+                className="mj-btn mj-btn-ghost mj-btn-sm"
+                onClick={() => onNavigate('admin-reports')}
+              >
+                <span>Reportes</span>
+                <ChevronRightIcon size={16} />
+              </button>
+            </div>
           </div>
 
           {loading ? (
-            <p className="mj-dash-empty">Consultando ventas…</p>
+            <p className="mj-fl-empty">Consultando ventas…</p>
           ) : today.topProducts.length === 0 ? (
-            <p className="mj-dash-empty">Todavía no hay ventas hoy.</p>
+            <p className="mj-fl-empty">Todavía no hay ventas hoy.</p>
           ) : (
-            <ol className="mj-dash-top-list">
-              {today.topProducts.map((p) => (
-                <li key={p.sku} className="mj-dash-top-row">
-                  <span className="mj-dash-top-sku">{p.sku}</span>
-                  <span className="mj-dash-top-bar" aria-hidden="true">
+            <ol className="mj-fl-rows">
+              {today.topProducts.map((p, index) => (
+                <li key={p.sku} className="mj-fl-row">
+                  <span className="mj-fl-rank" aria-hidden="true">
+                    {index + 1}
+                  </span>
+                  <div className="mj-fl-row-main">
+                    <div className="mj-fl-row-title mj-dash-top-sku">{p.sku}</div>
+                    <div className="mj-fl-row-sub">{p.units} u.</div>
+                  </div>
+                  <span className="mj-fl-row-bar" aria-hidden="true">
                     <span
                       style={{
                         width: `${maxUnits ? Math.max(6, (p.units / maxUnits) * 100) : 0}%`,
                       }}
                     />
                   </span>
-                  <span className="mj-dash-top-units">{p.units} u.</span>
-                  <span className="mj-dash-top-total">
-                    {formatCentsToBolivianos(p.total_cents)}
-                  </span>
+                  <span className="mj-fl-amount">{formatCentsToBolivianos(p.total_cents)}</span>
                 </li>
               ))}
             </ol>
           )}
         </section>
+      </div>
+    </div>
+  );
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '·';
+  const first = parts[0][0] ?? '';
+  const last = parts.length > 1 ? (/^\d+$/.test(parts[parts.length - 1]) ? parts[parts.length - 1] : parts[parts.length - 1][0]) : '';
+  return (first + last).toUpperCase().slice(0, 2);
+}
+
+interface StatTileProps {
+  tone: 'is-yellow' | 'is-sky' | 'is-blue' | 'is-ink';
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  of?: number;
+  ariaValue?: string;
+  note: string;
+  ticks?: { on: number; total: number };
+  goLabel: string;
+  onGo: () => void;
+}
+
+/** Tarjeta de cifra en color: ícono, acceso directo, número y, si aplica, una marca por elemento. */
+function StatTile({ tone, icon, label, value, of, ariaValue, note, ticks, goLabel, onGo }: StatTileProps) {
+  const total = ticks ? Math.min(ticks.total, 24) : 0;
+  const on = ticks ? Math.min(ticks.on, total) : 0;
+  return (
+    <div className={`mj-fl-stat ${tone}`}>
+      <div className="mj-fl-stat-top">
+        <span className="mj-fl-stat-icon" aria-hidden="true">
+          {icon}
+        </span>
+        <button type="button" className="mj-fl-stat-go" onClick={onGo} aria-label={goLabel} title={goLabel}>
+          <ArrowUpRightIcon size={16} />
+        </button>
+      </div>
+      <div>
+        <div className="mj-fl-stat-label">{label}</div>
+        <div className="mj-fl-stat-bottom">
+          <div className="mj-fl-stat-value" aria-label={ariaValue}>
+            {value}
+            {of !== undefined && <span className="mj-fl-stat-of">de {of}</span>}
+          </div>
+          {ticks && total > 0 && (
+            <span className="mj-fl-ticks" aria-hidden="true">
+              {Array.from({ length: total }, (_, i) => (
+                <span key={i} className={i < on ? 'is-on' : ''} />
+              ))}
+            </span>
+          )}
+        </div>
+        <div className="mj-fl-stat-note">{note}</div>
       </div>
     </div>
   );

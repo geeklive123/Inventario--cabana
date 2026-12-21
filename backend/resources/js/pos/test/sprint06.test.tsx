@@ -369,8 +369,15 @@ describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ven
     // y Reportes ya no muestra su propio selector.
     const shellSwitcher = within(
       screen.getByRole('complementary', { name: 'Navegación principal' }),
-    ).getByLabelText('Sucursal');
-    expect(shellSwitcher).toHaveValue('1');
+    ).getByRole('button', { name: /^Sucursal Sucursal Central$/ });
+    expect(shellSwitcher).toHaveAttribute('aria-haspopup', 'listbox');
+    // La lista propia muestra ambas sucursales con la activa marcada
+    fireEvent.click(shellSwitcher);
+    const options = within(screen.getByRole('listbox', { name: 'Sucursal' })).getAllByRole('option');
+    expect(options.map((o) => o.textContent)).toEqual(['Sucursal Central', 'Sucursal Norte']);
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     const localSelector = await screen.findByLabelText('Sucursal autorizada');
     expect(localSelector.closest('.mj-field')).toHaveStyle({ display: 'none' });
 

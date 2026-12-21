@@ -1519,41 +1519,176 @@ button.mj-workstation-pill.is-link:hover {
   }
 }
 
-/* ==================== MENÚ MÓVIL: SE ABRE DESDE «MÁS» ==================== */
-.mj-sidebar-close {
+/* ==================== MÓVIL: BARRA INFERIOR Y HOJA «MÁS» ==================== */
+.mj-more-backdrop,
+.mj-more-sheet {
   display: none;
 }
 
 @media (max-width: 960px) {
-  .mj-sidebar-top {
+  /* El menú lateral no existe en móvil: navegan la barra inferior y la hoja que sube desde ella. */
+  .mj-sidebar {
+    display: none;
+  }
+
+  .mj-bottom-nav-icon {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .mj-bottom-nav-alert {
+    position: absolute;
+    top: -2px;
+    right: -4px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--cb-danger, #c0392b);
+    box-shadow: 0 0 0 2px #ffffff;
+  }
+
+  .mj-more-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 34;
+    background: rgba(15, 42, 64, 0.42);
+    animation: mj-more-fade 0.2s ease-out;
+  }
+
+  /* La hoja queda justo encima de la barra inferior, que sigue visible y marca «Más». */
+  .mj-more-sheet {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    z-index: 35;
+    max-height: calc(100dvh - 140px);
+    padding: 8px 12px 12px;
+    overflow-y: auto;
+    background: #ffffff;
+    border-radius: 24px 24px 0 0;
+    box-shadow: 0 -12px 32px rgba(15, 42, 64, 0.16);
+    outline: none;
+    animation: mj-more-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .mj-more-grabber {
+    width: 36px;
+    height: 4px;
+    margin: 0 auto 4px;
+    border-radius: 2px;
+    background: #d8e1ea;
+  }
+
+  .mj-more-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    padding: 4px 4px 8px 8px;
   }
 
-  .mj-sidebar-close {
+  .mj-more-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--cb-ink, #0f2a40);
+  }
+
+  .mj-more-close {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
-    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
     border: 0;
-    border-radius: 10px;
+    border-radius: 50%;
+    background: #f3f6f9;
+    color: var(--cb-ink, #0f2a40);
+    cursor: pointer;
+  }
+
+  .mj-more-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .mj-more-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 60px;
+    padding: 8px 12px 8px 8px;
+    border: 0;
+    border-radius: 16px;
     background: transparent;
-    color: rgba(255, 255, 255, 0.85);
+    color: var(--cb-ink, #0f2a40);
+    font: inherit;
+    text-align: left;
     cursor: pointer;
     transition: background-color 0.15s ease;
   }
 
-  .mj-sidebar-close:hover {
-    background: rgba(255, 255, 255, 0.1);
+  .mj-more-item:hover,
+  .mj-more-item:active {
+    background: #f3f6f9;
   }
 
-  .mj-sidebar-close:focus-visible {
-    outline: 2px solid #ffffff;
-    outline-offset: 2px;
+  .mj-more-item > svg {
+    flex-shrink: 0;
+    color: #74838f;
+  }
+
+  .mj-more-item-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    background: #f3f6f9;
+    color: var(--cb-primary, #1f6aa3);
+  }
+
+  .mj-more-item-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+  }
+
+  .mj-more-item-label {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .mj-more-item-hint {
+    font-size: 13px;
+    color: var(--cb-text-secondary, #4a5d6e);
+  }
+
+  .mj-more-item.is-active {
+    background: var(--cb-ink, #0f2a40);
+    color: #ffffff;
+  }
+
+  .mj-more-item.is-active .mj-more-item-icon {
+    background: #f9ed30;
+    color: var(--cb-ink, #0f2a40);
+  }
+
+  .mj-more-item.is-active .mj-more-item-hint,
+  .mj-more-item.is-active > svg {
+    color: rgba(255, 255, 255, 0.72);
   }
 
   .mj-mobile-topbar {
@@ -1619,17 +1754,150 @@ button.mj-workstation-pill.is-link:hover {
 .mj-branch-switcher-chevron {
   flex-shrink: 0;
   color: rgba(255, 255, 255, 0.72);
+  transition: transform 0.18s ease;
 }
 
-/* El select nativo cubre toda la tarjeta: abre el selector del sistema y es accesible. */
-.mj-branch-switcher-select {
-  position: absolute;
-  inset: 0;
+/* Botón que abre la lista propia de sucursales */
+button.mj-branch-switcher {
   width: 100%;
-  height: 100%;
-  opacity: 0;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
-  font-size: 16px;
+}
+
+button.mj-branch-switcher:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+button.mj-branch-switcher.is-light:focus-visible {
+  outline-color: var(--cb-primary);
+}
+
+.mj-branch-switcher-wrap {
+  position: relative;
+}
+
+.mj-branch-switcher-wrap.is-open .mj-branch-switcher-chevron {
+  transform: rotate(180deg);
+}
+
+.mj-branch-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+  border-radius: 16px;
+  border: 1px solid #d8e1ea;
+  background: #ffffff;
+  color: var(--cb-ink, #0f2a40);
+  box-shadow: 0 12px 32px rgba(15, 42, 64, 0.22);
+  outline: none;
+  animation: mj-branch-menu-in 0.16s ease-out;
+}
+
+/* En el menú lateral la tarjeta está abajo: la lista abre hacia arriba */
+.mj-branch-switcher-wrap.is-dark .mj-branch-menu {
+  bottom: calc(100% + 8px);
+}
+
+.mj-branch-switcher-wrap.is-light .mj-branch-menu {
+  top: calc(100% + 8px);
+  animation-name: mj-branch-menu-in-down;
+}
+
+.mj-branch-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.mj-branch-option-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: #74838f;
+}
+
+.mj-branch-option-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mj-branch-option-check {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 16px;
+  color: var(--cb-primary, #1f6aa3);
+}
+
+.mj-branch-option.is-active {
+  background: #f3f6f9;
+}
+
+.mj-branch-option.is-selected {
+  color: var(--cb-primary, #1f6aa3);
+}
+
+.mj-branch-option.is-selected .mj-branch-option-icon {
+  color: var(--cb-primary, #1f6aa3);
+}
+
+/* La lista recibe el foco para el teclado; el anillo se dibuja en la opción activa */
+.mj-sidebar .mj-branch-menu:focus-visible,
+.mj-branch-menu:focus-visible {
+  outline: none;
+}
+
+.mj-branch-menu:focus-visible .mj-branch-option.is-active {
+  box-shadow: inset 0 0 0 2px var(--cb-primary, #1f6aa3);
+}
+
+@keyframes mj-branch-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mj-branch-menu-in-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-branch-menu {
+    animation: none;
+  }
+  .mj-branch-switcher-chevron {
+    transition: none;
+  }
 }
 
 .mj-branch-switcher.is-light {
@@ -1656,7 +1924,8 @@ button.mj-workstation-pill.is-link:hover {
   color: var(--cb-text-secondary);
 }
 
-.mj-sidebar-footer .mj-branch-switcher {
+.mj-sidebar-footer .mj-branch-switcher-wrap,
+.mj-sidebar-footer .mj-branch-switcher.is-static {
   margin: 4px 0 10px;
 }
 
@@ -1719,34 +1988,81 @@ button.mj-workstation-pill.is-link:hover {
     outline-offset: 2px;
   }
 
+  /* Oscurece la página, incluida la barra superior; el avatar queda por encima. */
   .mj-account-backdrop {
     position: fixed;
     inset: 0;
     z-index: 60;
+    background: rgba(15, 42, 64, 0.32);
+    animation: mj-more-fade 0.18s ease-out;
   }
 
+  .mj-account-btn[aria-expanded='true'] {
+    position: relative;
+    z-index: 62;
+  }
+
+  /* La barra superior crea su propio apilamiento: al abrir la cuenta sube por encima de todo,
+     para que el velo cubra también la barra inferior. */
+  .mj-mobile-topbar.is-account-open {
+    z-index: 70;
+  }
+
+  /* Dentro de la tarjeta la lista de sucursales se despliega en su lugar y empuja lo de abajo. */
+  .mj-account-pop .mj-branch-menu {
+    position: static;
+    margin-top: 8px;
+    padding: 4px;
+    border-color: #e3e9ef;
+    box-shadow: none;
+  }
+
+  /* Tarjeta de cuenta a todo el ancho, con una punta que señala el avatar. */
   .mj-account-pop {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 10px);
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: 66px;
     z-index: 61;
-    width: min(320px, calc(100vw - 24px));
-    padding: 14px;
+    padding: 16px;
     display: flex;
     flex-direction: column;
     gap: 12px;
     background: #ffffff;
-    border: 1px solid var(--mj-border);
-    border-radius: 14px;
-    box-shadow: 0 12px 32px rgba(15, 42, 64, 0.16);
-    animation: mj-account-in 0.16s ease-out;
+    border: 1px solid #d8e1ea;
+    border-radius: 20px;
+    box-shadow: 0 16px 40px rgba(15, 42, 64, 0.18);
+    transform-origin: calc(100% - 22px) 0;
+    animation: mj-account-in 0.18s ease-out;
+  }
+
+  .mj-account-pop::before {
+    content: '';
+    position: absolute;
+    top: -8px;
+    right: 14px;
+    width: 14px;
+    height: 14px;
+    background: #ffffff;
+    border-left: 1px solid #d8e1ea;
+    border-top: 1px solid #d8e1ea;
+    border-radius: 3px 0 0 0;
+    transform: rotate(45deg);
   }
 
   .mj-account-head {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
+    padding: 0 4px;
+  }
+
+  .mj-account-head .mj-avatar {
+    width: 48px;
+    height: 48px;
+    font-size: 16px;
+    flex-shrink: 0;
   }
 
   .mj-account-meta {
@@ -1754,48 +2070,111 @@ button.mj-workstation-pill.is-link:hover {
   }
 
   .mj-account-name {
-    font-size: 15px;
-    font-weight: 600;
+    font-size: 16px;
+    font-weight: 700;
     color: var(--cb-ink, #0f2a40);
   }
 
   .mj-account-role {
-    font-size: 12px;
+    font-size: 13px;
     color: var(--cb-text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
+  .mj-account-pop .mj-branch-switcher {
+    min-height: 60px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: #f3f6f9;
+    border-color: #e3e9ef;
+  }
+
+  .mj-account-divider {
+    height: 1px;
+    margin: 0 -4px;
+    background: #e3e9ef;
+  }
+
+  .mj-account-actions {
+    display: flex;
+    flex-direction: column;
+    margin: -4px -6px -6px;
+  }
+
   .mj-account-action {
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-height: 44px;
+    gap: 12px;
+    width: 100%;
+    min-height: 48px;
     padding: 0 10px;
     border: 0;
-    border-top: 1px solid var(--mj-border);
-    border-radius: 0 0 8px 8px;
+    border-radius: 12px;
     background: transparent;
     color: var(--cb-ink, #0f2a40);
     font: inherit;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 500;
+    text-align: left;
     cursor: pointer;
+    transition: background-color 0.15s ease;
   }
 
-  .mj-account-action:hover {
-    background: #f4f7fa;
+  .mj-account-action > svg {
+    color: #4a5d6e;
+  }
+
+  .mj-account-action:hover,
+  .mj-account-action:active {
+    background: #f3f6f9;
+  }
+
+  .mj-account-action.is-danger {
+    color: #b42318;
+  }
+
+  .mj-account-action.is-danger > svg {
+    color: #b42318;
   }
 
   @keyframes mj-account-in {
-    from { opacity: 0; transform: translateY(-4px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+    to { opacity: 1; transform: none; }
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mj-account-pop {
+  .mj-account-pop,
+  .mj-account-backdrop {
+    animation: none;
+  }
+}
+
+@keyframes mj-more-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes mj-more-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-more-sheet,
+  .mj-more-backdrop {
     animation: none;
   }
 }
