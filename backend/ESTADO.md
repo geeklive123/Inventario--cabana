@@ -147,7 +147,7 @@ Al revisar Git, `feature/qr-backend` estaba en `a95ccd8` y `feature/ui-cabana` e
 
 ## Piloto de impresión — una copia
 
-El requisito comercial cambió a un ticket automático de cliente por venta. El piloto de `feature/impresion` conserva la venta digital, crea un trabajo único y ejecuta un corte; el historial de trabajos anteriores, incluida la copia caja, no se modifica. La reimpresión individual autorizada y una segunda copia configurable quedan pendientes para la implementación definitiva. La prueba física del nuevo comportamiento sigue pendiente de aprobación; después se preparará el plan de consolidación.
+El requisito comercial cambió a un ticket automático de cliente por venta. El piloto de `feature/impresion` conserva la venta digital, crea un trabajo único y ejecuta un corte; el historial de trabajos anteriores, incluida la copia caja, no se modifica. La reimpresión individual autorizada y una segunda copia configurable quedan pendientes para la implementación definitiva. El propietario confirmó y aprobó la prueba física: venta registrada, un ticket automático sin diálogo, importes y corte correctos. El plan para la próxima sesión está en [PLAN_CONSOLIDACION.md](../docs/PLAN_CONSOLIDACION.md).
 
-Verificación del cambio: 4 pruebas específicas del piloto, suite PHP completa de 84 pruebas y 978 aserciones, compilación Vite y 37 pruebas React aprobadas. Las pruebas no imprimieron; falta la venta y observación física de un solo ticket. El paquete JavaScript mantiene el aviso de tamaño superior a 500 kB.
+Verificación del cambio: 4 pruebas específicas del piloto, suite PHP completa de 84 pruebas y 978 aserciones, compilación Vite y 37 pruebas React aprobadas. Las pruebas automatizadas no imprimieron; posteriormente el propietario observó y aprobó la venta y un solo ticket físico. El paquete JavaScript mantiene el aviso de tamaño superior a 500 kB.
 
