@@ -523,7 +523,7 @@ export function BranchCatalogScreen({
                                   {formatCentsToBolivianos(p.retail_cents)}
                                 </div>
                                 <span className="mj-badge mj-badge-wholesale mj-price-wholesale">
-                                  Mayorista {formatCentsToBolivianos(p.wholesale_cents)}
+                                  Mayorista {formatCentsToBolivianos(p.wholesale_cents)} · desde {p.wholesale_min_units ?? 3} u.
                                 </span>
                               </div>
                             </td>

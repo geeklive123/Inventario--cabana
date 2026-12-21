@@ -16,6 +16,7 @@ import {
   HomeIcon,
   ImportReviewIcon,
   InventoryIcon,
+  ReceiptIcon,
   LogoutIcon,
   MoreIcon,
   PackageIcon,
@@ -95,11 +96,13 @@ const CASHIER_ITEMS: NavItem[] = [
 const ADMIN_OPERATION_ITEMS: NavItem[] = [
   { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
   { screen: 'inventory', label: 'Inventario', icon: <InventoryIcon /> },
+  { screen: 'admin-receipts', label: 'Recepciones', icon: <ReceiptIcon /> },
   { screen: 'admin-reports', label: 'Reportes', icon: <ChartBarIcon /> },
 ];
 
 /** Breve descripción de cada sección en la hoja "Más" del móvil. */
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
+  'admin-receipts': 'Mercadería que llega por contenedor',
   'admin-catalog-imports': 'Importar y revisar el catálogo',
   'admin-qr-incidents': 'Cobros QR por revisar',
   'admin-users': 'Cuentas del personal',
@@ -200,7 +203,9 @@ export function AppShell({
 
   // Secciones de administración que no caben en la barra inferior.
   const moreItems = isAdmin
-    ? adminItems.filter((item) => !quickItems.some((quick) => quick.screen === item.screen))
+    ? [...ADMIN_OPERATION_ITEMS, ...adminItems].filter(
+        (item) => !quickItems.some((quick) => quick.screen === item.screen),
+      )
     : [];
 
   useEffect(() => {

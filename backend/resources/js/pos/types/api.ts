@@ -30,6 +30,8 @@ export interface AdminUser {
   role: UserRole;
   active: boolean;
   branch_ids: number[];
+  /** Solo cajeras: si ya tiene PIN para entrar desde un equipo autorizado. */
+  has_pin?: boolean;
 }
 
 export interface CreateUserPayload {
@@ -110,6 +112,8 @@ export interface ProductBase {
   image_urls: string[];
   retail_cents: number;
   wholesale_cents: number;
+  /** Unidades del mismo producto desde las que se cobra mayorista. */
+  wholesale_min_units?: number;
   sell_unit: boolean;
   sell_dozen: boolean;
   sell_box: boolean;
@@ -140,6 +144,7 @@ export interface AdminProductPayload {
   cost_cents: number | null;
   retail_cents: number;
   wholesale_cents: number;
+  wholesale_min_units?: number;
   image_urls: string[];
   sell_unit: boolean;
   sell_dozen: boolean;
@@ -288,6 +293,10 @@ export interface QuoteLine {
   units: number;
   unit_price_cents: number;
   subtotal_cents: number;
+  price_tier?: 'retail' | 'wholesale';
+  wholesale_min_units?: number;
+  retail_cents?: number;
+  wholesale_cents?: number;
   stock_mode: StockMode;
   stock_units: number | null;
   stock_label: string;
@@ -799,6 +808,7 @@ export type AppScreen =
   | 'cash-sessions'
   | 'catalog-products'
   | 'inventory'
+  | 'admin-receipts'
   | 'admin-reports'
   | 'admin-products'
   | 'admin-catalog-imports'
@@ -823,4 +833,117 @@ export interface RegisterSessionDetailExtended extends RegisterSessionDetail {
   difference_note?: string | null;
   forced_close?: boolean;
   close_reason?: string | null;
+}
+
+// ============================================================================
+// Recepción de mercadería (contenedores y pedidos)
+// ============================================================================
+
+export interface PurchaseReceiptSummary {
+  id: number;
+  branch_id: number;
+  supplier: string | null;
+  container: string | null;
+  document: string | null;
+  note: string | null;
+  /** manual: registrada aquí; migrated: historial del sistema anterior (no movió stock). */
+  source: 'manual' | 'migrated' | string;
+  total_units: number;
+  total_cost_cents: number | null;
+  line_count: number;
+  user_name: string | null;
+  received_at: string;
+}
+
+export interface PurchaseReceiptLine {
+  product_id: number;
+  sku: string;
+  name: string;
+  units: number;
+  unit_cost_cents: number | null;
+  image_url: string | null;
+}
+
+export interface PurchaseReceiptCorrection {
+  id: number;
+  reason: string;
+  delta_units: number;
+  user_name: string | null;
+  created_at: string;
+  lines: Array<{
+    sku: string;
+    name: string;
+    units_before: number;
+    units_after: number;
+    cost_before_cents: number | null;
+    cost_after_cents: number | null;
+  }>;
+}
+
+export interface PurchaseReceiptFile {
+  id: number;
+  name: string;
+  mime: string;
+  size_bytes: number;
+  is_image: boolean;
+  user_name: string | null;
+  url: string;
+  created_at: string;
+}
+
+export interface PurchaseReceiptDetail extends PurchaseReceiptSummary {
+  lines: PurchaseReceiptLine[];
+  corrections?: PurchaseReceiptCorrection[];
+  files?: PurchaseReceiptFile[];
+}
+
+export interface CorrectPurchaseReceiptPayload {
+  reason: string;
+  lines: Array<{ sku: string; units: number; unit_cost_cents?: number | null }>;
+}
+
+export interface PurchaseReceiptList extends PaginatedResponse<PurchaseReceiptSummary> {
+  totals: { receipts: number; units: number; containers: number };
+}
+
+export interface CreatePurchaseReceiptPayload {
+  supplier: string | null;
+  container: string | null;
+  document: string | null;
+  note: string | null;
+  update_cost: boolean;
+  lines: Array<{ sku: string; units: number; unit_cost_cents: number | null }>;
+}
+
+// ============================================================================
+// Historial de cambios del producto
+// ============================================================================
+
+export interface ProductChange {
+  id: number;
+  /** create, update, receipt_cost */
+  action: string;
+  note: string | null;
+  user_name: string | null;
+  created_at: string;
+  /** campo → [antes, después] */
+  changes: Record<string, [string | number | boolean | null, string | number | boolean | null]>;
+}
+
+// ============================================================================
+// Equipos autorizados y entrada con PIN
+// ============================================================================
+
+export interface DeviceStatus {
+  authorized: boolean;
+  name: string | null;
+}
+
+export interface PosDevice {
+  id: number;
+  name: string;
+  is_current: boolean;
+  created_by_name: string | null;
+  created_at: string;
+  last_used_at: string | null;
 }

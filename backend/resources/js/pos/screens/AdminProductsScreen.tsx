@@ -21,6 +21,7 @@ import {
   TrashIcon,
 } from '../components/Icons';
 import { ProductPresentationsBadges } from '../components/ProductBadges';
+import { ProductChangeHistory } from '../components/ProductChangeHistory';
 import { ProductDetailModal } from '../components/ProductDetailModal';
 import type { AdminProduct, AdminProductPayload, AppScreen } from '../types/api';
 import { precheckImageFile, resolveImageUrl } from '../utils/imageUrl';
@@ -47,6 +48,7 @@ interface ProductFormState {
   description: string;
   retailBs: string;
   wholesaleBs: string;
+  wholesaleMinUnits: string;
   costBs: string;
   sellUnit: boolean;
   sellDozen: boolean;
@@ -66,6 +68,7 @@ const EMPTY_FORM: ProductFormState = {
   description: '',
   retailBs: '',
   wholesaleBs: '',
+  wholesaleMinUnits: '3',
   costBs: '',
   sellUnit: true,
   sellDozen: false,
@@ -90,6 +93,7 @@ const FIELD_ORDER: Array<[string, string]> = [
   ['description', 'prod-description'],
   ['retail_cents', 'prod-retail-bs'],
   ['wholesale_cents', 'prod-wholesale-bs'],
+  ['wholesale_min_units', 'prod-wholesale-min'],
   ['cost_cents', 'prod-cost-bs'],
   ['presentations', 'prod-sell-unit'],
   ['sell_unit', 'prod-sell-unit'],
@@ -109,6 +113,7 @@ function productToFormState(p: AdminProduct): ProductFormState {
     description: p.description ?? '',
     retailBs: centsToDecimalInput(p.retail_cents),
     wholesaleBs: centsToDecimalInput(p.wholesale_cents),
+    wholesaleMinUnits: String(p.wholesale_min_units ?? 3),
     costBs: centsToDecimalInput(p.cost_cents),
     sellUnit: p.sell_unit,
     sellDozen: p.sell_dozen,
@@ -449,6 +454,11 @@ export function AdminProductsScreen({
       }
     }
 
+    const wholesaleMinUnits = Number(form.wholesaleMinUnits.trim());
+    if (!/^\d+$/.test(form.wholesaleMinUnits.trim()) || wholesaleMinUnits < 1 || wholesaleMinUnits > 100000) {
+      localErrors.wholesale_min_units = ['Escribe desde cuántas unidades se cobra mayorista (1 o más).'];
+    }
+
     if (Object.keys(localErrors).length > 0 || retail.cents === null || wholesale.cents === null) {
       setFieldErrors(localErrors);
       focusFirstInvalid(localErrors);
@@ -480,6 +490,7 @@ export function AdminProductsScreen({
       cost_cents: costCents,
       retail_cents: retail.cents,
       wholesale_cents: wholesale.cents,
+      wholesale_min_units: wholesaleMinUnits,
       image_urls: finalImageUrls,
       sell_unit: form.sellUnit,
       sell_dozen: form.sellDozen,
@@ -712,6 +723,7 @@ export function AdminProductsScreen({
                             <div className="mj-price-cell-wholesale">
                               <span className="mj-badge mj-badge-wholesale">Mayorista</span>
                               <span>{formatCentsToBolivianos(p.wholesale_cents)}</span>
+                              <span className="mj-product-cell-meta">desde {p.wholesale_min_units ?? 3} u.</span>
                             </div>
                             {zeroPrice && (
                               <span className="mj-badge mj-badge-danger">
@@ -977,7 +989,7 @@ export function AdminProductsScreen({
                     aria-invalid={Boolean(fieldErrors.retail_cents)}
                     required
                   />
-                  <span className="mj-field-hint">Para 1 o 2 unidades.</span>
+                  <span className="mj-field-hint">Cuando se llevan menos unidades que el mínimo mayorista.</span>
                   <FieldErrors messages={fieldErrors.retail_cents} />
                 </div>
 
@@ -998,8 +1010,31 @@ export function AdminProductsScreen({
                     aria-invalid={Boolean(fieldErrors.wholesale_cents)}
                     required
                   />
-                  <span className="mj-field-hint">Desde 3 unidades del mismo producto.</span>
                   <FieldErrors messages={fieldErrors.wholesale_cents} />
+                  <label className="mj-label mj-wholesale-min-label" htmlFor="prod-wholesale-min">
+                    Mayorista desde
+                  </label>
+                  <div className="mj-input-suffix">
+                    <input
+                      id="prod-wholesale-min"
+                      type="text"
+                      inputMode="numeric"
+                      className={`mj-input ${fieldErrors.wholesale_min_units ? 'has-error' : ''}`}
+                      value={form.wholesaleMinUnits}
+                      maxLength={6}
+                      onChange={(e) =>
+                        updateField('wholesaleMinUnits', e.target.value, 'wholesale_min_units')
+                      }
+                      disabled={saving}
+                      aria-invalid={Boolean(fieldErrors.wholesale_min_units)}
+                      aria-describedby="prod-wholesale-min-hint"
+                    />
+                    <span aria-hidden="true">u.</span>
+                  </div>
+                  <span className="mj-field-hint" id="prod-wholesale-min-hint">
+                    Unidades del mismo producto en una venta. Lo normal es 3; algunos productos van desde 12.
+                  </span>
+                  <FieldErrors messages={fieldErrors.wholesale_min_units} />
                 </div>
 
                 <div className="mj-field">
@@ -1187,6 +1222,8 @@ export function AdminProductsScreen({
               </span>
               <FieldErrors messages={fieldErrors.image_urls} />
             </div>
+
+            {formMode === 'edit' && editingId !== null && <ProductChangeHistory productId={editingId} />}
 
             <div className="mj-modal-footer is-sticky">
               <button type="button" className="mj-btn mj-btn-ghost" onClick={() => {

@@ -4,10 +4,12 @@ import {
   listAdminBranches,
   listAdminUsers,
   resetAdminUserPassword,
+  setCashierPin,
   updateAdminUser,
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { AdminDialog, CloseIcon, KeyIcon, PencilIcon } from '../components/AdminDialog';
+import { AuthorizedDevices } from '../components/AuthorizedDevices';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { confirmDiscard } from '../hooks/useDialog';
 import { LinkBranchIcon, PlusIcon, RefreshIcon } from '../components/Icons';
@@ -103,6 +105,7 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
   const [passwordUser, setPasswordUser] = useState<AdminUser | null>(null);
+  const [pinUser, setPinUser] = useState<AdminUser | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -269,6 +272,9 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
                         {u.id === currentUser.id && (
                           <span className="mj-badge mj-badge-neutral">Tú</span>
                         )}
+                        {u.role === 'cashier' && u.has_pin && (
+                          <span className="mj-badge mj-badge-neutral">Con PIN</span>
+                        )}
                         <span className="mj-people-email">{u.email}</span>
                       </div>
                     </td>
@@ -317,6 +323,19 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
                           <KeyIcon />
                           <span>Contraseña</span>
                         </button>
+                        {u.role === 'cashier' && (
+                          <button
+                            type="button"
+                            className="mj-btn mj-btn-ghost mj-btn-sm"
+                            onClick={() => {
+                              setSuccessMsg(null);
+                              setPinUser(u);
+                            }}
+                            aria-label={`${u.has_pin ? 'Cambiar' : 'Asignar'} PIN de ${u.name}`}
+                          >
+                            <span>{u.has_pin ? 'Cambiar PIN' : 'Asignar PIN'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="mj-btn mj-btn-secondary mj-btn-sm"
@@ -365,6 +384,23 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
         />
       )}
 
+      {pinUser && (
+        <PinDialog
+          user={pinUser}
+          onClose={() => setPinUser(null)}
+          onDone={(target, hasPin) => {
+            setPinUser(null);
+            setLastCreatedUserId(null);
+            setUsers((prev) => prev.map((u) => (u.id === target.id ? { ...u, has_pin: hasPin } : u)));
+            setSuccessMsg(
+              hasPin
+                ? `PIN de ${target.name} guardado. Ya puede entrar con él desde los equipos autorizados.`
+                : `${target.name} ya no tiene PIN: entrará con su correo y contraseña.`,
+            );
+          }}
+        />
+      )}
+
       {passwordUser && (
         <ResetPasswordDialog
           user={passwordUser}
@@ -378,6 +414,8 @@ export function AdminUsersScreen({ currentUser, onAssignBranchesForUser }: Admin
           }}
         />
       )}
+
+      <AuthorizedDevices />
     </div>
   );
 }
@@ -912,6 +950,127 @@ function ResetPasswordDialog({ user, onClose, onDone }: ResetPasswordDialogProps
           <button type="submit" className="mj-btn mj-btn-primary" disabled={saving}>
             <KeyIcon />
             <span>{saving ? 'Guardando…' : 'Cambiar contraseña'}</span>
+          </button>
+        </div>
+      </form>
+    </AdminDialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// PIN de cajera
+// ---------------------------------------------------------------------------
+
+interface PinDialogProps {
+  user: AdminUser;
+  onClose: () => void;
+  onDone: (user: AdminUser, hasPin: boolean) => void;
+}
+
+export function validatePin(pin: string): string | null {
+  if (!/^\d{4,6}$/.test(pin)) return 'El PIN debe tener de 4 a 6 números.';
+  if (/^(\d)\1+$/.test(pin) || '0123456789'.includes(pin) || '9876543210'.includes(pin)) {
+    return 'Elige un PIN menos obvio: sin números repetidos ni seguidos.';
+  }
+  return null;
+}
+
+function PinDialog({ user, onClose, onDone }: PinDialogProps) {
+  const [pin, setPin] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
+
+  async function save(next: string | null) {
+    setError(null);
+    if (next !== null) {
+      const problem = validatePin(next);
+      setFieldError(problem);
+      if (problem) return;
+    }
+    setSaving(true);
+    try {
+      const res = await setCashierPin(user.id, next);
+      setPin('');
+      onDone(user, res.has_pin);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const msg = err.fieldErrors.pin?.[0];
+        if (msg) setFieldError(msg);
+        else setError(err.message);
+      } else {
+        setError('No se pudo guardar el PIN. Intenta de nuevo.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <AdminDialog
+      titleId="modal-pin-title"
+      title={user.has_pin ? 'Cambiar PIN' : 'Asignar PIN'}
+      onClose={onClose}
+      busy={saving}
+      dirty={pin !== ''}
+    >
+      <p className="mj-people-dialog-lead">
+        PIN para que <strong>{user.name}</strong> entre rápido desde las cajas autorizadas. Fuera de esos
+        equipos sigue entrando con su correo.
+      </p>
+      <FeedbackBanner kind="error" message={error} onDismiss={() => setError(null)} />
+      <form
+        className="mj-form-grid"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(pin);
+        }}
+        noValidate
+      >
+        <div className="mj-field">
+          <label className="mj-label" htmlFor="user-pin">
+            PIN nuevo
+          </label>
+          <input
+            id="user-pin"
+            className={`mj-input mj-pin-field ${fieldError ? 'has-error' : ''}`}
+            type="password"
+            inputMode="numeric"
+            autoComplete="new-password"
+            maxLength={6}
+            value={pin}
+            onChange={(e) => {
+              setFieldError(null);
+              setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+            }}
+            disabled={saving}
+            aria-invalid={fieldError ? true : undefined}
+            aria-describedby="user-pin-hint"
+            autoFocus
+          />
+          <span id="user-pin-hint" className="mj-field-hint">
+            De 4 a 6 números, distinto al de las demás cajeras. Entrégaselo en persona.
+          </span>
+          {fieldError && <span className="mj-field-error">{fieldError}</span>}
+        </div>
+        <div className="mj-modal-footer is-sticky">
+          {user.has_pin && (
+            <button
+              type="button"
+              className="mj-btn mj-btn-ghost"
+              onClick={() => {
+                if (window.confirm(`¿Quitar el PIN de ${user.name}?`)) void save(null);
+              }}
+              disabled={saving}
+            >
+              Quitar PIN
+            </button>
+          )}
+          <button type="button" className="mj-btn mj-btn-ghost" onClick={onClose} disabled={saving}>
+            Cancelar
+          </button>
+          <button type="submit" className="mj-btn mj-btn-primary" disabled={saving || pin.length < 4}>
+            {saving ? 'Guardando…' : 'Guardar PIN'}
           </button>
         </div>
       </form>

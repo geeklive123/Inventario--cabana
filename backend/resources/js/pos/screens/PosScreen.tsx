@@ -76,6 +76,12 @@ import {
   parseMoneyInput,
 } from '../utils/money';
 
+/** El servidor decide el tramo; si responde una versión anterior, se usa el mínimo clásico de 3. */
+function isWholesaleLine(line: QuoteResponse['lines'][number]): boolean {
+  if (line.price_tier) return line.price_tier === 'wholesale';
+  return line.units >= (line.wholesale_min_units ?? 3);
+}
+
 export interface PosCartRow {
   rowId: string;
   productId: number;
@@ -656,14 +662,14 @@ export function PosScreen({
     saveCartDraft(user.id, selectedBranchId, currentSession?.id ?? null, cart, receivedBs);
   }, [cart, currentSession?.id, hasActiveQrLock, receivedBs, saleUncertain, selectedBranchId, user.id]);
 
-  // Aviso breve cuando una línea pasa a precio mayorista (3+ u.)
+  // Aviso breve cuando una línea alcanza el mínimo mayorista de su producto
   useEffect(() => {
     if (!quote) return;
     const seen = wholesaleSeenRef.current;
     const next = new Map<number, boolean>();
     let newlyWholesale: string | null = null;
     for (const line of quote.lines) {
-      const isWholesale = line.units >= 3;
+      const isWholesale = isWholesaleLine(line);
       next.set(line.product_id, isWholesale);
       if (seen && isWholesale && seen.get(line.product_id) !== true) newlyWholesale = line.name;
     }
@@ -1847,6 +1853,9 @@ export function PosScreen({
                                   <td style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums' }}>
                                     {formatCentsToBolivianos(item.retail_cents)} /{' '}
                                     <strong>{formatCentsToBolivianos(item.wholesale_cents)}</strong>
+                                    <span className="cb-tier-min">
+                                      Mayorista desde {item.wholesale_min_units ?? 3} u.
+                                    </span>
                                   </td>
                                   <td>
                                     <ProductAvailabilityBadge product={item} />
@@ -1918,7 +1927,7 @@ export function PosScreen({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <span className="cb-tier-hint">
                       <TagSmallIcon size={13} />
-                      Desde 3 unidades del mismo producto se cobra precio mayorista
+                      El precio mayorista se cobra desde el mínimo de cada producto
                     </span>
                     {cart.length > 0 && (
                       <button
@@ -1995,7 +2004,10 @@ export function PosScreen({
                             const quoteLine = quoteLineByProductId.get(row.productId);
                             const sameSkuRowCount = rowCountByProductId.get(row.productId) ?? 1;
 
-                            const isWholesale = quoteLine ? quoteLine.units >= 3 : false;
+                            const isWholesale = quoteLine ? isWholesaleLine(quoteLine) : false;
+                            const wholesaleMin = quoteLine?.wholesale_min_units ?? 3;
+                            const unitsToWholesale =
+                              quoteLine && !isWholesale ? wholesaleMin - quoteLine.units : 0;
 
                             const hasShortage = quoteLine
                               ? quoteLine.stock_mode === 'controlled' &&
@@ -2205,6 +2217,13 @@ export function PosScreen({
                                           Público
                                         </span>
                                       )}
+                                      {unitsToWholesale > 0 &&
+                                        (quoteLine.wholesale_cents ?? 0) <
+                                          (quoteLine.retail_cents ?? 0) && (
+                                          <span className="cb-tier-min">
+                                            Mayorista desde {wholesaleMin} u. (faltan {unitsToWholesale})
+                                          </span>
+                                        )}
                                     </div>
                                   ) : (
                                     <span
@@ -2682,6 +2701,7 @@ export function PosScreen({
           bankPaymentConfirmed={activeQrAttempt.bankPaymentConfirmed}
           bankReportedPaid={activeQrAttempt.bankReportedPaid}
           saleId={activeQrAttempt.saleId}
+          expiresAt={activeQrAttempt.expiresAt}
           simulatedBank={qrSimulated}
           onCheckNow={() => void handleCheckQrStatus()}
           onCancelBank={activeQrAttempt.status === 'pending' ? () => void handleCancelBankQr() : undefined}

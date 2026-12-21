@@ -6,6 +6,8 @@ use Illuminate\Validation\ValidationException;
 
 class PosService {
     public const MAX_CENTS = 100000000000000;
+    /** Mínimo mayorista cuando el producto no define el suyo. */
+    public const DEFAULT_WHOLESALE_MIN_UNITS = 3;
     private const MAX_JSON_INTEGER = 9007199254740991;
     private function fail(string $message, string $field='pos'): never { throw ValidationException::withMessages([$field => $message]); }
     /** Texto corto y seguro para mensajes (sin caracteres de control). */
@@ -57,7 +59,8 @@ class PosService {
         }
         ksort($group); $lines=[]; $total=0;
         foreach ($group as $id=>$entry) {
-            $p=$entry['product']; $units=$entry['units']; $price=(int)($units >= 3 ? $p->wholesale_cents : $p->retail_cents);
+            $p=$entry['product']; $units=$entry['units']; $minWholesale=max(1,(int)($p->wholesale_min_units ?? self::DEFAULT_WHOLESALE_MIN_UNITS));
+            $isWholesale=$units >= $minWholesale; $price=(int)($isWholesale ? $p->wholesale_cents : $p->retail_cents);
             if ($price < 0 || $price > intdiv(PHP_INT_MAX,$units)) $this->fail('Total excedido.');
             $subtotal=$units*$price;
             if ($subtotal > self::MAX_CENTS-$total) $this->fail('Total excedido.');
@@ -66,7 +69,7 @@ class PosService {
             $mode=$stock->mode ?? 'controlled';
             // Si la misma línea mezcla presentaciones, se registra en unidades.
             [$presentation,$presentationQuantity]=count($entry['presentations']) === 1 ? [array_key_first($entry['presentations']),reset($entry['presentations'])] : ['unit',$units];
-            $lines[]=['product_id'=>$id,'sku'=>$p->sku,'name'=>$p->name,'units'=>$units,'presentation'=>$presentation,'presentation_quantity'=>$presentationQuantity,'unit_price_cents'=>$price,'subtotal_cents'=>$subtotal,'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : ($stock->units ?? 0),'stock_label'=>$mode === 'unlimited' ? 'Ilimitado' : (string)($stock->units ?? 0)];
+            $lines[]=['product_id'=>$id,'sku'=>$p->sku,'name'=>$p->name,'units'=>$units,'presentation'=>$presentation,'presentation_quantity'=>$presentationQuantity,'unit_price_cents'=>$price,'subtotal_cents'=>$subtotal,'price_tier'=>$isWholesale ? 'wholesale' : 'retail','wholesale_min_units'=>$minWholesale,'retail_cents'=>(int)$p->retail_cents,'wholesale_cents'=>(int)$p->wholesale_cents,'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : ($stock->units ?? 0),'stock_label'=>$mode === 'unlimited' ? 'Ilimitado' : (string)($stock->units ?? 0)];
         }
         return ['lines'=>$lines,'total_cents'=>$total];
     }

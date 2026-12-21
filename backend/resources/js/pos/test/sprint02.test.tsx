@@ -319,6 +319,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       cost_cents: 3125,
       retail_cents: 5590,
       wholesale_cents: 4800,
+      wholesale_min_units: 3,
       image_urls: ['https://example.test/dino.jpg'],
       sell_unit: true,
       sell_dozen: false,
@@ -344,7 +345,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       expect(lastPutPayload).not.toBeNull();
     });
 
-    // Verificar que PUT envió los 15 campos completos con enteros exactos
+    // Verificar que PUT envió los 16 campos completos con enteros exactos
     expect(lastPutPayload).toEqual({
       sku: '0050X',
       factory_code: 'REF-50',
@@ -355,6 +356,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       cost_cents: null,
       retail_cents: 4000,
       wholesale_cents: 3350,
+      wholesale_min_units: 3,
       image_urls: ['https://example.test/mapa.png'],
       sell_unit: true,
       sell_dozen: false,

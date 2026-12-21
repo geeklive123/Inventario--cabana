@@ -60,6 +60,7 @@ class PosController extends Controller {
             'description'=>$p->description,'category'=>$p->category,'brand'=>$p->brand,
             'image_urls'=>$p->image_urls === null ? [] : json_decode($p->image_urls,true,512,JSON_THROW_ON_ERROR),
             'retail_cents'=>(int)$p->retail_cents,'wholesale_cents'=>(int)$p->wholesale_cents,
+            'wholesale_min_units'=>(int)($p->wholesale_min_units ?? PosService::DEFAULT_WHOLESALE_MIN_UNITS),
             'sell_unit'=>(bool)$p->sell_unit,'sell_dozen'=>(bool)$p->sell_dozen,'sell_box'=>(bool)$p->sell_box,
             'units_per_box'=>$p->units_per_box === null ? null : (int)$p->units_per_box,
             'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : (int)($s->units ?? 0),

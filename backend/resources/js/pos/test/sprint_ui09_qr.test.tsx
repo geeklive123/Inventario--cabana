@@ -317,7 +317,7 @@ describe('Fase UI-09 — Flujo completo de cobro QR simulado en pruebas (espera,
 
     // Primer /check sufre caída de comunicación -> conserva el intento y muestra aviso claro
     fireEvent.click(
-      within(reopened).getByRole('button', { name: /Verificar estado en servidor/i }),
+      within(reopened).getByRole('button', { name: /Verificar pago/i }),
     );
     await waitFor(() => {
       expect(
@@ -327,7 +327,7 @@ describe('Fase UI-09 — Flujo completo de cobro QR simulado en pruebas (espera,
 
     // Segundo /check recibe confirmación definitiva del servidor con sale_id: 910
     fireEvent.click(
-      within(reopened).getByRole('button', { name: /Reintentar verificación segura/i }),
+      within(reopened).getByRole('button', { name: /Reintentar verificación/i }),
     );
     await waitFor(() => {
       expect(
@@ -448,7 +448,7 @@ describe('Fase UI-09 — Flujo completo de cobro QR simulado en pruebas (espera,
 
     // Al verificar con el servidor, el banco sí cobró pero falló la finalización por stock -> pasa a review
     fireEvent.click(
-      within(dialog).getByRole('button', { name: /Verificar estado en servidor/i }),
+      within(dialog).getByRole('button', { name: /Verificar pago/i }),
     );
 
     await waitFor(() => {
