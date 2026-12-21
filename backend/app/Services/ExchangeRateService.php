@@ -32,6 +32,8 @@ class ExchangeRateService
         'wholesale' => 'wholesale_cents',
     ];
 
+    public function __construct(private readonly UsdPricingService $pricing = new UsdPricingService()) {}
+
     /**
      * Garantiza que existan los tres registros de tipos de cambio en la base de datos.
      * Nunca sobrescribe valores ya configurados en BD.
@@ -241,11 +243,7 @@ class ExchangeRateService
      */
     public function calculateBsCentsForType(string $type, int $usdCents, int $rateScaled): int
     {
-        $product = $usdCents * $rateScaled; // Escala 10^-6 Bs (1.000.000 = 1.00 Bs, 10.000 = 0.01 Bs)
-        if ($type === 'purchase') {
-            return intdiv($product + 5000, 10000);
-        }
-        return intdiv($product + 999999, 1000000) * 100;
+        return $this->pricing->calculateForRateType($type, $usdCents, $rateScaled);
     }
 
     /**

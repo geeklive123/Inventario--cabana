@@ -1,0 +1,105 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Services\ExchangeRateService;
+use App\Services\UsdPricingService;
+use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+class UsdPricingServiceTest extends TestCase
+{
+    #[DataProvider('mandatoryExamplesProvider')]
+    public function test_mandatory_rounding_and_precision_examples(
+        string $rateType,
+        int $usdCents,
+        int $rateScaled,
+        int $expectedBsCents,
+    ): void {
+        $service = new UsdPricingService();
+        $actual = $service->calculateForRateType($rateType, $usdCents, $rateScaled);
+        $this->assertSame($expectedBsCents, $actual);
+    }
+
+    public static function mandatoryExamplesProvider(): array
+    {
+        return [
+            // 9.00 * 13.60 = 122.40 -> Bs 123 (12300 centavos)
+            'publico_9_00_x_13_60' => ['retail', 900, 136000, 12300],
+            // 9.00 * 12.40 = 111.60 -> Bs 112 (11200 centavos)
+            'mayorista_9_00_x_12_40' => ['wholesale', 900, 124000, 11200],
+            // 9.00 * 12.20 = 109.80 -> Bs 109.80 (10980 centavos, conserva 2 decimales)
+            'compra_9_00_x_12_20' => ['purchase', 900, 122000, 10980],
+            // 5.00 * 13.60 = 68.00 -> Bs 68 exacto (6800 centavos, NO incrementa +1 Bs)
+            'publico_entero_exacto_5_00_x_13_60' => ['retail', 500, 136000, 6800],
+            // 14.00 * 12.40 = 173.60 -> Bs 174 (17400 centavos)
+            'mayorista_14_00_x_12_40' => ['wholesale', 1400, 124000, 17400],
+            // 10.00 * 13.60 = 136.00 -> Bs 136 exacto (13600 centavos, NO incrementa +1 Bs)
+            'publico_entero_exacto_10_00_x_13_60' => ['retail', 1000, 136000, 13600],
+            // Fracción mínima de centavo en venta -> sube al siguiente boliviano entero
+            'fraccion_minima_sube_entero' => ['retail', 101, 100000, 1100], // 1.01 * 10.00 = 10.10 -> Bs 11
+            // Costo con milésimas redondea a 2 decimales exactos
+            'costo_conserva_dos_decimales' => ['purchase', 125, 122000, 1525], // 1.25 * 12.20 = 15.25 -> 1525
+        ];
+    }
+
+    public function test_distinguishes_pending_null_prices_from_zero_and_resolves_status(): void
+    {
+        $service = new UsdPricingService();
+        $rates = ['purchase' => 122000, 'retail' => 136000, 'wholesale' => 124000];
+
+        $pending = $service->calculateProductBsPrices(null, null, null, $rates);
+        $this->assertSame(['cost_cents' => null, 'retail_cents' => null, 'wholesale_cents' => null], $pending);
+
+        $this->assertSame('unpriced', $service->resolvePriceStatus([
+            'cost_usd_cents' => null,
+            'retail_usd_cents' => null,
+            'wholesale_usd_cents' => null,
+            'cost_cents' => null,
+            'retail_cents' => null,
+            'wholesale_cents' => null,
+        ]));
+
+        $partial = $service->calculateProductBsPrices(null, 900, null, $rates);
+        $this->assertSame(['cost_cents' => null, 'retail_cents' => 12300, 'wholesale_cents' => null], $partial);
+        $this->assertSame('incomplete', $service->resolvePriceStatus([
+            'cost_usd_cents' => null,
+            'retail_usd_cents' => 900,
+            'wholesale_usd_cents' => null,
+            'cost_cents' => null,
+            'retail_cents' => 12300,
+            'wholesale_cents' => null,
+        ]));
+
+        $full = $service->calculateProductBsPrices(900, 900, 900, $rates);
+        $this->assertSame(['cost_cents' => 10980, 'retail_cents' => 12300, 'wholesale_cents' => 11200], $full);
+        $this->assertSame('configured', $service->resolvePriceStatus([
+            'cost_usd_cents' => 900,
+            'retail_usd_cents' => 900,
+            'wholesale_usd_cents' => 900,
+            'cost_cents' => 10980,
+            'retail_cents' => 12300,
+            'wholesale_cents' => 11200,
+        ]));
+
+        // Null o vacío devuelve null; cero explícito se rechaza como precio inválido
+        $this->assertNull($service->parseNullableUsdCents(null, 'retail_usd', 'Precio público USD'));
+        $this->assertNull($service->parseNullableUsdCents('   ', 'retail_usd', 'Precio público USD'));
+        $this->assertSame(900, $service->parseNullableUsdCents('9.00', 'retail_usd', 'Precio público USD'));
+        $this->assertSame(950, $service->parseNullableUsdCents('9,5', 'retail_usd', 'Precio público USD'));
+
+        $this->expectException(ValidationException::class);
+        $service->parseNullableUsdCents('0.00', 'retail_usd', 'Precio público USD');
+    }
+
+    public function test_exchange_rate_decimal_parser_is_exact_without_floats(): void
+    {
+        $fx = new ExchangeRateService();
+        $this->assertSame(122000, $fx->parseRateDecimal('12.20', 'purchase_rate'));
+        $this->assertSame(136000, $fx->parseRateDecimal('13,60', 'retail_rate'));
+        $this->assertSame(124000, $fx->parseRateDecimal('12.4', 'wholesale_rate'));
+        $this->assertSame('12.20', ExchangeRateService::formatScaled(122000));
+        $this->assertSame('13.625', ExchangeRateService::formatScaled(136250));
+    }
+}
