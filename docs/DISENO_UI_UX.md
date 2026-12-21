@@ -210,3 +210,27 @@ Dentro de **Administración → Productos** (`AdminProductsScreen.tsx`, exclusiv
   - **Stock en 1 clic por sucursal:** selector de sucursal destino, interruptor general **`Stock Ilimitado por defecto`** y botón único por fila que alterna con 1 clic entre **`∞ Ilimitado`** (sin inventar cantidades) y **cantidad exacta controlada** (`PUT /api/branches/{branch}/stocks/{product}/configure`).
   - **Presentaciones en lenguaje cotidiano:** botones `Unidad`, `Docena` y `Caja` (mostrando `Unid. por caja` apilado debajo únicamente cuando `Caja` está activa).
   - **Capacidad de 10, 20 y 50 filas, teclado y pegado desde Excel (`Ctrl+V`):** navegación con `Tab`, `Enter` y flechas `↑/↓`, pegado directo de rangos desde Excel conservando ceros a la izquierda en el SKU, detección instantánea de SKUs duplicados en la misma tabla y contra el catálogo registrado, y **guardado parcial seguro** que bloquea las filas ya creadas (`✓ Guardado`) para impedir duplicados al corregir errores.
+
+---
+
+## 6. Estado actual de `feature/ui-cabana` para continuar desarrollo (Terminado vs. Pendiente)
+
+### 6.1 Qué está terminado y verificado en `feature/ui-cabana`
+1. **Fases UI-01, UI-02 y UI-03 (Operativas):**
+   - Login minimalista centrado, menú lateral `#263746` plegable (`232 px ↔ 64 px`), panel principal con monitor de cajas simultáneas y POS operativo para 6 cajeras con recuperación de cobros en efectivo mediante `Idempotency-Key`.
+2. **Fase UI-04 — Registro rápido tipo Excel y subida de fotos (Terminado en `feature/ui-cabana`):**
+   - Vista `Agregar varios productos` (`BulkProductSheet.tsx` dentro de `AdminProductsScreen.tsx`) con lotes de `10`, `20` o `50` filas (+ botón `+ Agregar 10 filas más`), vista simplificada de 8 datos esenciales e interruptor `Mostrar Costo y Cód. fábrica`.
+   - Pegado directo de tablas desde Excel (`Ctrl+V` en celda o asistente `Pegar desde Excel`) conservando ceros iniciales del SKU, navegación por teclado (`Tab`, `Shift+Tab`, `Enter`, `↑`, `↓`), presentaciones claras (`Unidad`, `Docena`, `Caja` + `Unid. por caja`), stock inicial por sucursal en 1 clic (`∞ Ilimitado` o cantidad exacta), detección de SKU duplicado (en la hoja y contra el catálogo) y **guardado parcial seguro**.
+   - Subida autenticada de imágenes locales `.jpg / .png / .webp` hasta `5 MB` (`POST /api/admin/product-images` y `GET /media/products/{filename}` con `X-Content-Type-Options: nosniff`), tanto por fila e importación múltiple por SKU como en el modal individual de producto, sin modificar migraciones de base de datos.
+3. **Fase UI-09 — Componentes de Cobro QR e Incidencias (`QrPaymentModal.tsx` y `AdminQrIncidentsScreen.tsx`):**
+   - Implementados según contrato con `Pago QR (No disponible)` deshabilitado por defecto en el POS operativo.
+4. **Sprint de Diseño POS — Previsualización comparativa aislada (`?pos_preview=1`):**
+   - Entorno independiente `PosDesignPreviewScreen.tsx` con datos exclusivamente ficticios y selector de 3 propuestas (`Diseño A — Profesional`, `Diseño B — Visual`, `Diseño C — Híbrido Premium`) verificadas en `1920×1080`, `1366×768`, `1024×768`, `768×1024` y `390×844`, bloqueado en producción y sin alterar `PosScreen.tsx`.
+5. **Pruebas y compilación verificadas:**
+   - `43` pruebas PHPUnit aprobadas (`594` aserciones) y `12` suites / `40` pruebas Vitest React aprobadas, más `npm run build` exitoso.
+
+### 6.2 Qué sigue pendiente
+1. **Coordinación e integración de ramas con Codex:** revisar conjuntamente `POST /api/admin/product-images` y fusionar `feature/ui-cabana` en la rama de integración (`integration/qr-pos`) y posteriormente en `main` cuando se autorice, manteniendo bloqueados los servicios bancarios reales.
+2. **Evolución futura opcional de UI-04:** el guardado por lote actual opera fila por fila sobre los endpoints validados existentes (`POST /api/admin/products` + `PUT /api/branches/{branch}/stocks/{product}/configure`); quedan como mejoras futuras opcionales la edición masiva de productos ya registrados, campo `Marca`/`Descripción` dentro de la planilla rápida o un endpoint transaccional único por lote si el volumen supera 50 filas por envío.
+3. **Selección e integración del rediseño POS:** aprobar una de las 3 propuestas de `?pos_preview=1` (A, B, C o combinación) antes de integrarla al POS operativo (`PosScreen.tsx`).
+4. **Pendientes generales del proyecto:** entrega del archivo oficial del logotipo, integración de impresión térmica (**Cabana Print**), conciliación final antes de habilitar la confirmación de los 814 productos reales y pruebas de concurrencia en la instancia MySQL/MariaDB definitiva.

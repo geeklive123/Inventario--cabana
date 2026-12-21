@@ -42,3 +42,25 @@ export function isLocalQrDesignPreviewEnabled(): boolean {
   }
   return new URLSearchParams(window.location.search).get('qr_preview') === '1';
 }
+
+/**
+ * Habilita el entorno aislado de previsualización comparativa de rediseño POS
+ * (?pos_preview=1) únicamente en desarrollo/pruebas o localhost, sin reemplazar
+ * el POS operativo ni activarse jamás en producción.
+ */
+export function isLocalPosDesignPreviewRequested(): boolean {
+  if (testDevModeOverride === false) {
+    return false;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  if (new URLSearchParams(window.location.search).get('pos_preview') !== '1') {
+    return false;
+  }
+  if (isDevelopmentEnvironment()) {
+    return true;
+  }
+  const host = window.location.hostname;
+  return host === '127.0.0.1' || host === 'localhost';
+}

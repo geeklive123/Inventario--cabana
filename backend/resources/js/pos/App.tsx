@@ -21,6 +21,7 @@ import { CashSessionsScreen } from './screens/CashSessionsScreen';
 import { DashboardScreen } from './screens/DashboardScreen';
 import { InventoryScreen, type InitialInventoryTarget } from './screens/InventoryScreen';
 import { LoginScreen } from './screens/LoginScreen';
+import { PosDesignPreviewScreen } from './screens/PosDesignPreviewScreen';
 import { PosScreen, type UncertainPosSaleState } from './screens/PosScreen';
 import { ReportsPreviewScreen } from './screens/ReportsPreviewScreen';
 import { WorkstationScreen } from './screens/WorkstationScreen';
@@ -30,7 +31,7 @@ import type {
   MeResponse,
   SelectedWorkstation,
 } from './types/api';
-import { isDevelopmentEnvironment } from './utils/env';
+import { isDevelopmentEnvironment, isLocalPosDesignPreviewRequested } from './utils/env';
 import { readPendingSale } from './utils/pendingSale';
 
 const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
@@ -51,6 +52,7 @@ const OFFLINE_SIMULATED_ADMIN: MeResponse = {
 };
 
 export function App() {
+  const posPreviewRequested = isLocalPosDesignPreviewRequested();
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [user, setUser] = useState<MeResponse | null>(null);
@@ -115,8 +117,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (posPreviewRequested) {
+      setBooting(false);
+      return;
+    }
     void verifySessionOnLoad();
-  }, [verifySessionOnLoad]);
+  }, [posPreviewRequested, verifySessionOnLoad]);
 
   async function handleLogin(email: string, password: string) {
     const loggedUser = await loginWithCredentials(email, password);
@@ -189,6 +195,10 @@ export function App() {
   const clearTargetInventoryItem = useCallback(() => {
     setTargetInventoryItem(null);
   }, []);
+
+  if (posPreviewRequested) {
+    return <PosDesignPreviewScreen />;
+  }
 
   if (booting) {
     return (
