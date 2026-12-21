@@ -37,3 +37,9 @@ Antes de implementación/operación: confirmar con el banco límites de sondeo, 
 ## Consolidación y Fase 3.7
 
 PHP: 86 pruebas, 997 aserciones, SQLite en memoria; React: 43 pruebas, incluyendo sondeo visible de 15 segundos, pausa y recuperación incierta; Python: 4 pruebas ficticias. Se verificó el rechazo de la migración piloto frente a MySQL sin conexión. El proveedor HTTP fue simulado; queda pendiente prueba de extremo a extremo navegador/Laravel con banco ficticio y concurrencia InnoDB dedicada. No se ejercitó un banco real ni impresión física en esta fase.
+
+## Avance parcial Fase 3.8
+
+La suite PHP aislada completó 89 pruebas: 88 aprobadas y 1 omitida, 1012 aserciones. Incluye verificación del lock de intento ya ocupado, funciones simuladas de cancelación y consulta por fecha, y una venta QR ficticia que encola una sola copia. No se probó la salida física QR ni una carrera multiproceso. Las 43 pruebas React pasaron con maxWorkers=2; una primera ejecución bajo carga agotó el tiempo de una prueba. Vite compiló. Las suites Python y la integración PHP dependiente de openpyxl quedaron pendientes por falta del paquete.
+
+Faltan pruebas reales de simultaneidad con seis cajas sobre caché y base dedicadas, carrera cancelación/pago, conciliación por fecha, pagos tardíos y navegador-Laravel integrado con proveedor ficticio. No se contactó al banco y las protecciones fuera de testing siguen vigentes.

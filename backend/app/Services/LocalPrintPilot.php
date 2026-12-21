@@ -48,18 +48,18 @@ class LocalPrintPilot {
         if (!in_array($copy,['cliente','caja'],true)) throw new \InvalidArgumentException('Copia inválida.');
         $s=DB::table('sales')->join('register_sessions','sales.register_session_id','=','register_sessions.id')
             ->join('users','register_sessions.user_id','=','users.id')->join('registers','register_sessions.register_id','=','registers.id')
-            ->where('sales.id',$sale)->where('sales.payment_method','cash')
+            ->where('sales.id',$sale)->whereIn('sales.payment_method',['cash','qr'])
             ->select('sales.*','users.name as cashier','registers.name as register_name')->first();
-        if (!$s) throw new \RuntimeException('Venta de efectivo inexistente.');
+        if (!$s) throw new \RuntimeException('Venta inexistente o no admitida.');
         $clean=fn($x)=>preg_replace('/[\x00-\x1f\x7f]/u',' ',(string)$x);
         $lines=['PRUEBA - DOCUMENTO NO FISCAL','Venta: '.$s->id,
             'Fecha: '.\Carbon\Carbon::parse($s->created_at,'UTC')->timezone('America/La_Paz')->format('Y-m-d H:i:s'),
-            'Cajera: '.$clean($s->cashier),'Caja: '.$clean($s->register_name),'Metodo: EFECTIVO','--------------------------------'];
+            'Cajera: '.$clean($s->cashier),'Caja: '.$clean($s->register_name),'Metodo: '.($s->payment_method==='qr' ? 'QR' : 'EFECTIVO'),'--------------------------------'];
         foreach (DB::table('sale_lines')->where('sale_id',$sale)->orderBy('id')->get() as $line) {
             $lines[]=$clean($line->name); $lines[]=(int)$line->units.' x '.$this->money((int)$line->unit_price_cents).' = '.$this->money((int)$line->subtotal_cents);
         }
         $lines[]='--------------------------------'; $lines[]='TOTAL: '.$this->money((int)$s->total_cents);
-        $lines[]='EFECTIVO: '.$this->money((int)$s->received_cents); $lines[]='CAMBIO: '.$this->money((int)$s->change_cents);
+        if ($s->payment_method==='cash') { $lines[]='EFECTIVO: '.$this->money((int)$s->received_cents); $lines[]='CAMBIO: '.$this->money((int)$s->change_cents); }
         $lines[]=$copy==='cliente' ? 'Gracias por su compra!' : 'COMPROBANTE DE CONTROL INTERNO';
         $lines[]='PRUEBA - SIN VALOR';
         $header="IMPORTADORA CABANA\nCOPIA ".strtoupper($copy)."\n";

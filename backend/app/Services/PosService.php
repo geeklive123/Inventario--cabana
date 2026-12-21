@@ -102,7 +102,10 @@ class PosService {
             $sale=DB::table('sales')->insertGetId(['register_session_id'=>$session,'total_cents'=>$total,'received_cents'=>$received,'change_cents'=>$received===null ? null : $received-$total,'payment_method'=>$method,'qr_payment_attempt_id'=>$attemptId,'created_at'=>now(),'updated_at'=>now()]);
             foreach ($lines as $line) { unset($line['stock_units'], $line['stock_mode'], $line['stock_label']); $line['sale_id']=$sale; DB::table('sale_lines')->insert($line); }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }
-            if ($method==='cash') app(LocalPrintPilot::class)->enqueue((int)$sale);
+            app(LocalPrintPilot::class)->enqueue((int)$sale);
+            if ($method==='qr') DB::afterCommit(function () use ($sale) {
+                try { app(LocalPrintPilot::class)->process((int)$sale); } catch (\Throwable) { /* La venta ya está confirmada. */ }
+            });
             return $sale;
     }
     public function changeStockMode(int $user, int $branch, int $product, string $mode, ?int $physicalUnits): void {

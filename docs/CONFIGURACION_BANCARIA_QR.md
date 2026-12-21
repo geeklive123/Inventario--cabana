@@ -66,3 +66,9 @@ notepad backend/.env
 ```
 
 Guardar los valores privadamente en el editor, sin pegarlos en el chat ni imprimirlos con `Get-Content`. Mantener ambas banderas en `false` y cerrar el editor; la configuración no implica prueba ni activación bancaria.
+
+## Fase 3.8 — requisitos de homologación aún pendientes
+
+El adaptador contiene primitivas simuladas de cancelación y lectura de pagos por fecha; no hay operación administrativa conectada ni conciliación automática y no son una autorización para utilizarlas con la red real. El bloqueo del token y el bloqueo de consulta necesitan una caché compartida que implemente locks atómicos en todos los procesos y validación de tiempos de espera del proveedor.
+
+Antes de solicitar autorización para una operación controlada: obtener del banco por escrito ambiente y credenciales de homologación propias; semántica de unicidad de qrId y su asociación inequívoca al pago consultado, referencia comercial y transactionId; campos, moneda y precisión; estados, límites de sondeo para seis cajas, plazos, cancelación simultánea y pagos tardíos; y procedimiento de conciliación por fecha y resolución de pagos. Si no existe garantía suficiente, conservar la revisión administrativa sin venta. Verificar también no registro de parámetros sensibles en proxy, observabilidad y errores; acceso privado a secretos; separación de ambientes; pruebas integrales de concurrencia en InnoDB aislado; y reconciliación sin duplicados. Preparar importe autorizado, operador, supervisión y reversión con el banco. Ninguno de estos pasos implica eliminar bloqueos ni enviar solicitudes reales sin nueva autorización.
