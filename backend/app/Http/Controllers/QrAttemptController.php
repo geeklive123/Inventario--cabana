@@ -42,6 +42,10 @@ class QrAttemptController extends Controller {
         $a=$bank->check((int)$request->user()->id,$id);
         return response()->json(['id'=>$a->public_id,'status'=>$a->status,'issue_code'=>$a->issue_code,'bank_payment_confirmed'=>(bool)($a->bank_evidence['confirmed'] ?? false),'bank_reported_paid'=>(bool)($a->bank_evidence['bank_reported_paid'] ?? false),'sale_id'=>$a->sale()->value('id')]);
     }
+    public function cancelBank(Request $request,QrBankOperations $bank,string $id) {
+        $a=$bank->cancelBank((int)$request->user()->id,$id);
+        return response()->json(['id'=>$a->public_id,'status'=>$a->status,'issue_code'=>$a->issue_code]);
+    }
     public function image(Request $request,QrAttemptService $attempts,string $id) {
         $a=$attempts->getForUser((int)$request->user()->id,$id);
         abort_unless(is_string($a->qr_image) && preg_match('#^data:image/(png|jpeg);base64,(.+)$#s',$a->qr_image,$m),404);

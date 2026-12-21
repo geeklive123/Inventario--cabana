@@ -169,3 +169,9 @@ En las pruebas aisladas, una confirmación de banco simulado con importe, moneda
 ## Fase 3.7 — vencimiento y sondeo de prueba
 
 `POST /api/qr-attempts/{id}/generate` devuelve además `expires_at`, fecha UTC ISO 8601 o `null`. El POS consulta periódicamente mientras espera, detiene el sondeo ante un error y mantiene el bloqueo durante recuperación incierta. Esta capacidad solo se habilita en pruebas con servidor configurado y HTTP simulado; fuera de testing el banco y la creación de intentos reales permanecen bloqueados. Véase [INTEGRACION_FRONTEND_QR.md](../docs/INTEGRACION_FRONTEND_QR.md).
+
+## QR — cancelación y conciliación simuladas
+
+`POST /api/qr-attempts/{id}/cancel-bank`: titular autenticada, solo en testing con banco simulado. Consulta el estado antes y después de anular; respuesta `id`, `status`, `issue_code`. Resultado incierto queda `unknown`, el pago observado queda `review`, y otro cobro de la sesión se bloquea. Un intento que no esté pendiente o una operación simultánea responde 409. El banco real permanece bloqueado.
+
+`POST /api/admin/branches/{branch}/qr-reconciliations`: administrador activo con acceso a todas las sucursales, solo testing, cuerpo `{"date":"2026-01-01","reason":"Revisión de prueba"}`. Devuelve `id` de auditoría e `items` con clasificación `pending`, `late`, `duplicate`, `unassociated`, `mismatch` o `registered`. No modifica ventas ni inventario. La clasificación es una vista preliminar de la evidencia, no una resolución o devolución bancaria. Una llamada a paidQR cubre la cuenta, por lo que no se concede acceso parcial por sucursal. Estos endpoints aún no disponen de controles en las pantallas.

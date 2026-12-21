@@ -44,6 +44,7 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
     Route::post('/qr-attempts/{id}/check', [QrAttemptController::class, 'check'])->middleware('throttle:20,1');
     Route::get('/qr-attempts/{id}/image', [QrAttemptController::class, 'image']);
     Route::post('/qr-attempts/{id}/cancel', [QrAttemptController::class, 'cancelPrepared']);
+    Route::post('/qr-attempts/{id}/cancel-bank', [QrAttemptController::class, 'cancelBank'])->middleware('throttle:10,1');
     Route::get('/register-sessions/{session}/qr-attempts', [QrAttemptController::class, 'index']);
     Route::post('/register-sessions', [PosController::class, 'open']);
     Route::get('/register-sessions/current', [RegisterSessionController::class, 'current']);
@@ -69,6 +70,7 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
     Route::get('/branches/{branch}/stocks/{product}/mode-changes', [InventoryController::class, 'modeHistory']);
     Route::middleware(RequireAdmin::class)->prefix('admin')->group(function () {
         Route::get('/branches/{branch}/qr-incidents', [QrIncidentController::class, 'index']);
+        Route::post('/branches/{branch}/qr-reconciliations', [QrIncidentController::class, 'reconcile']);
         Route::get('/qr-incidents/{id}', [QrIncidentController::class, 'show']);
         Route::post('/qr-incidents/{id}/retry', [QrIncidentController::class, 'retry']);
         Route::get('/catalog-imports', [CatalogImportController::class, 'index']);

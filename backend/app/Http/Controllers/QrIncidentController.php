@@ -8,6 +8,11 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class QrIncidentController extends Controller {
+    public function reconcile(Request $request,\App\Services\QrManualReconciliation $service,int $branch) {
+        $data=$request->validate(['date'=>'required|date_format:Y-m-d','reason'=>'required|string|max:255']);
+        abort_unless(trim($data['reason'])!=='',422);
+        return response()->json($service->run((int)$request->user()->id,$branch,str_replace('-','',$data['date']),$data['reason']));
+    }
     public function index(Request $request,int $branch) {
         abort_unless(DB::table('branch_user')->where('branch_id',$branch)->where('user_id',$request->user()->id)->exists(),403);
         $data=$request->validate(['page'=>'sometimes|integer|min:1','per_page'=>'sometimes|integer|min:1|max:100']);
