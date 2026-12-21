@@ -3,6 +3,8 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -97,5 +99,41 @@ class ProductController extends Controller {
         $data=$this->validated($request,$product); $data['updated_at']=now();
         DB::table('products')->where('id',$product)->update($data);
         return $this->show($product);
+    }
+    public function uploadImage(Request $request) {
+        $validated=$request->validate([
+            'image'=>['required','file','image','mimes:jpg,jpeg,png,webp','max:5120'],
+        ]);
+        $file=$validated['image'];
+        $mime=(string)$file->getMimeType();
+        $ext=match ($mime) {
+            'image/jpeg','image/jpg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+            default => strtolower((string)$file->extension()),
+        };
+        abort_unless(in_array($ext,['jpg','jpeg','png','webp'],true),422);
+        if ($ext === 'jpeg') $ext='jpg';
+        $filename=strtolower((string)Str::uuid()).'.'.$ext;
+        $contents=file_get_contents((string)$file->getRealPath());
+        abort_if($contents === false,422);
+        Storage::disk('public')->put('product-images/'.$filename,$contents);
+        $url=rtrim($request->getSchemeAndHttpHost(),'/').'/media/products/'.$filename;
+        return response()->json(['url'=>$url,'filename'=>$filename],201);
+    }
+    public function serveImage(string $filename) {
+        abort_unless(preg_match('/^[a-f0-9\-]+\.(jpg|jpeg|png|webp)$/',$filename,$m) === 1,404);
+        $path='product-images/'.$filename;
+        abort_unless(Storage::disk('public')->exists($path),404);
+        $mime=match ($m[1]) {
+            'jpg','jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+        };
+        return response(Storage::disk('public')->get($path),200,[
+            'Content-Type'=>$mime,
+            'Cache-Control'=>'private, max-age=86400',
+            'X-Content-Type-Options'=>'nosniff',
+        ]);
     }
 }

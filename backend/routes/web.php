@@ -27,6 +27,7 @@ Route::get('/api/sqlite-temporal-health', function () {
     return response()->json(['service'=>'mundo-juguete','environment'=>'sqlite-temporal','database'=>'sqlite','ok'=>true]);
 });
 Route::post('/api/login', [PosController::class, 'login'])->middleware('throttle:10,1');
+Route::middleware(['auth', EnsureActiveUser::class])->get('/media/products/{filename}', [ProductController::class, 'serveImage'])->where('filename', '[a-f0-9\-]+\.(jpg|jpeg|png|webp)');
 Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(function () {
     Route::post('/logout', [PosController::class, 'logout']);
     Route::get('/me', [PosController::class, 'me']);
@@ -82,6 +83,7 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
         Route::get('/products/{product}', [ProductController::class, 'show']);
         Route::post('/products', [ProductController::class, 'create']);
         Route::put('/products/{product}', [ProductController::class, 'update']);
+        Route::post('/product-images', [ProductController::class, 'uploadImage']);
         Route::get('/users', [AdminController::class, 'users']);
         Route::post('/users', [AdminController::class, 'createUser']);
         Route::put('/users/{user}', [AdminController::class, 'updateUser']);

@@ -142,6 +142,11 @@ export interface AdminProductPayload {
   active: boolean;
 }
 
+export interface UploadProductImageResponse {
+  url: string;
+  filename: string;
+}
+
 export interface PaginatedResponse<T> {
   data: T[];
   current_page: number;

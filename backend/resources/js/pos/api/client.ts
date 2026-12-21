@@ -61,6 +61,7 @@ import type {
   StockMode,
   StockModeChangeRecord,
   UpdateUserPayload,
+  UploadProductImageResponse,
 } from '../types/api';
 import { ApiError, buildApiError, type LaravelErrorPayload } from './errors';
 
@@ -563,6 +564,53 @@ export function updateAdminProduct(
     method: 'PUT',
     body: payload,
   });
+}
+
+export async function uploadAdminProductImage(
+  file: File,
+  isRetryAfterCsrf = false,
+): Promise<UploadProductImageResponse> {
+  const token = await fetchCsrfToken(false);
+  const formData = new FormData();
+  formData.append('image', file);
+
+  let response: Response;
+  try {
+    response = await fetch('/api/admin/product-images', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'X-CSRF-TOKEN': token,
+      },
+      body: formData,
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      'No se pudo subir la imagen por un problema de conexión con el servidor.',
+    );
+  }
+
+  if (response.status === 419 && !isRetryAfterCsrf) {
+    clearCsrfToken();
+    await fetchCsrfToken(true);
+    return uploadAdminProductImage(file, true);
+  }
+
+  if (!response.ok) {
+    const payload = await safeParseJson(response);
+    const apiError = buildApiError(response.status, payload);
+    if (response.status === 401) {
+      clearCsrfToken();
+      if (unauthorizedListener) {
+        unauthorizedListener(apiError.message);
+      }
+    }
+    throw apiError;
+  }
+
+  return (await response.json()) as UploadProductImageResponse;
 }
 
 // ============================================================================
