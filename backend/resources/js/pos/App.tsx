@@ -15,6 +15,7 @@ import { BrandLogo } from './components/BrandLogo';
 import { FeedbackBanner } from './components/FeedbackBanner';
 import { AdminAssignmentsScreen } from './screens/AdminAssignmentsScreen';
 import { AdminBranchesScreen } from './screens/AdminBranchesScreen';
+import { AdminBulkPricesScreen } from './screens/AdminBulkPricesScreen';
 import { AdminCatalogImportScreen } from './screens/AdminCatalogImportScreen';
 import { AdminExchangeRatesScreen } from './screens/AdminExchangeRatesScreen';
 import { AdminProductsScreen } from './screens/AdminProductsScreen';
@@ -512,6 +513,10 @@ export function App() {
 
           {activeScreen === 'admin-exchange-rates' && (
             <AdminExchangeRatesScreen onNavigate={handleNavigate} />
+          )}
+
+          {activeScreen === 'admin-bulk-prices' && (
+            <AdminBulkPricesScreen onNavigate={handleNavigate} />
           )}
 
           {activeScreen === 'admin-catalog-imports' && <AdminCatalogImportScreen user={user} />}

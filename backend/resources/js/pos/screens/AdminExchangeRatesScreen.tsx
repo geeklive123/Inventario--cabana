@@ -217,6 +217,14 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
           <button
             type="button"
             className="mj-btn mj-btn-secondary mj-btn-sm"
+            onClick={() => onNavigate('admin-bulk-prices')}
+          >
+            <PackageIcon size={16} />
+            <span>Edición masiva de precios</span>
+          </button>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary mj-btn-sm"
             onClick={() => onNavigate('admin-products')}
           >
             <PackageIcon size={16} />

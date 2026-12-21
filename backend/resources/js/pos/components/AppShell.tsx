@@ -113,6 +113,7 @@ const MORE_HINTS: Partial<Record<AppScreen, string>> = {
 
 const ADMIN_ITEMS: NavItem[] = [
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
+  { screen: 'admin-bulk-prices', label: 'Edición masiva de precios', icon: <InventoryIcon /> },
   { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
   {
     screen: 'admin-catalog-imports',
@@ -184,13 +185,13 @@ export function AppShell({
 
   const adminManageNavItems: NavItem[] = user.can_manage_bank_settings
     ? [
-        ...ADMIN_ITEMS.slice(0, 4),
+        ...ADMIN_ITEMS.slice(0, 5),
         {
           screen: 'admin-bank-settings',
           label: 'Configuración · Pagos QR',
           icon: <QrCodeIcon />,
         },
-        ...ADMIN_ITEMS.slice(4),
+        ...ADMIN_ITEMS.slice(5),
       ]
     : ADMIN_ITEMS;
 

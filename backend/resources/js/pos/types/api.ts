@@ -985,3 +985,50 @@ export interface UpdateExchangeRatesResponse extends ExchangeRatesOverviewRespon
   affected_by_type: Record<ExchangeRateType, number>;
   total_distinct_updated_products: number;
 }
+
+export type BulkPriceStatusFilter = 'all' | 'unpriced' | 'incomplete' | 'configured';
+
+export interface AdminBulkPricesQuery {
+  name?: string;
+  sku?: string;
+  factory_code?: string;
+  category?: string;
+  price_status?: BulkPriceStatusFilter;
+  page?: number;
+  per_page?: 20 | 50 | 100;
+}
+
+export interface AdminBulkPricesListResponse {
+  products: PaginatedResponse<AdminProduct>;
+  categories: string[];
+  rates: ExchangeRatesMap;
+  status_counts: {
+    all: number;
+    unpriced: number;
+    incomplete: number;
+    configured: number;
+  };
+}
+
+export interface BulkPriceUpdateItemPayload {
+  product_id: number;
+  expected_pricing_version: number;
+  cost_usd_cents: number | null;
+  retail_usd_cents: number | null;
+  wholesale_usd_cents: number | null;
+}
+
+export interface BulkPriceUpdateResponse {
+  batch_id: string;
+  updated_count: number;
+  products: AdminProduct[];
+}
+
+export interface BulkPriceConflictItem {
+  product_id: number;
+  sku: string;
+  name: string;
+  expected_pricing_version: number;
+  current_pricing_version: number;
+  current_product: AdminProduct;
+}

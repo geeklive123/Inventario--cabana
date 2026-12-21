@@ -1,4 +1,6 @@
 import type {
+  AdminBulkPricesListResponse,
+  AdminBulkPricesQuery,
   AdminProduct,
   AdminProductPayload,
   AdminQrIncidentDetailResponse,
@@ -13,6 +15,8 @@ import type {
   BranchInventoryMovementsReportResponse,
   BranchProductsReportResponse,
   BranchSalesReportResponse,
+  BulkPriceUpdateItemPayload,
+  BulkPriceUpdateResponse,
   CashMovementRecord,
   CashReportEventType,
   CatalogImportBatch,
@@ -1180,6 +1184,38 @@ export function updateAdminExchangeRates(
   payload: ExchangeRatesPayload,
 ): Promise<UpdateExchangeRatesResponse> {
   return apiRequest<UpdateExchangeRatesResponse>('/api/admin/exchange-rates', {
+    method: 'PUT',
+    body: payload,
+  });
+}
+
+// ============================================================================
+// Edición masiva de precios USD — Administración (Importadora Cabana)
+// ============================================================================
+
+export function listAdminBulkProductPrices(
+  params: AdminBulkPricesQuery = {},
+): Promise<AdminBulkPricesListResponse> {
+  const qs = new URLSearchParams();
+  if (params.name && params.name.trim()) qs.set('name', params.name.trim());
+  if (params.sku && params.sku !== '') qs.set('sku', params.sku);
+  if (params.factory_code && params.factory_code.trim()) {
+    qs.set('factory_code', params.factory_code.trim());
+  }
+  if (params.category && params.category.trim()) qs.set('category', params.category.trim());
+  if (params.price_status && params.price_status !== 'all') {
+    qs.set('price_status', params.price_status);
+  }
+  qs.set('page', String(params.page ?? 1));
+  qs.set('per_page', String(params.per_page ?? 50));
+  return apiRequest<AdminBulkPricesListResponse>(`/api/admin/product-prices?${qs.toString()}`);
+}
+
+export function saveAdminBulkProductPrices(payload: {
+  items: BulkPriceUpdateItemPayload[];
+  note?: string | null;
+}): Promise<BulkPriceUpdateResponse> {
+  return apiRequest<BulkPriceUpdateResponse>('/api/admin/product-prices/bulk', {
     method: 'PUT',
     body: payload,
   });
