@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  correctPurchaseReceipt,
   createPurchaseReceipt,
-  deletePurchaseReceiptFile,
   getPurchaseReceipt,
   listAdminProducts,
   listPurchaseReceipts,
-  uploadPurchaseReceiptFile,
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { AdminDialog } from '../components/AdminDialog';
@@ -307,17 +304,7 @@ export function AdminReceiptsScreen() {
         )}
       </section>
 
-      {detail && branchId !== null && (
-        <ReceiptDetailDialog
-          receipt={detail}
-          branchId={branchId}
-          onClose={() => setDetail(null)}
-          onChanged={(r) => {
-            setDetail(r);
-            void load();
-          }}
-        />
-      )}
+      {detail && <ReceiptDetailDialog receipt={detail} onClose={() => setDetail(null)} />}
 
       {formOpen && branchId !== null && (
         <NewReceiptDialog
@@ -342,125 +329,18 @@ export function AdminReceiptsScreen() {
   );
 }
 
-const CORRECTION_REASONS = ['Mal contado', 'Llegó dañado', 'Faltó mercadería', 'Error de digitación'];
-const FILE_ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf';
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-export function ReceiptDetailDialog({
+function ReceiptDetailDialog({
   receipt,
-  branchId,
   onClose,
-  onChanged,
 }: {
   receipt: PurchaseReceiptDetail;
-  branchId: number;
   onClose: () => void;
-  onChanged: (receipt: PurchaseReceiptDetail) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [units, setUnits] = useState<Record<string, string>>({});
-  const [reasonChoice, setReasonChoice] = useState(CORRECTION_REASONS[0]);
-  const [reasonOther, setReasonOther] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [deletingFileId, setDeletingFileId] = useState<number | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const files = receipt.files ?? [];
-  const corrections = receipt.corrections ?? [];
-  const canCorrect = receipt.source !== 'migrated';
-
-  const changedLines = receipt.lines.filter((l) => {
-    const raw = units[l.sku];
-    return raw !== undefined && /^\d{1,7}$/.test(raw.trim()) && Number(raw) !== l.units;
-  });
-  const invalidLine = receipt.lines.some((l) => {
-    const raw = units[l.sku];
-    if (raw === undefined || raw.trim() === '') return false;
-    return !/^\d{1,7}$/.test(raw.trim());
-  });
-  const delta = changedLines.reduce((sum, l) => sum + (Number(units[l.sku]) - l.units), 0);
-  const reason = reasonChoice === 'Otro' ? reasonOther.trim() : reasonChoice;
-  const dirty = editing && (changedLines.length > 0 || reasonOther.trim() !== '');
-
-  function startEditing() {
-    setUnits(Object.fromEntries(receipt.lines.map((l) => [l.sku, String(l.units)])));
-    setReasonChoice(CORRECTION_REASONS[0]);
-    setReasonOther('');
-    setError(null);
-    setNotice(null);
-    setEditing(true);
-  }
-
-  async function saveCorrection() {
-    if (changedLines.length === 0 || invalidLine || reason === '') return;
-    setSaving(true);
-    setError(null);
-    try {
-      const updated = await correctPurchaseReceipt(branchId, receipt.id, {
-        reason,
-        lines: changedLines.map((l) => ({ sku: l.sku, units: Number(units[l.sku]) })),
-      });
-      onChanged(updated);
-      setEditing(false);
-      setNotice('Corrección guardada. El stock de la sucursal ya refleja las cantidades nuevas.');
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'No se pudo guardar la corrección.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function uploadFiles(list: FileList | null) {
-    if (!list || list.length === 0) return;
-    setUploading(true);
-    setError(null);
-    setNotice(null);
-    try {
-      for (const file of Array.from(list)) {
-        await uploadPurchaseReceiptFile(branchId, receipt.id, file);
-      }
-      onChanged(await getPurchaseReceipt(branchId, receipt.id));
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'No se pudo subir el archivo.');
-      try {
-        onChanged(await getPurchaseReceipt(branchId, receipt.id));
-      } catch {
-        /* se conserva la vista actual */
-      }
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  }
-
-  async function removeFile(fileId: number, name: string) {
-    if (!window.confirm(`¿Quitar "${name}" de esta recepción?`)) return;
-    setDeletingFileId(fileId);
-    setError(null);
-    try {
-      await deletePurchaseReceiptFile(branchId, receipt.id, fileId);
-      onChanged({ ...receipt, files: files.filter((f) => f.id !== fileId) });
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'No se pudo quitar el archivo.');
-    } finally {
-      setDeletingFileId(null);
-    }
-  }
-
   return (
     <AdminDialog
       titleId="receipt-detail-title"
       title={`Recepción ${receipt.container ? '· ' + receipt.container : '#' + receipt.id}`}
       onClose={onClose}
-      busy={saving || uploading}
-      dirty={dirty}
       className="mj-modal-xl mj-receipt-modal"
     >
       <div className="mj-modal-body">
@@ -490,52 +370,6 @@ export function ReceiptDetailDialog({
           </p>
         )}
         {receipt.note && <p className="mj-receipt-note">{receipt.note}</p>}
-        <FeedbackBanner kind="error" message={error} onDismiss={() => setError(null)} />
-        <FeedbackBanner kind="success" message={notice} onDismiss={() => setNotice(null)} />
-
-        {editing && (
-          <div className="mj-receipt-correct-bar">
-            <div className="mj-field">
-              <label className="mj-label" htmlFor="receipt-correct-reason">
-                Motivo de la corrección
-              </label>
-              <select
-                id="receipt-correct-reason"
-                className="mj-input"
-                value={reasonChoice}
-                onChange={(e) => setReasonChoice(e.target.value)}
-                disabled={saving}
-              >
-                {CORRECTION_REASONS.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-                <option value="Otro">Otro motivo</option>
-              </select>
-            </div>
-            {reasonChoice === 'Otro' && (
-              <div className="mj-field">
-                <label className="mj-label" htmlFor="receipt-correct-other">
-                  Describe el motivo
-                </label>
-                <input
-                  id="receipt-correct-other"
-                  className="mj-input"
-                  maxLength={500}
-                  value={reasonOther}
-                  onChange={(e) => setReasonOther(e.target.value)}
-                  disabled={saving}
-                />
-              </div>
-            )}
-            <p className="mj-field-hint">
-              Escribe la cantidad que realmente llegó. La diferencia se suma o se resta del stock y queda
-              registrada con tu nombre.
-            </p>
-          </div>
-        )}
-
         <div className="mj-table-wrap">
           <table className="mj-table mj-stack-table">
             <thead>
@@ -553,205 +387,54 @@ export function ReceiptDetailDialog({
               </tr>
             </thead>
             <tbody>
-              {receipt.lines.map((l) => {
-                const raw = units[l.sku] ?? String(l.units);
-                const shown = editing && /^\d{1,7}$/.test(raw.trim()) ? Number(raw) : l.units;
-                const diff = shown - l.units;
-                return (
-                  <tr key={l.product_id}>
-                    <td data-label="Producto">
-                      <div className="mj-receipt-product">
-                        {l.image_url ? (
-                          <img src={l.image_url} alt="" loading="lazy" />
-                        ) : (
-                          <span className="mj-receipt-thumb-empty" aria-hidden="true" />
-                        )}
-                        <div>
-                          <div className="mj-cart-name">{l.name}</div>
-                          <span className="mj-sku-pill">{l.sku}</span>
-                        </div>
-                      </div>
-                    </td>
-                    <td data-label="Unidades" className="is-num">
-                      {editing ? (
-                        <div className="mj-receipt-correct-cell">
-                          <input
-                            className="mj-input mj-receipt-units"
-                            inputMode="numeric"
-                            aria-label={`Unidades que llegaron de ${l.sku}`}
-                            value={raw}
-                            onChange={(e) => setUnits((u) => ({ ...u, [l.sku]: e.target.value }))}
-                            disabled={saving}
-                          />
-                          {diff !== 0 && (
-                            <span className={diff > 0 ? 'mj-receipt-delta is-up' : 'mj-receipt-delta is-down'}>
-                              {diff > 0 ? '+' : '−'}
-                              {unitsFormat.format(Math.abs(diff))}
-                            </span>
-                          )}
-                        </div>
+              {receipt.lines.map((l) => (
+                <tr key={l.product_id}>
+                  <td data-label="Producto">
+                    <div className="mj-receipt-product">
+                      {l.image_url ? (
+                        <img src={l.image_url} alt="" loading="lazy" />
                       ) : (
-                        unitsFormat.format(l.units)
+                        <span className="mj-receipt-thumb-empty" aria-hidden="true" />
                       )}
-                    </td>
-                    <td data-label="Costo unitario" className="is-num">
-                      {l.unit_cost_cents === null ? '—' : formatCentsToBolivianos(l.unit_cost_cents)}
-                    </td>
-                    <td data-label="Subtotal" className="is-num">
-                      {l.unit_cost_cents === null
-                        ? '—'
-                        : formatCentsToBolivianos(l.unit_cost_cents * shown)}
-                    </td>
-                  </tr>
-                );
-              })}
+                      <div>
+                        <div className="mj-cart-name">{l.name}</div>
+                        <span className="mj-sku-pill">{l.sku}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td data-label="Unidades" className="is-num">
+                    {unitsFormat.format(l.units)}
+                  </td>
+                  <td data-label="Costo unitario" className="is-num">
+                    {l.unit_cost_cents === null ? '—' : formatCentsToBolivianos(l.unit_cost_cents)}
+                  </td>
+                  <td data-label="Subtotal" className="is-num">
+                    {l.unit_cost_cents === null
+                      ? '—'
+                      : formatCentsToBolivianos(l.unit_cost_cents * l.units)}
+                  </td>
+                </tr>
+              ))}
             </tbody>
             <tfoot>
               <tr>
                 <th scope="row">Total</th>
-                <td className="is-num">{unitsFormat.format(receipt.total_units + (editing ? delta : 0))}</td>
+                <td className="is-num">{unitsFormat.format(receipt.total_units)}</td>
                 <td />
                 <td className="is-num">
-                  {editing
-                    ? ''
-                    : receipt.total_cost_cents === null
-                      ? '—'
-                      : formatCentsToBolivianos(receipt.total_cost_cents)}
+                  {receipt.total_cost_cents === null
+                    ? '—'
+                    : formatCentsToBolivianos(receipt.total_cost_cents)}
                 </td>
               </tr>
             </tfoot>
           </table>
         </div>
-
-        {!editing && (
-          <section className="mj-receipt-section" aria-labelledby="receipt-files-title">
-            <div className="mj-receipt-section-head">
-              <h3 id="receipt-files-title">Factura y fotos</h3>
-              <button
-                type="button"
-                className="mj-btn mj-btn-secondary mj-btn-sm"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploading || files.length >= 12}
-              >
-                {uploading ? 'Subiendo…' : 'Adjuntar archivo'}
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={FILE_ACCEPT}
-                multiple
-                className="mj-sr-only"
-                tabIndex={-1}
-                aria-label="Adjuntar factura o fotos"
-                onChange={(e) => void uploadFiles(e.target.files)}
-              />
-            </div>
-            {files.length === 0 ? (
-              <p className="mj-field-hint">
-                Sin archivos. Adjunta la factura, la guía o fotos del contenedor (JPG, PNG, WebP o PDF, hasta
-                10 MB).
-              </p>
-            ) : (
-              <ul className="mj-receipt-files">
-                {files.map((f) => (
-                  <li key={f.id}>
-                    <a href={f.url} target="_blank" rel="noopener noreferrer" className="mj-receipt-file-link">
-                      {f.is_image ? (
-                        <img src={f.url} alt="" loading="lazy" />
-                      ) : (
-                        <span className="mj-receipt-file-pdf" aria-hidden="true">
-                          PDF
-                        </span>
-                      )}
-                      <span className="mj-receipt-file-name">{f.name}</span>
-                      <span className="mj-receipt-file-meta">{formatBytes(f.size_bytes)}</span>
-                    </a>
-                    <button
-                      type="button"
-                      className="mj-btn mj-btn-ghost mj-btn-sm mj-receipt-remove"
-                      onClick={() => void removeFile(f.id, f.name)}
-                      disabled={deletingFileId === f.id}
-                      aria-label={`Quitar ${f.name}`}
-                    >
-                      <TrashIcon />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-
-        {!editing && corrections.length > 0 && (
-          <section className="mj-receipt-section" aria-labelledby="receipt-corrections-title">
-            <div className="mj-receipt-section-head">
-              <h3 id="receipt-corrections-title">Correcciones</h3>
-            </div>
-            <ol className="mj-receipt-corrections">
-              {corrections.map((c) => (
-                <li key={c.id}>
-                  <div className="mj-receipt-correction-head">
-                    <strong>{c.reason}</strong>
-                    <span className={c.delta_units >= 0 ? 'mj-receipt-delta is-up' : 'mj-receipt-delta is-down'}>
-                      {c.delta_units >= 0 ? '+' : '−'}
-                      {unitsFormat.format(Math.abs(c.delta_units))} u.
-                    </span>
-                    <span className="mj-receipt-file-meta">
-                      {formatDate(c.created_at)} · {c.user_name ?? '—'}
-                    </span>
-                  </div>
-                  <ul>
-                    {c.lines.map((l) => (
-                      <li key={l.sku}>
-                        <span className="mj-sku-pill">{l.sku}</span> {l.name}:{' '}
-                        <span className="mj-tabular">
-                          {unitsFormat.format(l.units_before)} → {unitsFormat.format(l.units_after)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ))}
-            </ol>
-          </section>
-        )}
       </div>
       <div className="mj-modal-footer">
-        {editing ? (
-          <>
-            <button
-              type="button"
-              className="mj-btn mj-btn-ghost"
-              onClick={() => setEditing(false)}
-              disabled={saving}
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              className="mj-btn mj-btn-primary"
-              onClick={() => void saveCorrection()}
-              disabled={saving || changedLines.length === 0 || invalidLine || reason === ''}
-            >
-              {saving
-                ? 'Guardando…'
-                : changedLines.length === 0
-                  ? 'Guardar corrección'
-                  : `Guardar corrección (${delta > 0 ? '+' : delta < 0 ? '−' : ''}${unitsFormat.format(Math.abs(delta))} u.)`}
-            </button>
-          </>
-        ) : (
-          <>
-            {canCorrect && (
-              <button type="button" className="mj-btn mj-btn-secondary" onClick={startEditing}>
-                Corregir cantidades
-              </button>
-            )}
-            <button type="button" className="mj-btn mj-btn-primary" onClick={onClose}>
-              Cerrar
-            </button>
-          </>
-        )}
+        <button type="button" className="mj-btn mj-btn-primary" onClick={onClose}>
+          Cerrar
+        </button>
       </div>
     </AdminDialog>
   );

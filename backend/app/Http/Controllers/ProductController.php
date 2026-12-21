@@ -64,16 +64,6 @@ class ProductController extends Controller {
         $p=DB::table('products')->where('id',$product)->first(); abort_unless($p,404);
         return response()->json($this->data($p,true));
     }
-    public function changes(Request $request, int $product) {
-        abort_unless(DB::table('products')->where('id',$product)->exists(),404);
-        $data=$request->validate(['page'=>'sometimes|integer|min:1|max:10000']);
-        $page=DB::table('product_changes as c')->leftJoin('users as u','u.id','=','c.user_id')->where('c.product_id',$product)
-            ->orderByDesc('c.id')->select('c.*','u.name as user_name')->paginate(20,['*'],'page',(int)($data['page'] ?? 1));
-        $page->setCollection($page->getCollection()->map(fn($c)=>['id'=>(int)$c->id,'action'=>$c->action,'note'=>$c->note,
-            'user_name'=>$c->user_name,'created_at'=>\Illuminate\Support\Carbon::parse($c->created_at)->toIso8601String(),
-            'changes'=>json_decode($c->changes,true) ?: []]));
-        return response()->json($page);
-    }
     /** URL de imagen propia: /media/products/<uuid>.<ext>, relativa o con cualquier host http(s) (filas de demo antiguas). */
     public const IMAGE_URL_PATTERN='~\A(?:https?://[A-Za-z0-9.\-]+(?::[0-9]{1,5})?)?/media/products/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|jpeg|png|webp)\z~D';
     private function validated(Request $request, ?int $id=null): array {
@@ -119,21 +109,13 @@ class ProductController extends Controller {
     }
     public function create(Request $request) {
         $data=$this->validated($request); $data['created_at']=now(); $data['updated_at']=now();
-        $id=DB::transaction(function () use ($data,$request) {
-            $id=DB::table('products')->insertGetId($data);
-            \App\Services\ProductHistory::record($id,$request->user()->id,'create',\App\Services\ProductHistory::diff(null,$data));
-            return $id;
-        });
+        $id=DB::table('products')->insertGetId($data);
         return response()->json($this->data(DB::table('products')->where('id',$id)->first(),true),201);
     }
     public function update(Request $request, int $product) {
         abort_unless(DB::table('products')->where('id',$product)->exists(),404);
         $data=$this->validated($request,$product); $data['updated_at']=now();
-        DB::transaction(function () use ($data,$product,$request) {
-            $before=DB::table('products')->where('id',$product)->lockForUpdate()->first();
-            DB::table('products')->where('id',$product)->update($data);
-            \App\Services\ProductHistory::record($product,$request->user()->id,'update',\App\Services\ProductHistory::diff($before,$data));
-        });
+        DB::table('products')->where('id',$product)->update($data);
         return $this->show($product);
     }
     public function uploadImage(Request $request) {

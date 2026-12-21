@@ -11,11 +11,6 @@ import type {
   BranchCatalogProduct,
   BranchInventoryItem,
   CreatePurchaseReceiptPayload,
-  CorrectPurchaseReceiptPayload,
-  DeviceStatus,
-  PosDevice,
-  ProductChange,
-  PurchaseReceiptFile,
   PurchaseReceiptDetail,
   PurchaseReceiptList,
   BranchInventoryMovementsReportResponse,
@@ -140,7 +135,7 @@ async function safeParseJson(response: Response): Promise<LaravelErrorPayload | 
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT';
   body?: unknown;
   idempotencyKey?: string;
   suppressUnauthorizedBroadcast?: boolean;
@@ -152,7 +147,7 @@ export async function apiRequestWithMeta<T>(
   options: RequestOptions = {},
 ): Promise<IdempotentResult<T>> {
   const method = options.method ?? 'GET';
-  const needsCsrf = method === 'POST' || method === 'PUT' || method === 'DELETE';
+  const needsCsrf = method === 'POST' || method === 'PUT';
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -1189,100 +1184,3 @@ export function createPurchaseReceipt(
   });
 }
 
-export function correctPurchaseReceipt(
-  branchId: number,
-  receiptId: number,
-  payload: CorrectPurchaseReceiptPayload,
-): Promise<PurchaseReceiptDetail> {
-  return apiRequest<PurchaseReceiptDetail>(
-    `/api/admin/branches/${branchId}/receipts/${receiptId}/corrections`,
-    { method: 'POST', body: payload },
-  );
-}
-
-/** Sube una foto o PDF (factura, guía, foto del contenedor) a la recepción. */
-export async function uploadPurchaseReceiptFile(
-  branchId: number,
-  receiptId: number,
-  file: File,
-  isRetryAfterCsrf = false,
-): Promise<PurchaseReceiptFile> {
-  const token = await fetchCsrfToken(false);
-  const formData = new FormData();
-  formData.append('file', file);
-  let response: Response;
-  try {
-    response = await fetch(`/api/admin/branches/${branchId}/receipts/${receiptId}/files`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json', 'X-CSRF-TOKEN': token },
-      body: formData,
-    });
-  } catch {
-    throw new ApiError(0, 'No se pudo subir el archivo por un problema de conexión con el servidor.');
-  }
-  if (response.status === 419 && !isRetryAfterCsrf) {
-    clearCsrfToken();
-    return uploadPurchaseReceiptFile(branchId, receiptId, file, true);
-  }
-  if (!response.ok) {
-    const payload = await safeParseJson(response);
-    const apiError = buildApiError(response.status, payload);
-    if (response.status === 401) {
-      clearCsrfToken();
-      if (unauthorizedListener) unauthorizedListener(apiError.message);
-    }
-    throw apiError;
-  }
-  return (await response.json()) as PurchaseReceiptFile;
-}
-
-export function deletePurchaseReceiptFile(branchId: number, receiptId: number, fileId: number): Promise<void> {
-  return apiRequest<void>(`/api/admin/branches/${branchId}/receipts/${receiptId}/files/${fileId}`, {
-    method: 'DELETE',
-  });
-}
-
-export function listProductChanges(productId: number, page = 1): Promise<PaginatedResponse<ProductChange>> {
-  return apiRequest<PaginatedResponse<ProductChange>>(
-    `/api/admin/products/${productId}/changes?page=${page}`,
-  );
-}
-
-export function getDeviceStatus(): Promise<DeviceStatus> {
-  return apiRequest<DeviceStatus>('/api/device', { suppressUnauthorizedBroadcast: true });
-}
-
-export async function loginWithPin(pin: string): Promise<MeResponse> {
-  await fetchCsrfToken(true);
-  const res = await apiRequest<LoginResponse>('/api/login-pin', {
-    method: 'POST',
-    body: { pin },
-    suppressUnauthorizedBroadcast: true,
-  });
-  await fetchCsrfToken(true);
-  try {
-    return await apiRequest<MeResponse>('/api/me', { method: 'GET' });
-  } catch {
-    return { id: res.user.id, name: res.user.name, email: '', role: res.user.role };
-  }
-}
-
-export function setCashierPin(userId: number, pin: string | null): Promise<{ has_pin: boolean }> {
-  return apiRequest<{ has_pin: boolean }>(`/api/admin/users/${userId}/pin`, {
-    method: 'PUT',
-    body: { pin },
-  });
-}
-
-export function listPosDevices(): Promise<PosDevice[]> {
-  return apiRequest<PosDevice[]>('/api/admin/devices');
-}
-
-export function authorizeThisDevice(name: string): Promise<PosDevice> {
-  return apiRequest<PosDevice>('/api/admin/devices', { method: 'POST', body: { name } });
-}
-
-export function revokePosDevice(deviceId: number): Promise<void> {
-  return apiRequest<void>(`/api/admin/devices/${deviceId}`, { method: 'DELETE' });
-}

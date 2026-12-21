@@ -15,7 +15,7 @@ use App\Http\Middleware\RequireAdmin;
 
 // IDs numéricos en todas las rutas (los intentos QR usan un identificador público UUID): un valor no válido responde 404, no 500.
 Route::patterns(['id'=>'[A-Za-z0-9\-]{1,64}','session'=>'[0-9]{1,18}','sale'=>'[0-9]{1,18}','branch'=>'[0-9]{1,18}','product'=>'[0-9]{1,18}',
-    'import'=>'[0-9]{1,18}','row'=>'[0-9]{1,18}','register'=>'[0-9]{1,18}','user'=>'[0-9]{1,18}','receipt'=>'[0-9]{1,18}','file'=>'[0-9]{1,18}','device'=>'[0-9]{1,18}']);
+    'import'=>'[0-9]{1,18}','row'=>'[0-9]{1,18}','register'=>'[0-9]{1,18}','user'=>'[0-9]{1,18}','receipt'=>'[0-9]{1,18}']);
 
 Route::get('/', function () {
     return view('pos');
@@ -31,8 +31,6 @@ Route::get('/api/sqlite-temporal-health', function () {
     return response()->json(['service'=>'mundo-juguete','environment'=>'sqlite-temporal','database'=>'sqlite','ok'=>true]);
 });
 Route::post('/api/login', [PosController::class, 'login'])->middleware('throttle:login');
-Route::get('/api/device', [\App\Http\Controllers\DeviceController::class, 'status']);
-Route::post('/api/login-pin', [\App\Http\Controllers\DeviceController::class, 'loginWithPin'])->middleware('throttle:30,1');
 Route::middleware(['auth', EnsureActiveUser::class])->get('/media/products/{filename}', [ProductController::class, 'serveImage'])->where('filename', '[a-f0-9\-]+\.(jpg|jpeg|png|webp)');
 Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(function () {
     Route::post('/logout', [PosController::class, 'logout']);
@@ -95,21 +93,12 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
         Route::get('/branches/{branch}/receipts', [\App\Http\Controllers\ReceiptController::class, 'index']);
         Route::post('/branches/{branch}/receipts', [\App\Http\Controllers\ReceiptController::class, 'store'])->middleware('throttle:30,1');
         Route::get('/branches/{branch}/receipts/{receipt}', [\App\Http\Controllers\ReceiptController::class, 'show']);
-        Route::post('/branches/{branch}/receipts/{receipt}/corrections', [\App\Http\Controllers\ReceiptController::class, 'correct'])->middleware('throttle:30,1');
-        Route::post('/branches/{branch}/receipts/{receipt}/files', [\App\Http\Controllers\ReceiptController::class, 'uploadFile'])->middleware('throttle:30,1');
-        Route::get('/branches/{branch}/receipts/{receipt}/files/{file}', [\App\Http\Controllers\ReceiptController::class, 'file']);
-        Route::delete('/branches/{branch}/receipts/{receipt}/files/{file}', [\App\Http\Controllers\ReceiptController::class, 'deleteFile']);
         Route::get('/products', [ProductController::class, 'index']);
         Route::get('/products/{product}', [ProductController::class, 'show']);
-        Route::get('/products/{product}/changes', [ProductController::class, 'changes']);
         Route::post('/products', [ProductController::class, 'create']);
         Route::put('/products/{product}', [ProductController::class, 'update']);
         Route::post('/product-images', [ProductController::class, 'uploadImage']);
         Route::get('/users', [AdminController::class, 'users']);
-        Route::put('/users/{user}/pin', [\App\Http\Controllers\DeviceController::class, 'setPin'])->middleware('throttle:20,1');
-        Route::get('/devices', [\App\Http\Controllers\DeviceController::class, 'index']);
-        Route::post('/devices', [\App\Http\Controllers\DeviceController::class, 'authorizeThis'])->middleware('throttle:10,1');
-        Route::delete('/devices/{device}', [\App\Http\Controllers\DeviceController::class, 'revoke']);
         Route::post('/users', [AdminController::class, 'createUser']);
         Route::put('/users/{user}', [AdminController::class, 'updateUser']);
         Route::put('/users/{user}/branches', [AdminController::class, 'assignBranches']);

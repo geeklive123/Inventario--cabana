@@ -30,8 +30,6 @@ export interface AdminUser {
   role: UserRole;
   active: boolean;
   branch_ids: number[];
-  /** Solo cajeras: si ya tiene PIN para entrar desde un equipo autorizado. */
-  has_pin?: boolean;
 }
 
 export interface CreateUserPayload {
@@ -864,42 +862,8 @@ export interface PurchaseReceiptLine {
   image_url: string | null;
 }
 
-export interface PurchaseReceiptCorrection {
-  id: number;
-  reason: string;
-  delta_units: number;
-  user_name: string | null;
-  created_at: string;
-  lines: Array<{
-    sku: string;
-    name: string;
-    units_before: number;
-    units_after: number;
-    cost_before_cents: number | null;
-    cost_after_cents: number | null;
-  }>;
-}
-
-export interface PurchaseReceiptFile {
-  id: number;
-  name: string;
-  mime: string;
-  size_bytes: number;
-  is_image: boolean;
-  user_name: string | null;
-  url: string;
-  created_at: string;
-}
-
 export interface PurchaseReceiptDetail extends PurchaseReceiptSummary {
   lines: PurchaseReceiptLine[];
-  corrections?: PurchaseReceiptCorrection[];
-  files?: PurchaseReceiptFile[];
-}
-
-export interface CorrectPurchaseReceiptPayload {
-  reason: string;
-  lines: Array<{ sku: string; units: number; unit_cost_cents?: number | null }>;
 }
 
 export interface PurchaseReceiptList extends PaginatedResponse<PurchaseReceiptSummary> {
@@ -915,35 +879,3 @@ export interface CreatePurchaseReceiptPayload {
   lines: Array<{ sku: string; units: number; unit_cost_cents: number | null }>;
 }
 
-// ============================================================================
-// Historial de cambios del producto
-// ============================================================================
-
-export interface ProductChange {
-  id: number;
-  /** create, update, receipt_cost */
-  action: string;
-  note: string | null;
-  user_name: string | null;
-  created_at: string;
-  /** campo → [antes, después] */
-  changes: Record<string, [string | number | boolean | null, string | number | boolean | null]>;
-}
-
-// ============================================================================
-// Equipos autorizados y entrada con PIN
-// ============================================================================
-
-export interface DeviceStatus {
-  authorized: boolean;
-  name: string | null;
-}
-
-export interface PosDevice {
-  id: number;
-  name: string;
-  is_current: boolean;
-  created_by_name: string | null;
-  created_at: string;
-  last_used_at: string | null;
-}

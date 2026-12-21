@@ -6,7 +6,6 @@ import {
   getPosCapabilities,
   listAssignedBranches,
   loginWithCredentials,
-  loginWithPin,
   logoutSession,
   setUnauthorizedListener,
 } from './api/client';
@@ -212,14 +211,7 @@ export function App() {
   }
 
   async function handleLogin(email: string, password: string) {
-    await finishLogin(await loginWithCredentials(email, password));
-  }
-
-  async function handlePinLogin(pin: string) {
-    await finishLogin(await loginWithPin(pin));
-  }
-
-  async function finishLogin(loggedUser: Awaited<ReturnType<typeof loginWithCredentials>>) {
+    const loggedUser = await loginWithCredentials(email, password);
     const landing =
       loggedUser.role === 'cashier'
         ? await resolveCashierLanding()
@@ -368,7 +360,6 @@ export function App() {
         )}
         <LoginScreen
           onLogin={handleLogin}
-          onPinLogin={handlePinLogin}
           sessionNotice={sessionNotice}
           onClearNotice={() => setSessionNotice(null)}
         />

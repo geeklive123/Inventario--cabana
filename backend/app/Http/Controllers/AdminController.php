@@ -10,9 +10,9 @@ use Illuminate\Validation\ValidationException;
 
 class AdminController extends Controller {
     private function userData(int $id): array {
-        $user=DB::table('users')->select('id','name','email','role','active','pin_hash')->find($id);
+        $user=DB::table('users')->select('id','name','email','role','active')->find($id);
         abort_unless($user,404);
-        return ['id'=>$user->id,'name'=>$user->name,'email'=>$user->email,'role'=>$user->role,'active'=>(bool)$user->active,'has_pin'=>$user->pin_hash !== null,
+        return ['id'=>$user->id,'name'=>$user->name,'email'=>$user->email,'role'=>$user->role,'active'=>(bool)$user->active,
             'branch_ids'=>DB::table('branch_user')->where('user_id',$id)->orderBy('branch_id')->pluck('branch_id')->map(fn($id)=>(int)$id)->all()];
     }
     public function users() {

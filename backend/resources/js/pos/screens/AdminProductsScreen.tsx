@@ -21,7 +21,6 @@ import {
   TrashIcon,
 } from '../components/Icons';
 import { ProductPresentationsBadges } from '../components/ProductBadges';
-import { ProductChangeHistory } from '../components/ProductChangeHistory';
 import { ProductDetailModal } from '../components/ProductDetailModal';
 import type { AdminProduct, AdminProductPayload, AppScreen } from '../types/api';
 import { precheckImageFile, resolveImageUrl } from '../utils/imageUrl';
@@ -1222,8 +1221,6 @@ export function AdminProductsScreen({
               </span>
               <FieldErrors messages={fieldErrors.image_urls} />
             </div>
-
-            {formMode === 'edit' && editingId !== null && <ProductChangeHistory productId={editingId} />}
 
             <div className="mj-modal-footer is-sticky">
               <button type="button" className="mj-btn mj-btn-ghost" onClick={() => {

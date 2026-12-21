@@ -78,77 +78,8 @@ class ReceiptService {
                 }
                 if ($updateCost && $line['unit_cost_cents'] !== null && (int)($p->cost_cents ?? -1) !== $line['unit_cost_cents']) {
                     DB::table('products')->where('id',$p->id)->update(['cost_cents'=>$line['unit_cost_cents'],'updated_at'=>$now]);
-                    ProductHistory::record($p->id,$user,'receipt_cost',['cost_cents'=>[$p->cost_cents === null ? null : (int)$p->cost_cents,$line['unit_cost_cents']]],'Recepción #'.$id);
                 }
             }
-            return $id;
-        },3);
-    }
-
-    /**
-     * Corrige las cantidades (y opcionalmente el costo) de líneas de una recepción ya registrada.
-     * La diferencia se aplica al stock de la sucursal; si ya se vendió lo recibido de más, se rechaza.
-     * @param list<array{sku:string,units:int,unit_cost_cents?:?int}> $lines
-     */
-    public function correct(int $user, int $branch, int $receipt, string $reason, array $lines): int {
-        $reason=trim($reason);
-        if ($reason === '' || mb_strlen($reason) > 500) $this->fail('Indica el motivo de la corrección.','reason');
-        if (!$lines) $this->fail('No hay cambios para guardar.','lines');
-        return DB::transaction(function () use ($user,$branch,$receipt,$reason,$lines) {
-            $actor=DB::table('users')->where('id',$user)->lockForUpdate()->first();
-            if (!$actor || !$actor->active || $actor->role !== 'admin'
-                || !DB::table('branch_user')->where('user_id',$user)->where('branch_id',$branch)->exists()) abort(403);
-            $r=DB::table('purchase_receipts')->where('id',$receipt)->where('branch_id',$branch)->lockForUpdate()->first();
-            if (!$r) abort(404);
-            // Las importadas del sistema anterior no sumaron stock aquí: corregirlas descuadraría el inventario.
-            if ($r->source === 'migrated') $this->fail('Esta recepción viene del sistema anterior y no se corrige aquí. Ajusta el stock desde Inventario.','lines');
-            $current=DB::table('purchase_receipt_lines')->where('purchase_receipt_id',$receipt)->get()->keyBy(fn($l)=>'s:'.$l->sku);
-
-            $changes=[]; $seen=[];
-            foreach ($lines as $i=>$line) {
-                $key='s:'.$line['sku'];
-                if (isset($seen[$key])) $this->fail('El SKU '.$line['sku'].' está repetido.','lines.'.$i.'.sku');
-                $seen[$key]=true;
-                $old=$current->get($key);
-                if (!$old) $this->fail('El SKU '.$line['sku'].' no está en esta recepción.','lines.'.$i.'.sku');
-                if ($line['units'] < 0 || $line['units'] > self::MAX_UNITS) $this->fail('Cantidad fuera de rango.','lines.'.$i.'.units');
-                $costAfter=array_key_exists('unit_cost_cents',$line) ? $line['unit_cost_cents'] : ($old->unit_cost_cents === null ? null : (int)$old->unit_cost_cents);
-                $costBefore=$old->unit_cost_cents === null ? null : (int)$old->unit_cost_cents;
-                if ((int)$old->units === $line['units'] && $costBefore === $costAfter) continue;
-                $changes[]=['old'=>$old,'units'=>$line['units'],'cost_before'=>$costBefore,'cost_after'=>$costAfter];
-            }
-            if (!$changes) $this->fail('Las cantidades y costos son iguales a los registrados.','lines');
-            usort($changes,fn($a,$b)=>strcmp($a['old']->sku,$b['old']->sku));
-
-            $now=now(); $delta=0;
-            $id=DB::table('purchase_receipt_corrections')->insertGetId(['purchase_receipt_id'=>$receipt,'user_id'=>$user,
-                'reason'=>$reason,'delta_units'=>0,'created_at'=>$now]);
-            $movementReason=mb_strimwidth('Corrección de recepción #'.$receipt.': '.$reason,0,255,'…');
-            foreach ($changes as $c) {
-                $old=$c['old']; $diff=$c['units']-(int)$old->units; $delta+=$diff;
-                DB::table('purchase_receipt_correction_lines')->insert(['purchase_receipt_correction_id'=>$id,'product_id'=>$old->product_id,
-                    'sku'=>$old->sku,'name'=>$old->name,'units_before'=>(int)$old->units,'units_after'=>$c['units'],
-                    'cost_before_cents'=>$c['cost_before'],'cost_after_cents'=>$c['cost_after']]);
-                DB::table('purchase_receipt_lines')->where('id',$old->id)->update(['units'=>$c['units'],'unit_cost_cents'=>$c['cost_after']]);
-                if ($diff === 0) continue;
-                DB::table('products')->where('id',$old->product_id)->lockForUpdate()->first();
-                $stock=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$old->product_id)->lockForUpdate()->first();
-                if (!$stock || $stock->mode !== 'controlled') {
-                    // Sin stock controlado no hay unidades que ajustar; la corrección queda en el historial.
-                    $this->movement($user,$branch,(int)$old->product_id,'adjustment',$movementReason,$stock->mode ?? null,$stock->mode ?? null,null,null,null,$diff,$now);
-                    continue;
-                }
-                $before=(int)$stock->units; $after=$before+$diff;
-                if ($after < 0) $this->fail('No se puede bajar '.$old->sku.' en '.(-$diff).' u.: solo quedan '.$before.' en stock (el resto ya se vendió o se ajustó).','lines');
-                if ($after > self::MAX_UNITS) $this->fail('El stock de '.$old->sku.' quedaría fuera de rango.','lines');
-                DB::table('stocks')->where('branch_id',$branch)->where('product_id',$old->product_id)->update(['units'=>$after]);
-                $this->movement($user,$branch,(int)$old->product_id,'adjustment',$movementReason,'controlled','controlled',$before,$after,$diff,null,$now);
-            }
-            DB::table('purchase_receipt_corrections')->where('id',$id)->update(['delta_units'=>$delta]);
-            $totals=DB::table('purchase_receipt_lines')->where('purchase_receipt_id',$receipt)
-                ->selectRaw('coalesce(sum(units),0) u, sum(case when unit_cost_cents is null then 1 else 0 end) missing, coalesce(sum(units*unit_cost_cents),0) c')->first();
-            DB::table('purchase_receipts')->where('id',$receipt)->update(['total_units'=>(int)$totals->u,
-                'total_cost_cents'=>(int)$totals->missing > 0 ? null : (int)$totals->c]);
             return $id;
         },3);
     }
