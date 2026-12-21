@@ -50,3 +50,31 @@ it('no permite probar un ambiente distinto al guardado', async () => {
   fireEvent.click(screen.getByRole('checkbox',{name:/Confirmo que la prueba contactará al banco/}));
   expect(screen.getByRole('button',{name:'Probar conexión bancaria'})).toBeDisabled();
 });
+it('permite habilitar y deshabilitar cobros QR tras validación exitosa confirmando contraseña', async () => {
+  const onCapabilitiesChanged = vi.fn();
+  vi.mocked(apiRequest)
+    .mockResolvedValueOnce({ configured: true, environment: 'production', enabled: false, validation_status: 'success', validated_at: '2026-12-21T10:00:00Z' })
+    .mockResolvedValueOnce({ configured: true, environment: 'production', enabled: true, validation_status: 'success', validated_at: '2026-12-21T10:00:00Z', message: 'Cobros QR habilitados.' })
+    .mockResolvedValueOnce({ configured: true, environment: 'production', enabled: false, validation_status: 'success', validated_at: '2026-12-21T10:00:00Z', message: 'Cobros QR deshabilitados.' });
+  render(<BankSettingsScreen onCapabilitiesChanged={onCapabilitiesChanged} />);
+  await screen.findByText(/Exitosa/i);
+  const enableBtn = screen.getByRole('button', { name: 'Habilitar cobros QR' });
+  expect(enableBtn).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Confirma tu contraseña de administrador'), { target: { value: 'identidad-ficticia' } });
+  expect(enableBtn).toBeEnabled();
+  fireEvent.click(enableBtn);
+  await screen.findByText('Cobros QR habilitados.');
+  expect(apiRequest).toHaveBeenCalledWith('/api/admin/bank-settings/enable', expect.objectContaining({
+    method: 'POST',
+    body: { current_password: 'identidad-ficticia', enabled: true },
+  }));
+  expect(onCapabilitiesChanged).toHaveBeenCalledTimes(1);
+
+  const disableBtn = screen.getByRole('button', { name: 'Deshabilitar cobros QR' });
+  expect(disableBtn).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Confirma tu contraseña de administrador'), { target: { value: 'identidad-ficticia' } });
+  expect(disableBtn).toBeEnabled();
+  fireEvent.click(disableBtn);
+  await screen.findByText('Cobros QR deshabilitados.');
+  expect(onCapabilitiesChanged).toHaveBeenCalledTimes(2);
+});

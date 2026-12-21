@@ -75,7 +75,7 @@ class PosService {
     }
     /** El llamador mantiene la transacción y bloquea sesión y productos. */
     public function recordSale(int $user,int $session,int $branch,array $lines,int $total,string $method,?int $received=null,?int $attemptId=null): int {
-            if (DB::transactionLevel()===0 || !in_array($method,['cash','qr'],true) || ($method==='cash' && $received===null) || ($method==='qr' && (!$attemptId || !app()->environment('testing')))) $this->fail('Operación de venta inválida.');
+            if (DB::transactionLevel()===0 || !in_array($method,['cash','qr'],true) || ($method==='cash' && $received===null) || ($method==='qr' && (!$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrActive())))) $this->fail('Operación de venta inválida.');
             if ($method==='qr') {
                 $attempt=\App\Models\QrPaymentAttempt::whereKey($attemptId)->lockForUpdate()->first();
                 $e=$attempt?->bank_evidence ?? [];

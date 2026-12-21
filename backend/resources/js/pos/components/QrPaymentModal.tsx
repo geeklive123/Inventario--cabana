@@ -166,7 +166,7 @@ export function QrPaymentModal({
                 <h3>¡Pago QR confirmado! Venta #{saleId} registrada</h3>
                 <p>
                   El servidor verificó el pago bancario y registró la venta por{' '}
-                  <strong>{formatCentsToBolivianos(totalCents)}</strong>.
+                  <strong>{formatCentsToBolivianos(totalCents)}</strong>. Enviando comprobante y cerrando automáticamente...
                 </p>
               </div>
             </div>

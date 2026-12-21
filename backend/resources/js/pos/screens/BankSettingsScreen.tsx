@@ -8,7 +8,13 @@ const urls: Record<Environment, string> = {
   certification: 'https://apimktdesa.baneco.com.bo/ApiGateway/',
 };
 
-export function BankSettingsScreen({ simulatedBank = false }: { simulatedBank?: boolean }) {
+export function BankSettingsScreen({
+  simulatedBank = false,
+  onCapabilitiesChanged,
+}: {
+  simulatedBank?: boolean;
+  onCapabilitiesChanged?: () => void;
+}) {
   const [environment, setEnvironment] = useState<Environment>('production');
   const [settings, setSettings] = useState<Settings | null>(null);
   const [username, setUsername] = useState('');
@@ -48,6 +54,24 @@ export function BankSettingsScreen({ simulatedBank = false }: { simulatedBank?: 
     } catch { setMessage('No se realizó la prueba. Verifica tu identidad; la conexión real requiere autorización.'); }
     finally { setIdentity(''); setConfirmProbe(false); setBusy(false); }
   }
+  async function toggleEnableQr() {
+    if (!settings) return;
+    const nextEnabled = !settings.enabled;
+    setBusy(true); setMessage('');
+    try {
+      const result = await apiRequest<Settings & { message?: string }>('/api/admin/bank-settings/enable', {
+        method: 'POST',
+        body: { current_password: identity, enabled: nextEnabled },
+      });
+      setSettings(result);
+      setMessage(result.message ?? (result.enabled ? 'Cobros QR habilitados.' : 'Cobros QR deshabilitados.'));
+      onCapabilitiesChanged?.();
+    } catch {
+      setMessage('No se pudo actualizar el estado QR. Verifica tu contraseña, la validación exitosa y la autorización del servidor.');
+    } finally {
+      setIdentity(''); setConfirmProbe(false); setBusy(false);
+    }
+  }
   return <section className="mj-page">
     <h1 className="mj-page-title">Configuración · Pagos QR — Banco Económico</h1>
     <p>Solo administradores. Los campos vacíos conservan los datos existentes. Al cambiar de ambiente debes ingresar todas las credenciales correspondientes.</p>
@@ -64,11 +88,47 @@ export function BankSettingsScreen({ simulatedBank = false }: { simulatedBank?: 
       <label className="mj-field">Clave AES <input className="mj-input" type="password" value={aesKey} autoComplete="new-password" onChange={(e) => setAesKey(e.target.value)} /></label>
       <label className="mj-field">Cuenta receptora <input className="mj-input" type="password" value={account} autoComplete="off" onChange={(e) => setAccount(e.target.value)} /></label>
       <label className="mj-field">Código de sucursal opcional <input className="mj-input" maxLength={5} value={branch} onChange={(e) => setBranch(e.target.value)} /></label>
-      <label className="mj-field">Confirma tu contraseña de administrador <input className="mj-input" type="password" required value={identity} autoComplete="current-password" onChange={(e) => setIdentity(e.target.value)} /></label>
-      <button className="mj-btn mj-btn-primary" type="submit" disabled={busy || !settings}>Guardar configuración</button>
-      <button className="mj-btn mj-btn-secondary" type="button" disabled title="La habilitación requiere validación y autorización posterior">Habilitar cobros QR</button>
-      <label><input type="checkbox" checked={confirmProbe} onChange={(e)=>setConfirmProbe(e.target.checked)} /> Confirmo que la prueba contactará al banco con la configuración guardada. No genera QR ni cobros.</label>
-      <button className="mj-btn mj-btn-secondary" type="button" disabled={busy || !settings?.configured || settings.environment !== environment || !identity || !confirmProbe} onClick={testConnection}>Probar conexión bancaria</button>
+      <label className="mj-field">Confirma tu contraseña de administrador <input
+        className="mj-input"
+        type="password"
+        required
+        value={identity}
+        autoComplete="current-password"
+        onChange={(e) => setIdentity(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !username && !password && !aesKey && !account && branch === (settings?.branch_code ?? '')) {
+            e.preventDefault();
+          }
+        }}
+      /></label>
+      <button className="mj-btn mj-btn-secondary" type="submit" disabled={busy || !settings}>Guardar configuración</button>
+      <div style={{ borderTop: '1px solid var(--mj-border, #e2e8f0)', paddingTop: 12, marginTop: 4, display: 'grid', gap: 10 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--mj-ink, #1e293b)' }}>
+          Activación con credenciales ya guardadas (no pulses &quot;Guardar configuración&quot;):
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 500 }}>
+          <input type="checkbox" checked={confirmProbe} onChange={(e)=>setConfirmProbe(e.target.checked)} />
+          <span>Paso 1 — Confirmo que la prueba contactará al banco con la configuración guardada. No genera QR ni cobros.</span>
+        </label>
+        <button
+          className="mj-btn mj-btn-primary"
+          type="button"
+          disabled={busy || !settings?.configured || settings.environment !== environment || !identity || !confirmProbe}
+          onClick={testConnection}
+        >
+          Probar conexión bancaria
+        </button>
+        <button
+          className="mj-btn mj-btn-primary"
+          type="button"
+          style={settings?.enabled ? { background: '#dc2626', borderColor: '#dc2626' } : { background: '#16a34a', borderColor: '#16a34a' }}
+          disabled={busy || simulatedBank || !settings?.configured || (!settings.enabled && settings.validation_status !== 'success') || !identity}
+          title="Paso 2: Requiere validación bancaria Exitosa y confirmar arriba tu contraseña de administrador"
+          onClick={toggleEnableQr}
+        >
+          {settings?.enabled ? 'Deshabilitar cobros QR' : 'Habilitar cobros QR'}
+        </button>
+      </div>
       </fieldset>
     </form>
   </section>;

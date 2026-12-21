@@ -76,7 +76,31 @@ class BankSettingController extends Controller {
             'message'=>$s->validation_status==='success'?'Autenticación verificada.':'No se pudo verificar la autenticación.'])->header('Cache-Control','no-store');
     }
     public function enable(Request $request) {
+        abort_if(getenv('CABANA_QR_BROWSER_DEMO')==='1',403,'No disponible en el simulador QR.');
+        abort_unless($request->isJson() && $request->expectsJson(),415,'Se requiere JSON.');
+        $data=$request->validate(['current_password'=>'required|string','enabled'=>'sometimes|boolean']);
         $this->identify($request);
-        return response()->json(['message'=>'La habilitación real permanece bloqueada.'],503)->header('Cache-Control','no-store');
+        if (!app(\App\Services\QrRuntimeGate::class)->isRealPilotAuthorized()) {
+            return response()->json(['message'=>'La habilitación real permanece bloqueada.'],503)->header('Cache-Control','no-store');
+        }
+        $desired=(bool)($data['enabled'] ?? true);
+        $result=DB::transaction(function () use ($request,$desired) {
+            $s=BankSetting::whereKey(1)->lockForUpdate()->first();
+            if (!$s) throw ValidationException::withMessages(['configuration'=>'Primero guarda la configuración bancaria.']);
+            if ($desired && $s->validation_status!=='success') {
+                throw ValidationException::withMessages(['validation_status'=>'Primero verifica exitosamente la conexión bancaria.']);
+            }
+            $s->enabled=$desired;
+            $s->save();
+            DB::table('bank_settings_audits')->insert([
+                'user_id'=>$request->user()->id,
+                'action'=>$desired ? 'qr_enabled' : 'qr_disabled',
+                'created_at'=>now(),
+            ]);
+            return $s;
+        },3);
+        return response()->json($this->view($result)+[
+            'message'=>$result->enabled ? 'Cobros QR habilitados.' : 'Cobros QR deshabilitados.',
+        ])->header('Cache-Control','no-store');
     }
 }

@@ -186,6 +186,16 @@ export function AppShell({
 
             <button
               type="button"
+              className={`mj-nav-btn ${activeScreen === 'qr-payments' ? 'is-active' : ''}`}
+              onClick={() => handleSelect('qr-payments')}
+              title="Pagos QR de caja"
+            >
+              <QrCodeIcon />
+              <span className={sidebarCollapsed ? 'mj-sr-only' : undefined}>Pagos QR de caja</span>
+            </button>
+
+            <button
+              type="button"
               className={`mj-nav-btn ${activeScreen === 'workstation' ? 'is-active' : ''}`}
               onClick={() => handleSelect('workstation')}
               title="Sucursal y caja"

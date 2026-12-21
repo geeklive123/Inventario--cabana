@@ -1,11 +1,15 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][ValidateSet('init','serve','verify','seed')][string]$Accion,
     [ValidateRange(1024,65535)][int]$Puerto = 8000,
-    [switch]$SimuladorQr
+    [switch]$SimuladorQr,
+    [switch]$PilotoBancoReal,
+    [switch]$PilotoImpresion
 )
 $ErrorActionPreference = 'Stop'
 $base = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ($SimuladorQr -and ($PilotoBancoReal -or $PilotoImpresion)) { throw 'No se puede combinar -SimuladorQr con -PilotoBancoReal o -PilotoImpresion.' }
 if ($SimuladorQr -and ($Accion -notin @('init','serve') -or $Puerto -ne 8087)) { throw 'El simulador QR solo admite init o serve en 8087.' }
+if ($PilotoBancoReal -and ($Accion -ne 'serve' -or $Puerto -ne 8087)) { throw 'El piloto bancario real solo admite serve en 8087.' }
 $folder = if ($SimuladorQr) { Join-Path $base 'runtime\sqlite-qr-simulado' } else { Join-Path $base 'runtime\sqlite-temporal' }
 $db = Join-Path $folder 'catalogo.sqlite'
 $keyFile = Join-Path $folder 'app.key'
@@ -40,10 +44,12 @@ if ($Accion -eq 'init') {
 
 $env:CABANA_QR_BROWSER_DEMO = if ($SimuladorQr -and $Accion -eq 'serve') { '1' } else { '0' }
 $env:CABANA_QR_SIMULATION_DB = if ($SimuladorQr) { '1' } else { '0' }
+$env:CABANA_REAL_QR_PILOT_AUTHORIZED = if ($PilotoBancoReal -and $Accion -eq 'serve') { 'true' } else { 'false' }
+$env:CABANA_PRINT_PILOT = if (($PilotoBancoReal -or $PilotoImpresion) -and -not $SimuladorQr) { '1' } else { '0' }
 $env:BANECO_ENABLED = if ($SimuladorQr) { 'true' } else { 'false' }
 $env:QR_POS_ENABLED = if ($SimuladorQr) { 'true' } else { 'false' }
 $env:APP_ENV = if ($SimuladorQr -and $Accion -eq 'serve') { 'testing' } else { 'local' }
-$env:APP_DEBUG = 'true'
+$env:APP_DEBUG = if ($PilotoBancoReal) { 'false' } else { 'true' }
 $env:APP_KEY = $key
 $env:APP_URL = "http://127.0.0.1:$Puerto"
 $env:DB_CONNECTION = 'sqlite'
@@ -90,7 +96,8 @@ try {
         & php @phpOptions tools\verificar_integracion_sqlite.php
         if ($LASTEXITCODE -ne 0) { throw 'Falló la verificación integrada de SQLite temporal.' }
     } else {
-        Write-Output "Backend temporal: http://127.0.0.1:$Puerto (solo este equipo)."
+        $modeLabel = if ($PilotoBancoReal) { ' [PILOTO QR BANCO REAL + IMPRESORA STAR BSC10]' } elseif ($PilotoImpresion) { ' [IMPRESORA STAR BSC10]' } else { '' }
+        Write-Output "Backend temporal: http://127.0.0.1:$Puerto (solo este equipo)$modeLabel."
         & php @phpOptions -S "127.0.0.1:$Puerto" -t public
         if ($LASTEXITCODE -ne 0) { throw 'El servidor temporal terminó con error.' }
     }

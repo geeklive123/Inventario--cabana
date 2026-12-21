@@ -8,7 +8,7 @@ use Illuminate\Http\Request;
 
 class QrAttemptController extends Controller {
     public function store(Request $request, QrAttemptService $attempts, PosIdempotency $idempotency) {
-        abort_unless(app()->environment('testing'),503,'El cobro QR real permanece bloqueado.');
+        abort_unless(app()->environment('testing') || app(\App\Services\QrRuntimeGate::class)->isRealQrActive(),503,'El cobro QR real permanece bloqueado.');
         $data=$request->validate(['session_id'=>'required|integer','items'=>'required|array|min:1|max:100',
             'items.*'=>'required|array:sku,presentation,quantity','items.*.sku'=>'required|string',
             'items.*.presentation'=>'required|in:unit,dozen,box','items.*.quantity'=>['required',function ($attribute,$value,$fail) {
@@ -22,10 +22,7 @@ class QrAttemptController extends Controller {
     }
     public function show(Request $request,QrAttemptService $attempts,string $id) {
         $attempt=$attempts->getForUser((int)$request->user()->id,$id);
-        return response()->json($attempt->load('sale:id,qr_payment_attempt_id')->toArray()+[
-            'bank_payment_confirmed'=>(bool)($attempt->bank_evidence['confirmed'] ?? false),
-            'bank_reported_paid'=>(bool)($attempt->bank_evidence['bank_reported_paid'] ?? false),
-        ]);
+        return response()->json($attempts->presentForCashier($attempt));
     }
     public function index(Request $request,QrAttemptService $attempts,int $session) {
         return response()->json($attempts->listForUser((int)$request->user()->id,$session));

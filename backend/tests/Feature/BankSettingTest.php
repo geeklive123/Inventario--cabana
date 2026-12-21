@@ -154,4 +154,114 @@ class BankSettingTest extends TestCase {
         $this->postJson('/api/admin/bank-settings/enable',['current_password'=>'identidad-falsa'])->assertStatus(503);
         $this->assertDatabaseCount('bank_settings',0); Http::assertNothingSent();
     }
+    public function test_real_pilot_gate_requires_validation_and_enables_full_qr_lifecycle_with_mocked_factory(): void {
+        $admin=User::factory()->create(['role'=>'admin','password'=>'identidad-falsa','can_manage_bank_settings'=>true]);
+        $cashier=User::factory()->create(['role'=>'cashier']);
+        $branch=DB::table('branches')->insertGetId(['name'=>'Piloto']);
+        DB::table('branch_user')->insert([['branch_id'=>$branch,'user_id'=>$admin->id],['branch_id'=>$branch,'user_id'=>$cashier->id]]);
+        $register=DB::table('registers')->insertGetId(['branch_id'=>$branch,'name'=>'Caja 1']);
+        $session=DB::table('register_sessions')->insertGetId(['register_id'=>$register,'user_id'=>$cashier->id,'opening_cents'=>0,'opened_at'=>now()]);
+        $product=DB::table('products')->insertGetId(['sku'=>'PRUEBA-QR-1BS','name'=>'Producto Prueba QR 1 Bs','retail_cents'=>100,'wholesale_cents'=>100]);
+        DB::table('stocks')->insert(['branch_id'=>$branch,'product_id'=>$product,'mode'=>'unlimited','units'=>0]);
+
+        $this->actingAs($admin)->putJson('/api/admin/bank-settings',$this->payload())->assertOk();
+
+        // Con :memory: o rutas arbitrarias la compuerta real sigue cerrada aunque el flag esté activo.
+        $this->app['env']='local';
+        config(['baneco.real_pilot_authorized'=>true,'app.debug'=>false,'cache.default'=>'database']);
+        $this->assertFalse(app(\App\Services\QrRuntimeGate::class)->isRealPilotAuthorized());
+
+        $fakeFactory=(new \Illuminate\Http\Client\Factory())->preventStrayRequests()->fake(function (\Illuminate\Http\Client\Request $request) {
+            $url=$request->url();
+            if (str_contains($url,'authentication/encrypt')) return \Illuminate\Support\Facades\Http::response('"cifrado-piloto"',200);
+            if (str_contains($url,'authentication/authenticate')) return \Illuminate\Support\Facades\Http::response(['responseCode'=>0,'token'=>'token-piloto'],200);
+            if (str_contains($url,'generateQR')) {
+                $png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=';
+                return \Illuminate\Support\Facades\Http::response(['responseCode'=>0,'qrId'=>'qr-piloto-1bs','qrImage'=>$png],200);
+            }
+            if (str_contains($url,'statusQR')) {
+                return \Illuminate\Support\Facades\Http::response([
+                    'responseCode'=>0,
+                    'statusQRCode'=>'1',
+                    'paymentQR'=>[[
+                        'qrId'=>'qr-piloto-1bs',
+                        'transactionId'=>'tx-piloto-999',
+                        'currency'=>'BOB',
+                        'amount'=>1,
+                        'senderName'=>'CLIENTE PRUEBA CABANA',
+                        'senderBankCode'=>'1014',
+                        'senderAccount'=>'12345678904321',
+                        'paymentDate'=>'2026-12-21T00:00:00',
+                        'paymentTime'=>'12:00:15',
+                    ]],
+                ],200);
+            }
+            return \Illuminate\Support\Facades\Http::response([],404);
+        });
+
+        app()->instance(\App\Services\QrRuntimeGate::class,new class extends \App\Services\QrRuntimeGate {
+            protected function isAllowedDatabase(): bool { return true; }
+        });
+        app()->instance(\App\Services\BankAuthenticationProbe::class,new class($fakeFactory) extends \App\Services\BankAuthenticationProbe {
+            public function __construct(private \Illuminate\Http\Client\Factory $factory) {}
+            protected function makeHttpFactory(): \Illuminate\Http\Client\Factory { return $this->factory; }
+        });
+        app()->instance(\App\Services\BancoEconomicoAdapter::class,new class($fakeFactory) extends \App\Services\BancoEconomicoAdapter {
+            public function __construct(private \Illuminate\Http\Client\Factory $factory) {}
+            protected function makeHttpFactory(): \Illuminate\Http\Client\Factory { return $this->factory; }
+        });
+
+        try {
+            // No permite habilitar antes de validar conexión.
+            $this->withSession(['_token'=>'csrf-p'])->withHeader('X-CSRF-TOKEN','csrf-p')
+                ->postJson('/api/admin/bank-settings/enable',['current_password'=>'identidad-falsa','enabled'=>true])->assertUnprocessable();
+
+            // Valida conexión y luego habilita QR.
+            $this->withSession(['_token'=>'csrf-p'])->withHeader('X-CSRF-TOKEN','csrf-p')
+                ->postJson('/api/admin/bank-settings/test',['current_password'=>'identidad-falsa','confirmed'=>true])
+                ->assertOk()->assertJsonPath('validation_status','success');
+
+            $this->withSession(['_token'=>'csrf-p'])->withHeader('X-CSRF-TOKEN','csrf-p')
+                ->postJson('/api/admin/bank-settings/enable',['current_password'=>'identidad-falsa','enabled'=>true])
+                ->assertOk()->assertJsonPath('enabled',true);
+            $this->assertDatabaseHas('bank_settings_audits',['user_id'=>$admin->id,'action'=>'qr_enabled']);
+
+            // Capacidades POS reflejan QR real activo (no simulado) y completan cobro de Bs. 1.00.
+            $this->actingAs($cashier)->getJson('/api/pos-capabilities')
+                ->assertOk()->assertJsonPath('qr_checkout_enabled',true)->assertJsonPath('qr_simulated',false);
+
+            $attemptId=$this->withSession(['_token'=>'csrf-c'])->withHeader('X-CSRF-TOKEN','csrf-c')
+                ->withHeader('Idempotency-Key','piloto-1bs-key-001')
+                ->postJson('/api/qr-attempts',['session_id'=>$session,'items'=>[['sku'=>'PRUEBA-QR-1BS','presentation'=>'unit','quantity'=>1]]])
+                ->assertCreated()->assertJsonPath('total_cents',100)->json('id');
+
+            $this->withSession(['_token'=>'csrf-c'])->withHeader('X-CSRF-TOKEN','csrf-c')
+                ->postJson('/api/qr-attempts/'.$attemptId.'/generate')->assertOk()->assertJsonPath('status','pending');
+
+            $saleId=$this->withSession(['_token'=>'csrf-c'])->withHeader('X-CSRF-TOKEN','csrf-c')
+                ->postJson('/api/qr-attempts/'.$attemptId.'/check')->assertOk()->assertJsonPath('status','completed')->json('sale_id');
+            $this->assertNotNull($saleId);
+            $this->assertDatabaseHas('sales',['id'=>$saleId,'payment_method'=>'qr','total_cents'=>100]);
+
+            $listResponse=$this->getJson('/api/register-sessions/'.$session.'/qr-attempts')
+                ->assertOk()
+                ->assertJsonPath('data.0.payer_info.sender_name','CLIENTE PRUEBA CABANA')
+                ->assertJsonPath('data.0.payer_info.sender_bank_name','Banco Unión')
+                ->assertJsonPath('data.0.payer_info.sender_account_masked','••••4321')
+                ->assertJsonPath('data.0.payer_info.transaction_id','tx-piloto-999')
+                ->assertJsonMissingPath('data.0.bank_evidence');
+            $this->assertStringNotContainsString('12345678904321',$listResponse->getContent());
+
+            // Deshabilitar QR apaga inmediatamente la capacidad en POS.
+            $this->actingAs($admin)->withSession(['_token'=>'csrf-p'])->withHeader('X-CSRF-TOKEN','csrf-p')
+                ->postJson('/api/admin/bank-settings/enable',['current_password'=>'identidad-falsa','enabled'=>false])
+                ->assertOk()->assertJsonPath('enabled',false);
+            $this->assertDatabaseHas('bank_settings_audits',['user_id'=>$admin->id,'action'=>'qr_disabled']);
+            $this->actingAs($cashier)->getJson('/api/pos-capabilities')
+                ->assertOk()->assertJsonPath('qr_checkout_enabled',false);
+        } finally {
+            $this->app['env']='testing';
+            config(['baneco.real_pilot_authorized'=>false,'app.debug'=>true]);
+        }
+    }
 }

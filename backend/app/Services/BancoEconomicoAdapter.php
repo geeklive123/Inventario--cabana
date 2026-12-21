@@ -18,19 +18,30 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         }
         return array_key_exists($key,$this->settingsSnapshot) ? $this->settingsSnapshot[$key] : config('baneco.'.$key);
     }
+    protected function makeHttpFactory(): \Illuminate\Http\Client\Factory {
+        return new \Illuminate\Http\Client\Factory();
+    }
     private function ready(): void {
-        if (!app()->environment('testing') || !config('baneco.enabled')) throw new QrBankException('bank_disabled');
+        $testingAllowed=app()->environment('testing') && config('baneco.enabled');
+        $realAllowed=app(QrRuntimeGate::class)->isRealQrActive();
+        if (!$testingAllowed && !$realAllowed) throw new QrBankException('bank_disabled');
         $url=(string)$this->setting('base_url');
         if (!str_starts_with($url,'https://') || parse_url($url,PHP_URL_USER) || parse_url($url,PHP_URL_PASS)) throw new QrBankException('invalid_bank_url');
         foreach (['username','password','aes_key','account_credit'] as $key) if (!is_string($this->setting($key)) || $this->setting($key)==='') throw new QrBankException('missing_bank_configuration');
-        $branch=$this->setting('branch_code');
+        $branch=$this->setting('branch_code') ?? '';
         if (!is_string($branch) || mb_strlen($branch)>5) throw new QrBankException('invalid_branch_code');
     }
     private function request(string $method,string $path,?array $query=null,?string $body=null,?string $token=null,bool $uncertain=false) {
         $this->ready();
         try {
-            Http::preventStrayRequests();
-            $req=Http::acceptJson()->connectTimeout((int)config('baneco.connect_timeout'))->timeout((int)config('baneco.timeout'))->withoutRedirecting();
+            if (app()->environment('testing')) {
+                Http::preventStrayRequests();
+                $factory=Http::getFacadeRoot();
+            } else {
+                // Fábrica sin dispatcher para no emitir eventos HTTP con URL o token.
+                $factory=$this->makeHttpFactory();
+            }
+            $req=$factory->acceptJson()->connectTimeout((int)config('baneco.connect_timeout'))->timeout((int)config('baneco.timeout'))->withoutRedirecting();
             if ($token!==null) $req=$req->withToken($token);
             if ($body!==null) $req=$req->withBody($body,'application/json');
             return $req->send($method,rtrim((string)$this->setting('base_url'),'/').'/'.$path,$query ? ['query'=>$query] : []);
@@ -127,6 +138,32 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         }
         return $out;
     }
+    private function extractPayer(mixed $payment): ?array {
+        if (!is_array($payment)) return null;
+        $clean=fn(mixed $v,int $max): ?string => is_string($v) && trim($v)!==''
+            ? mb_substr(trim((string)preg_replace('/[\x00-\x1f\x7f]/u',' ',$v)),0,$max)
+            : null;
+        $name=$clean($payment['senderName'] ?? null,120);
+        $bankCode=$clean($payment['senderBankCode'] ?? null,16);
+        $rawAccount=$clean($payment['senderAccount'] ?? null,64);
+        $maskedAccount=null;
+        if ($rawAccount!==null) {
+            $tail=mb_substr((string)preg_replace('/\s+/','',$rawAccount),-4);
+            $maskedAccount=$tail!=='' ? '••••'.$tail : null;
+        }
+        $rawDate=is_string($payment['paymentDate'] ?? null) ? substr($payment['paymentDate'],0,10) : null;
+        $date=$rawDate && preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$rawDate) ? $rawDate : null;
+        $rawTime=is_string($payment['paymentTime'] ?? null) ? trim($payment['paymentTime']) : null;
+        $time=$rawTime && preg_match('/\A(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\z/D',$rawTime) ? $rawTime : null;
+        if ($name===null && $bankCode===null && $maskedAccount===null && $date===null && $time===null) return null;
+        return [
+            'sender_name'=>$name,
+            'sender_bank_code'=>$bankCode,
+            'sender_account_masked'=>$maskedAccount,
+            'payment_date'=>$date,
+            'payment_time'=>$time,
+        ];
+    }
     public function check(QrPaymentAttempt $attempt): array {
         $this->ready();
         if (!is_string($attempt->bank_qr_id) || !preg_match('/\A[A-Za-z0-9_-]{1,190}\z/D',$attempt->bank_qr_id)) throw new QrBankException('missing_qr_id');
@@ -139,14 +176,16 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         if ($status==='0') return ['status'=>'pending'];
         if ($status==='9') return ['status'=>'cancelled'];
         if ($status!=='1') throw new QrBankException('unknown_bank_status');
-        $payment=$data['payment'] ?? null;
+        $payment=$data['payment'] ?? $data['paymentQR'] ?? $data['PaymentQR'] ?? null;
         if (is_array($payment) && array_is_list($payment)) $payment=count($payment)===1 ? $payment[0] : null;
         $amount=is_array($payment) ? ($payment['amount'] ?? null) : null;
+        $payer=$this->extractPayer($payment);
         $mismatch=['status'=>'mismatch','bank_reported_paid'=>true,
             'observed_qr_id'=>is_string($payment['qrId'] ?? null) && strlen($payment['qrId'])<=190 ? $payment['qrId'] : null,
             'observed_amount'=>is_string($amount) && strlen($amount)<=32 ? $amount : null,
             'observed_currency'=>is_string($payment['currency'] ?? null) && strlen($payment['currency'])<=8 ? $payment['currency'] : null,
-            'observed_payment_id'=>is_string($payment['transactionId'] ?? null) && strlen($payment['transactionId'])<=190 ? $payment['transactionId'] : null];
+            'observed_payment_id'=>is_string($payment['transactionId'] ?? null) && strlen($payment['transactionId'])<=190 ? $payment['transactionId'] : null,
+            'payer'=>$payer];
         if (!is_string($amount) || !preg_match('/\A\d{1,15}(?:\.\d{1,2})?\z/D',$amount)) return $mismatch;
         [$whole,$fraction]=array_pad(explode('.',$amount,2),2,'');
         $cents=ltrim($whole.str_pad($fraction,2,'0'),'0'); $cents=$cents==='' ? '0' : $cents;
@@ -154,6 +193,7 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         $tx=$payment['transactionId'] ?? null;
         return ['status'=>'paid','bank_qr_id'=>$attempt->bank_qr_id,'amount_cents'=>(int)$attempt->total_cents,'currency'=>$attempt->currency,
             'bank_payment_id'=>is_string($tx) && strlen($tx)<=190 && trim($tx)!=='' ? $tx : null,
+            'payer'=>$payer,
             // Campo utilizado solo por el verificador ficticio; el contrato real aún no lo garantiza.
             'commercial_reference'=>is_string($payment['commercialReference'] ?? null) && strlen($payment['commercialReference'])<=64 ? $payment['commercialReference'] : null];
     }

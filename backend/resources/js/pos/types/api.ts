@@ -735,6 +735,16 @@ export interface QrAttemptCancelResponse {
   status: QrAttemptStatus;
 }
 
+export interface QrPayerInfo {
+  sender_name: string | null;
+  sender_bank_code: string | null;
+  sender_bank_name: string | null;
+  sender_account_masked: string | null;
+  payment_date: string | null;
+  payment_time: string | null;
+  transaction_id: string | null;
+}
+
 export interface QrAttemptRecord {
   id?: number;
   public_id: string;
@@ -742,6 +752,8 @@ export interface QrAttemptRecord {
   register_id?: number;
   register_session_id: number;
   user_id: number;
+  commercial_reference?: string | null;
+  bank_qr_id?: string | null;
   status: QrAttemptStatus;
   total_cents: number;
   currency: string;
@@ -753,6 +765,7 @@ export interface QrAttemptRecord {
   updated_at?: string;
   bank_payment_confirmed?: boolean;
   bank_reported_paid?: boolean;
+  payer_info?: QrPayerInfo | null;
   sale?: { id: number; qr_payment_attempt_id?: number } | null;
 }
 
@@ -790,6 +803,7 @@ export interface AdminQrIncidentRetryResponse {
 export type AppScreen =
   | 'dashboard'
   | 'pos'
+  | 'qr-payments'
   | 'workstation'
   | 'cash-sessions'
   | 'catalog-products'

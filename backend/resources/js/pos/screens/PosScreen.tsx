@@ -8,6 +8,7 @@ import {
   findBranchProductByExactSku,
   generateQrAttempt,
   getCurrentRegisterSession,
+  getQrAttempt,
   getQrAttemptImageUrl,
   getSaleDetail,
   listAssignedBranches,
@@ -242,7 +243,13 @@ export function PosScreen({
 
   // Último comprobante confirmado por servidor y modal de detalle
   const [lastCompletedSale, setLastCompletedSale] = useState<
-    (CreateSaleResponse & { replayed: boolean; quotedTotalBeforeSale: number | null }) | null
+    | (CreateSaleResponse & {
+        replayed: boolean;
+        quotedTotalBeforeSale: number | null;
+        paymentMethod?: 'cash' | 'qr';
+        payerSummary?: string | null;
+      })
+    | null
   >(null);
   const [inspectedSaleDetail, setInspectedSaleDetail] = useState<SaleDetailResponse | null>(null);
 
@@ -260,6 +267,7 @@ export function PosScreen({
   const qrCreateSlotRef = useRef<PendingIdempotentSlot<CreateQrAttemptPayload> | null>(null);
   const qrCancelSlotRef = useRef<PendingIdempotentSlot<{ attemptId: string }> | null>(null);
   const qrCheckInFlightRef = useRef(false);
+  const latestQrPayerSummaryRef = useRef<string | null>(null);
 
   const hasActiveQrLock =
     activeQrAttempt !== null &&
@@ -946,6 +954,25 @@ export function PosScreen({
       );
       if (res.status === 'completed' && res.sale_id !== null && activeBranch) {
         qrCreateSlotRef.current = null;
+        latestQrPayerSummaryRef.current = null;
+        void getQrAttempt(targetId)
+          .then((detail) => {
+            const p = detail.payer_info;
+            if (!p) return;
+            const summaryParts = [
+              p.sender_name,
+              p.sender_bank_name,
+              p.transaction_id ? `Tx #${p.transaction_id}` : null,
+            ].filter(Boolean);
+            const summary = summaryParts.length > 0 ? summaryParts.join(' · ') : null;
+            if (summary) {
+              latestQrPayerSummaryRef.current = summary;
+              setLastCompletedSale((prev) =>
+                prev && prev.sale_id === res.sale_id ? { ...prev, payerSummary: summary } : prev,
+              );
+            }
+          })
+          .catch(() => {});
         await loadSessionForBranch(activeBranch);
       }
     } catch (err) {
@@ -973,6 +1000,7 @@ export function PosScreen({
   useQrPolling(
     Boolean(qrCheckoutEnabled && qrModalOpen && !qrCancelling && activeQrAttempt?.status === 'pending' && !activeQrAttempt.communicationError),
     () => { void handleCheckQrStatus(); },
+    6500,
   );
 
   async function handleCancelBankQr() {
@@ -1017,10 +1045,11 @@ export function PosScreen({
     }
   }
 
-  function handleFinishCompletedOrCancelledQr() {
+  const finishCompletedOrCancelledQr = useCallback(() => {
     if (!activeQrAttempt) return;
-    const wasCompleted =
-      activeQrAttempt.status === 'completed' && activeQrAttempt.saleId !== null;
+    const completedSaleId = activeQrAttempt.saleId;
+    const completedTotalCents = activeQrAttempt.totalCents;
+    const wasCompleted = activeQrAttempt.status === 'completed' && completedSaleId !== null;
     const wasCancelled = activeQrAttempt.status === 'cancelled';
     if (!wasCompleted && !wasCancelled) return;
 
@@ -1028,13 +1057,45 @@ export function PosScreen({
     setActiveQrAttempt(null);
     qrCreateSlotRef.current = null;
     qrCancelSlotRef.current = null;
-    if (wasCompleted) {
+    if (wasCompleted && completedSaleId !== null) {
+      setLastCompletedSale({
+        sale_id: completedSaleId,
+        total_cents: completedTotalCents,
+        received_cents: completedTotalCents,
+        change_cents: 0,
+        replayed: false,
+        quotedTotalBeforeSale: completedTotalCents,
+        paymentMethod: 'qr',
+        payerSummary: latestQrPayerSummaryRef.current,
+      });
+      latestQrPayerSummaryRef.current = null;
       setCart([]);
       setQuote(null);
       setReceivedBs('');
     }
     skuInputRef.current?.focus();
+  }, [activeQrAttempt]);
+
+  function handleFinishCompletedOrCancelledQr() {
+    finishCompletedOrCancelledQr();
   }
+
+  // Cerrar automáticamente la ventana QR tras confirmar el pago bancario para agilizar la fila
+  useEffect(() => {
+    if (
+      !qrModalOpen ||
+      !activeQrAttempt ||
+      activeQrAttempt.status !== 'completed' ||
+      activeQrAttempt.saleId === null ||
+      inspectedSaleDetail !== null
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      finishCompletedOrCancelledQr();
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [activeQrAttempt, finishCompletedOrCancelledQr, inspectedSaleDetail, qrModalOpen]);
 
   // ==================== COBRO EN EFECTIVO CON IDEMPOTENCY-KEY ====================
   async function submitCashCheckout(useLockedSlot = false) {
@@ -1249,6 +1310,15 @@ export function PosScreen({
           <button
             type="button"
             className="mj-btn mj-btn-secondary mj-btn-sm"
+            onClick={() => onNavigate('qr-payments')}
+            disabled={selling}
+          >
+            <QrCodeIcon size={15} />
+            <span>Ver pagos QR</span>
+          </button>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary mj-btn-sm"
             onClick={() => onNavigate('cash-sessions')}
             disabled={selling}
           >
@@ -1342,8 +1412,17 @@ export function PosScreen({
                   <CheckCircleIcon size={22} />
                   <div>
                     <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--mj-teal-ink)' }}>
-                      ¡Venta #{lastCompletedSale.sale_id} registrada en efectivo!
+                      {lastCompletedSale.paymentMethod === 'qr'
+                        ? `¡Venta #${lastCompletedSale.sale_id} registrada por QR!`
+                        : `¡Venta #${lastCompletedSale.sale_id} registrada en efectivo!`}
                     </div>
+                    {lastCompletedSale.paymentMethod === 'qr' && (
+                      <div style={{ fontSize: 12, color: 'var(--mj-teal-ink)', fontWeight: 700 }}>
+                        {lastCompletedSale.payerSummary
+                          ? `Pagador: ${lastCompletedSale.payerSummary} · Comprobante enviado a impresora.`
+                          : 'Pago bancario verificado · Comprobante enviado automáticamente a impresora.'}
+                      </div>
+                    )}
                     {lastCompletedSale.replayed && (
                       <div style={{ fontSize: 12, color: 'var(--mj-teal-ink)', fontWeight: 700 }}>
                         Confirmación recuperada sin duplicar cobro ni descontar stock dos veces.
@@ -1391,26 +1470,45 @@ export function PosScreen({
                     {formatCentsToBolivianos(lastCompletedSale.total_cents)}
                   </div>
                 </div>
-                <div className="mj-detail-box" style={{ background: '#fff' }}>
-                  <div className="mj-detail-box-label">Efectivo recibido</div>
-                  <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
-                    {formatCentsToBolivianos(lastCompletedSale.received_cents)}
-                  </div>
-                </div>
-                <div
-                  className="mj-detail-box"
-                  style={{ background: '#fff', borderColor: 'var(--mj-teal)' }}
-                >
-                  <div className="mj-detail-box-label" style={{ color: 'var(--mj-teal-ink)' }}>
-                    Cambio a entregar
-                  </div>
+                {lastCompletedSale.paymentMethod === 'qr' ? (
                   <div
-                    className="mj-detail-box-value"
-                    style={{ fontSize: 21, color: 'var(--mj-teal-ink)' }}
+                    className="mj-detail-box"
+                    style={{ background: '#fff', borderColor: 'var(--mj-teal)', gridColumn: 'span 2' }}
                   >
-                    {formatCentsToBolivianos(lastCompletedSale.change_cents)}
+                    <div className="mj-detail-box-label" style={{ color: 'var(--mj-teal-ink)' }}>
+                      Método confirmado
+                    </div>
+                    <div
+                      className="mj-detail-box-value"
+                      style={{ fontSize: 18, color: 'var(--mj-teal-ink)' }}
+                    >
+                      QR Banco Económico (sin movimiento de efectivo)
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <>
+                    <div className="mj-detail-box" style={{ background: '#fff' }}>
+                      <div className="mj-detail-box-label">Efectivo recibido</div>
+                      <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
+                        {formatCentsToBolivianos(lastCompletedSale.received_cents)}
+                      </div>
+                    </div>
+                    <div
+                      className="mj-detail-box"
+                      style={{ background: '#fff', borderColor: 'var(--mj-teal)' }}
+                    >
+                      <div className="mj-detail-box-label" style={{ color: 'var(--mj-teal-ink)' }}>
+                        Cambio a entregar
+                      </div>
+                      <div
+                        className="mj-detail-box-value"
+                        style={{ fontSize: 21, color: 'var(--mj-teal-ink)' }}
+                      >
+                        {formatCentsToBolivianos(lastCompletedSale.change_cents)}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           )}

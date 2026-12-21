@@ -20,6 +20,7 @@ import { AdminRegistersScreen } from './screens/AdminRegistersScreen';
 import { AdminUsersScreen } from './screens/AdminUsersScreen';
 import { BranchCatalogScreen } from './screens/BranchCatalogScreen';
 import { CashSessionsScreen } from './screens/CashSessionsScreen';
+import { CashierQrPaymentsScreen } from './screens/CashierQrPaymentsScreen';
 import { DashboardScreen } from './screens/DashboardScreen';
 import { InventoryScreen, type InitialInventoryTarget } from './screens/InventoryScreen';
 import { LoginScreen } from './screens/LoginScreen';
@@ -61,6 +62,21 @@ export function App() {
   const [user, setUser] = useState<MeResponse | null>(null);
   const [qrCheckoutEnabled, setQrCheckoutEnabled] = useState(false);
   const [qrSimulated, setQrSimulated] = useState(false);
+  const refreshPosCapabilities = useCallback(() => {
+    if (!user) {
+      setQrCheckoutEnabled(false);
+      setQrSimulated(false);
+      return;
+    }
+    void getPosCapabilities()
+      .then((capabilities) => {
+        setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
+        setQrSimulated(capabilities.qr_simulated === true);
+      })
+      .catch(() => {
+        setQrCheckoutEnabled(false);
+      });
+  }, [user]);
   useEffect(() => {
     let live = true;
     setQrCheckoutEnabled(false); setQrSimulated(false);
@@ -333,6 +349,15 @@ export function App() {
             />
           )}
 
+          {activeScreen === 'qr-payments' && (
+            <CashierQrPaymentsScreen
+              user={user}
+              workstation={workstation}
+              qrCheckoutEnabled={qrCheckoutEnabled}
+              onNavigate={handleNavigate}
+            />
+          )}
+
           {activeScreen === 'workstation' && (
             <WorkstationScreen
               user={user}
@@ -387,7 +412,12 @@ export function App() {
             <AdminQrIncidentsScreen user={user} />
           )}
 
-          {activeScreen === 'admin-bank-settings' && <BankSettingsScreen simulatedBank={qrSimulated} />}
+          {activeScreen === 'admin-bank-settings' && (
+            <BankSettingsScreen
+              simulatedBank={qrSimulated}
+              onCapabilitiesChanged={refreshPosCapabilities}
+            />
+          )}
 
           {activeScreen === 'admin-reports' && (
             <ReportsPreviewScreen

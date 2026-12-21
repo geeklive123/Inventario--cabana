@@ -9,6 +9,10 @@ use Illuminate\Support\Facades\Http;
 /** Autenticación sin generación QR, pago ni persistencia de token. */
 class BankAuthenticationProbe {
     private const URLS=['production'=>'https://apimkt.baneco.com.bo/ApiGateway/','certification'=>'https://apimktdesa.baneco.com.bo/ApiGateway/'];
+    protected function makeHttpFactory(): \Illuminate\Http\Client\Factory {
+        return new \Illuminate\Http\Client\Factory();
+    }
+
     public function run(int $actor): BankSetting {
         $testing=app()->environment('testing') && config('database.default')==='sqlite'
             && !config('database.connections.sqlite.url') && config('database.connections.sqlite.database')===':memory:';
@@ -16,7 +20,8 @@ class BankAuthenticationProbe {
         $real=app()->environment('production') && config('app.debug')===false
             && config('baneco.auth_probe_enabled')===true && config('database.default')==='mysql'
             && in_array(config('cache.default'),['database','redis'],true);
-        abort_unless($testing || $real,503,'La autenticación bancaria real permanece bloqueada.');
+        $pilot=app(QrRuntimeGate::class)->isRealPilotAuthorized();
+        abort_unless($testing || $real || $pilot,503,'La autenticación bancaria real permanece bloqueada.');
         if ($testing) Http::preventStrayRequests();
         $lock=Cache::lock('cabana:bank-auth-probe',45);
         abort_unless($lock->get(),409,'Ya hay una comprobación bancaria en curso.');
@@ -29,7 +34,7 @@ class BankAuthenticationProbe {
             $status='failed';
             try {
                 // Producción usa una fábrica sin dispatcher para no emitir eventos HTTP con URL o token.
-                $factory=$testing ? Http::getFacadeRoot() : new \Illuminate\Http\Client\Factory();
+                $factory=$testing ? Http::getFacadeRoot() : $this->makeHttpFactory();
                 $http=$factory->acceptJson()->connectTimeout(5)->timeout(12)->withoutRedirecting();
                 $encryptedResponse=$http->get($s->base_url.'api/authentication/encrypt',['text'=>$creds['password'],'aesKey'=>$creds['aes_key']]);
                 $encrypted=json_decode($encryptedResponse->body(),true);

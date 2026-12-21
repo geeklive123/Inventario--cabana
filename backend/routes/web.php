@@ -31,7 +31,7 @@ Route::middleware(['auth', EnsureActiveUser::class])->get('/media/products/{file
 Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(function () {
     Route::post('/logout', [PosController::class, 'logout']);
     Route::get('/me', [PosController::class, 'me']);
-    Route::get('/pos-capabilities', fn () => response()->json(['qr_checkout_enabled' => app()->environment('testing') && (bool) config('baneco.enabled') && (bool) config('baneco.pos_enabled'), 'qr_simulated'=>app()->environment('testing') && getenv('CABANA_QR_BROWSER_DEMO')==='1']));
+    Route::get('/pos-capabilities', fn () => response()->json(['qr_checkout_enabled' => app(\App\Services\QrRuntimeGate::class)->isPosQrEnabled(), 'qr_simulated'=>app()->environment('testing') && getenv('CABANA_QR_BROWSER_DEMO')==='1']));
     Route::get('/branches', [PosController::class, 'branches']);
     Route::get('/registers', [PosController::class, 'registers']);
     Route::get('/products', [PosController::class, 'product']);

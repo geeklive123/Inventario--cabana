@@ -10,8 +10,7 @@ class QrBankOperations {
     public function __construct(private readonly QrAttemptService $attempts,private readonly BancoEconomicoAdapter $bank,private readonly QrReferenceVerifier $references,private readonly QrSaleFinalizer $finalizer) {}
 
     private function enabled(): void {
-        // No external bank communication is permitted in this phase, even if an environment variable is set.
-        abort_unless(app()->environment('testing') && config('baneco.enabled'),503,'La integración bancaria está deshabilitada.');
+        abort_unless((app()->environment('testing') && config('baneco.enabled')) || app(QrRuntimeGate::class)->isRealQrActive(),503,'La integración bancaria está deshabilitada.');
     }
     private function owner(int $user,string $id): QrPaymentAttempt {
         $attempt=$this->attempts->getForUser($user,$id);
@@ -149,7 +148,7 @@ class QrBankOperations {
         }
         $candidate->refresh();
         $late=$candidate->expires_at && $candidate->expires_at->isPast();
-        $correlated=($result['status'] ?? null)==='paid' && app()->environment('testing') && $candidate->expires_at && !$late && $this->references->verify($candidate,$result);
+        $correlated=($result['status'] ?? null)==='paid' && (app()->environment('testing') || app(QrRuntimeGate::class)->isRealQrActive()) && $candidate->expires_at && !$late && $this->references->verify($candidate,$result);
         try { $observed=DB::transaction(function () use ($candidate,$user,$result,$correlated,$late) {
             $a=QrPaymentAttempt::whereKey($candidate->id)->lockForUpdate()->firstOrFail(); $from=$a->status;
             if (!in_array($from,['pending','unknown'],true)) return $a;
@@ -157,6 +156,7 @@ class QrBankOperations {
                 // La referencia local permanece asociada al QR; el identificador de pago es independiente.
                 $a->bank_evidence=['confirmed'=>true,'bank_reported_paid'=>true,'bank_qr_id'=>$result['bank_qr_id'],'amount_cents'=>$result['amount_cents'],
                     'currency'=>$result['currency'],'bank_payment_id'=>$result['bank_payment_id'],'reference_verified'=>$correlated,
+                    'payer'=>$result['payer'] ?? null,
                     'commercial_reference'=>$correlated ? $a->commercial_reference : null];
                 $a->status='review'; $a->issue_code=$correlated ? 'payment_verified_simulated' : ($late ? 'late_payment' : 'payment_confirmed_reference_unverified');
                 if ($result['bank_payment_id']) {
@@ -182,7 +182,8 @@ class QrBankOperations {
                 $a=QrPaymentAttempt::whereKey($candidate->id)->lockForUpdate()->firstOrFail(); $from=$a->status;
                 if (!in_array($from,['pending','unknown'],true)) return $a;
                 $a->bank_evidence=['confirmed'=>true,'bank_reported_paid'=>true,'bank_qr_id'=>$result['bank_qr_id'],
-                    'amount_cents'=>$result['amount_cents'],'currency'=>$result['currency'],'bank_payment_id'=>$result['bank_payment_id'],'reference_verified'=>false];
+                    'amount_cents'=>$result['amount_cents'],'currency'=>$result['currency'],'bank_payment_id'=>$result['bank_payment_id'],
+                    'payer'=>$result['payer'] ?? null,'reference_verified'=>false];
                 $a->status='review'; $a->issue_code='bank_payment_id_collision'; $a->save();
                 $this->event($a,$user,'bank_checked',$from,$a->issue_code); return $a;
             },3);

@@ -28,7 +28,7 @@ class QrIncidentController extends Controller {
         $data=$request->validate(['reason'=>'required|string|max:255']);
         abort_unless(trim($data['reason'])!=='',422);
         $a=$attempts->getForUser((int)$request->user()->id,$id);
-        abort_unless(app()->environment('testing'),503,'La finalización QR real permanece bloqueada.');
+        abort_unless(app()->environment('testing') || app(\App\Services\QrRuntimeGate::class)->isRealQrActive(),503,'La finalización QR real permanece bloqueada.');
         QrAttemptEvent::create(['qr_payment_attempt_id'=>$a->id,'user_id'=>$request->user()->id,'event'=>'admin_retry','from_status'=>$a->status,'to_status'=>$a->status,'reason'=>$data['reason'],'created_at'=>now()]);
         $a=$finalizer->finalize($a->id,(int)$request->user()->id);
         return response()->json(['id'=>$a->public_id,'status'=>$a->status,'issue_code'=>$a->issue_code,'sale_id'=>$a->sale()->value('id')]);
