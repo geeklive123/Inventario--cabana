@@ -144,3 +144,10 @@ Se amplió la [guía de integración](../docs/INTEGRACION_FRONTEND_QR.md) con ej
 
 Al revisar Git, `feature/qr-backend` estaba en `a95ccd8` y `feature/ui-cabana` en `ff25f3b`, ambos worktrees limpios, sin archivos coincidentes cambiados desde el ancestro común. La finalización del trabajo de Antigravity aún requiere confirmación; no se creó el worktree de integración ni se fusionaron ramas. El banco real permanece bloqueado; no se inició MariaDB.
 
+
+## Piloto de impresión — una copia
+
+El requisito comercial cambió a un ticket automático de cliente por venta. El piloto de `feature/impresion` conserva la venta digital, crea un trabajo único y ejecuta un corte; el historial de trabajos anteriores, incluida la copia caja, no se modifica. La reimpresión individual autorizada y una segunda copia configurable quedan pendientes para la implementación definitiva. La prueba física del nuevo comportamiento sigue pendiente de aprobación; después se preparará el plan de consolidación.
+
+Verificación del cambio: 4 pruebas específicas del piloto, suite PHP completa de 84 pruebas y 978 aserciones, compilación Vite y 37 pruebas React aprobadas. Las pruebas no imprimieron; falta la venta y observación física de un solo ticket. El paquete JavaScript mantiene el aviso de tamaño superior a 500 kB.
+

@@ -22,22 +22,34 @@ class LocalPrintPilotTest extends TestCase {
         $pilot=new class extends LocalPrintPilot { public array $sent=[]; public function enabled(): bool { return true; } protected function send(string $bytes): void { $this->sent[]=$bytes; } };
         DB::transaction(function () use ($pilot,$sale) { $pilot->enqueue($sale); $pilot->process($sale); $this->assertCount(0,$pilot->sent); });
         $pilot->process($sale); $pilot->process($sale);
-        $this->assertCount(2,$pilot->sent); $this->assertDatabaseCount('local_print_jobs',2);
+        $this->assertCount(1,$pilot->sent); $this->assertDatabaseCount('local_print_jobs',1);
         $this->assertDatabaseHas('local_print_jobs',['sale_id'=>$sale,'copy_type'=>'cliente','status'=>'spooled']);
         $this->assertStringContainsString('Bs 35,00',$pilot->sent[0]);
-        $this->assertStringContainsString(iconv('UTF-8','CP850','Muñeca ficticia'),$pilot->sent[1]);
+        $this->assertStringContainsString(iconv('UTF-8','CP850','Muñeca ficticia'),$pilot->sent[0]);
         $this->assertStringContainsString('COPIA CLIENTE',$pilot->sent[0]);
-        $this->assertStringContainsString('COPIA CAJA',$pilot->sent[1]);
+        $this->assertStringNotContainsString('COPIA CAJA',$pilot->sent[0]);
+        $this->assertSame(1,substr_count($pilot->sent[0], "\x1d\x56\x42\x00"));
     }
-    public function test_failure_preserves_sale_and_stops_second_copy(): void {
+    public function test_legacy_cash_copy_is_not_processed_or_changed(): void {
+        $sale=$this->sale();
+        $pilot=new class extends LocalPrintPilot { public array $sent=[]; public function enabled(): bool { return true; } protected function send(string $bytes): void { $this->sent[]=$bytes; } };
+        DB::transaction(function () use ($pilot,$sale) {
+            $pilot->enqueue($sale);
+            DB::table('local_print_jobs')->insert(['sale_id'=>$sale,'copy_type'=>'caja','status'=>'pending','created_at'=>now(),'updated_at'=>now()]);
+        });
+        $pilot->process($sale);
+        $this->assertCount(1,$pilot->sent);
+        $this->assertDatabaseHas('local_print_jobs',['sale_id'=>$sale,'copy_type'=>'caja','status'=>'pending']);
+    }
+    public function test_failure_preserves_sale_without_automatic_retry(): void {
         $sale=$this->sale();
         $pilot=new class extends LocalPrintPilot { public function enabled(): bool { return true; } protected function send(string $bytes): void { throw new \RuntimeException('fake printer failure'); } };
         DB::transaction(fn()=>$pilot->enqueue($sale)); $pilot->process($sale); $pilot->process($sale);
         $this->assertDatabaseHas('sales',['id'=>$sale]);
         $this->assertDatabaseHas('local_print_jobs',['sale_id'=>$sale,'copy_type'=>'cliente','status'=>'uncertain']);
-        $this->assertDatabaseHas('local_print_jobs',['sale_id'=>$sale,'copy_type'=>'caja','status'=>'pending']);
+        $this->assertDatabaseMissing('local_print_jobs',['sale_id'=>$sale,'copy_type'=>'caja']);
     }
-    public function test_sale_http_replay_prints_twice_without_duplicate_sale_or_stock(): void {
+    public function test_sale_http_replay_prints_once_without_duplicate_sale_or_stock(): void {
         $cashier=\App\Models\User::factory()->create(['role'=>'cashier']);
         $branch=DB::table('branches')->insertGetId(['name'=>'Ficticia']);
         DB::table('branch_user')->insert(['branch_id'=>$branch,'user_id'=>$cashier->id]);
@@ -52,6 +64,6 @@ class LocalPrintPilotTest extends TestCase {
         $this->json('POST','/api/sales',$body,['Idempotency-Key'=>'piloto-test-00000001'])->assertCreated()->assertHeader('Idempotent-Replay','true');
         $this->assertDatabaseCount('sales',1); $this->assertDatabaseCount('inventory_movements',1);
         $this->assertDatabaseHas('stocks',['product_id'=>$product,'units'=>7]);
-        $this->assertDatabaseCount('local_print_jobs',2); $this->assertCount(2,$pilot->sent);
+        $this->assertDatabaseCount('local_print_jobs',1); $this->assertCount(1,$pilot->sent);
     }
 }

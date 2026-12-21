@@ -18,14 +18,14 @@ class LocalPrintPilot {
     public function enqueue(int $sale): void {
         if (!$this->enabled()) return;
         if (DB::transactionLevel()===0) throw new \LogicException('La cola requiere transacción de venta.');
-        foreach (['cliente','caja'] as $copy) DB::table('local_print_jobs')->insert([
+        foreach (['cliente'] as $copy) DB::table('local_print_jobs')->insert([
             'sale_id'=>$sale,'copy_type'=>$copy,'status'=>'pending','created_at'=>now(),'updated_at'=>now(),
         ]);
     }
     /** Se llama después del commit externo; un fallo de impresión jamás revierte la venta. */
     public function process(int $sale): void {
         if (!$this->enabled() || DB::transactionLevel()!==0) return;
-        foreach (['cliente','caja'] as $copy) {
+        foreach (['cliente'] as $copy) {
             $job=DB::table('local_print_jobs')->where('sale_id',$sale)->where('copy_type',$copy)->first();
             if (!$job) break;
             if ($job->status==='spooled') continue;
