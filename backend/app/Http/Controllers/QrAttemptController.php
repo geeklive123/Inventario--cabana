@@ -10,9 +10,12 @@ class QrAttemptController extends Controller {
     public function store(Request $request, QrAttemptService $attempts, PosIdempotency $idempotency) {
         abort_unless(app()->environment('testing') || app(\App\Services\QrRuntimeGate::class)->isRealQrActive(),503,'El cobro QR real permanece bloqueado.');
         $data=$request->validate(['session_id'=>'required|integer','items'=>'required|array|min:1|max:100',
-            'items.*'=>'required|array:sku,presentation,quantity','items.*.sku'=>'required|string',
+            'items.*'=>'required|array:sku,presentation,quantity,apply_discount','items.*.sku'=>'required|string',
             'items.*.presentation'=>'required|in:unit,dozen,box','items.*.quantity'=>['required',function ($attribute,$value,$fail) {
                 if (!is_int($value) || $value<1 || $value>100000) $fail('La cantidad debe ser un entero positivo.');
+            }],
+            'items.*.apply_discount'=>['sometimes',function ($attribute,$value,$fail) {
+                if (!is_bool($value)) $fail('El indicador de descuento debe ser booleano.');
             }]]);
         $payload=['session_id'=>(int)$data['session_id'],'items'=>$data['items']];
         return $idempotency->execute($request,'qr_attempt',$payload,201,function () use ($request,$attempts,$payload) {

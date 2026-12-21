@@ -89,16 +89,16 @@ class ReportController extends Controller
         $p=$this->params($request,['register_id'=>'sometimes|integer|min:1','cashier_id'=>'sometimes|integer|min:1']);
         return $this->snapshot(function () use ($request,$branch,$p) {
             $base=$this->salesQuery($branch,$p);
-            $total=(clone $base)->selectRaw("COUNT(*) AS sales_count, COALESCE(SUM(sales.total_cents),0) AS total_cents, COALESCE(SUM(CASE WHEN sales.payment_method='cash' THEN sales.total_cents ELSE 0 END),0) AS cash_cents, COALESCE(SUM(CASE WHEN sales.payment_method='qr' THEN sales.total_cents ELSE 0 END),0) AS qr_cents")->first();
+            $total=(clone $base)->selectRaw("COUNT(*) AS sales_count, COALESCE(SUM(sales.total_cents),0) AS total_cents, COALESCE(SUM(sales.discount_cents),0) AS discount_cents, COALESCE(SUM(CASE WHEN sales.payment_method='cash' THEN sales.total_cents ELSE 0 END),0) AS cash_cents, COALESCE(SUM(CASE WHEN sales.payment_method='qr' THEN sales.total_cents ELSE 0 END),0) AS qr_cents")->first();
             $driver=DB::getDriverName();
             if ($driver === 'sqlite') { $dateExpr="date(sales.created_at, ?)"; $offset=$p['offset_seconds'].' seconds'; }
             elseif (in_array($driver,['mysql','mariadb'],true)) { $dateExpr='DATE(DATE_ADD(sales.created_at, INTERVAL ? SECOND))'; $offset=$p['offset_seconds']; }
             else throw ValidationException::withMessages(['report'=>'Motor de reportes no compatible.']);
-            $query=(clone $base)->selectRaw("$dateExpr AS sale_date, r.id AS register_id, r.name AS register_name, u.id AS cashier_id, u.name AS cashier_name, COUNT(*) AS sales_count, SUM(sales.total_cents) AS total_cents",[$offset])
+            $query=(clone $base)->selectRaw("$dateExpr AS sale_date, r.id AS register_id, r.name AS register_name, u.id AS cashier_id, u.name AS cashier_name, COUNT(*) AS sales_count, COALESCE(SUM(sales.discount_cents),0) AS discount_cents, SUM(sales.total_cents) AS total_cents",[$offset])
                 ->groupByRaw("$dateExpr, r.id, r.name, u.id, u.name",[$offset])->orderBy('sale_date')->orderBy('register_id')->orderBy('cashier_id');
             return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
-                'summary'=>['sales_count'=>$this->integer($total->sales_count),'total_cents'=>$this->integer($total->total_cents),'cash_cents'=>$this->integer($total->cash_cents),'qr_cents'=>$this->integer($total->qr_cents)],
-                'details'=>$this->page($query,$request,$p,['register_id','cashier_id','sales_count','total_cents'])]);
+                'summary'=>['sales_count'=>$this->integer($total->sales_count),'total_cents'=>$this->integer($total->total_cents),'discount_cents'=>$this->integer($total->discount_cents),'cash_cents'=>$this->integer($total->cash_cents),'qr_cents'=>$this->integer($total->qr_cents)],
+                'details'=>$this->page($query,$request,$p,['register_id','cashier_id','sales_count','discount_cents','total_cents'])]);
         });
     }
 
@@ -108,12 +108,12 @@ class ReportController extends Controller
         $p=$this->params($request,['register_id'=>'sometimes|integer|min:1','cashier_id'=>'sometimes|integer|min:1']);
         return $this->snapshot(function () use ($request,$branch,$p) {
             $base=$this->salesQuery($branch,$p)->join('sale_lines as l','l.sale_id','=','sales.id');
-            $total=(clone $base)->selectRaw('COALESCE(SUM(l.units),0) AS units, COALESCE(SUM(l.subtotal_cents),0) AS total_cents')->first();
-            $query=(clone $base)->selectRaw('l.sku, COUNT(DISTINCT l.product_id) AS product_count, SUM(l.units) AS units, SUM(l.subtotal_cents) AS total_cents')
+            $total=(clone $base)->selectRaw('COALESCE(SUM(l.units),0) AS units, COALESCE(SUM(l.discount_cents),0) AS discount_cents, COALESCE(SUM(l.subtotal_cents),0) AS total_cents')->first();
+            $query=(clone $base)->selectRaw('l.sku, COUNT(DISTINCT l.product_id) AS product_count, SUM(l.units) AS units, COALESCE(SUM(l.discount_cents),0) AS discount_cents, SUM(l.subtotal_cents) AS total_cents')
                 ->groupBy('l.sku')->orderBy('l.sku');
             return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
-                'summary'=>['units'=>$this->integer($total->units),'total_cents'=>$this->integer($total->total_cents)],
-                'details'=>$this->page($query,$request,$p,['product_count','units','total_cents'])]);
+                'summary'=>['units'=>$this->integer($total->units),'discount_cents'=>$this->integer($total->discount_cents),'total_cents'=>$this->integer($total->total_cents)],
+                'details'=>$this->page($query,$request,$p,['product_count','units','discount_cents','total_cents'])]);
         });
     }
 

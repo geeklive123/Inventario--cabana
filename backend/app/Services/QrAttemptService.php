@@ -35,13 +35,19 @@ class QrAttemptService {
                 if (!$stock || !in_array($stock->mode,['controlled','unlimited'],true) || ($stock->mode === 'controlled' && (int)$stock->units < $line['units']))
                     throw ValidationException::withMessages(['items'=>'Stock insuficiente o sin configurar.']);
             }
+            $snapshotLines=array_map(function (array $line) use ($user): array {
+                if ((int)($line['discount_cents'] ?? 0) > 0) $line['discount_user_id']=$user;
+                return $line;
+            },$quote['lines']);
             // Referencia numérica de 16 dígitos, siguiendo el formato observado en el POS de referencia.
             $reference=now()->format('ymdHis').str_pad((string)random_int(0,9999),4,'0',STR_PAD_LEFT);
             $attempt=QrPaymentAttempt::create([
                 'public_id'=>(string)Str::uuid(),'register_session_id'=>$session,'active_session_id'=>$session,
                 'register_id'=>$register->id,'branch_id'=>$register->branch_id,'user_id'=>$user,
                 'request_key'=>hash('sha256',$key),'payload_hash'=>hash('sha256',json_encode(['session_id'=>$session,'items'=>$items],JSON_THROW_ON_ERROR)),
-                'cart_snapshot'=>['items'=>$items,'lines'=>$quote['lines']],'total_cents'=>$quote['total_cents'],'currency'=>'BOB',
+                'cart_snapshot'=>['items'=>$items,'lines'=>$snapshotLines,'subtotal_before_discount_cents'=>$quote['subtotal_before_discount_cents'] ?? $quote['total_cents'],'discount_cents'=>$quote['discount_cents'] ?? 0],
+                'payment_mode'=>'qr','sale_total_cents'=>$quote['total_cents'],'cash_amount_cents'=>0,
+                'total_cents'=>$quote['total_cents'],'currency'=>'BOB',
                 'commercial_reference'=>$reference,'status'=>'prepared','send_phase'=>'prepared',
             ]);
             QrAttemptEvent::create(['qr_payment_attempt_id'=>$attempt->id,'user_id'=>$user,'event'=>'created','from_status'=>null,'to_status'=>'prepared','created_at'=>now()]);

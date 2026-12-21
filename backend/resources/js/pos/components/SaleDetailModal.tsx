@@ -30,6 +30,7 @@ export function describePresentation(line: LineWithPresentation): string | null 
 function paymentLabel(method: string): string {
   if (method === 'cash') return 'Efectivo';
   if (method === 'qr') return 'QR';
+  if (method === 'mixed') return 'Mixto (Efectivo + QR)';
   return method;
 }
 
@@ -40,6 +41,9 @@ export function SaleDetailModal({ sale, onClose }: SaleDetailModalProps) {
 
 function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose: () => void }) {
   const boxRef = useDialog<HTMLDivElement>({ onClose });
+  const saleDiscountCents = sale.discount_cents ?? 0;
+  const subtotalBeforeDiscountCents =
+    sale.subtotal_before_discount_cents ?? sale.total_cents + saleDiscountCents;
 
   return (
     <div
@@ -80,19 +84,51 @@ function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose
             </div>
           </div>
 
-          <div className="mj-detail-box">
-            <div className="mj-detail-box-label">Efectivo recibido</div>
-            <div className="mj-detail-box-value" style={{ fontSize: 18 }}>
-              {formatNullableCents(sale.received_cents, 'No disponible')}
+          {saleDiscountCents > 0 && (
+            <div className="mj-detail-box">
+              <div className="mj-detail-box-label">Descuento 10% aplicado</div>
+              <div className="mj-detail-box-value cb-tone-ok" style={{ fontSize: 18 }}>
+                −{formatCentsToBolivianos(saleDiscountCents)}
+              </div>
+              <div className="cb-muted-sm">
+                Antes: {formatCentsToBolivianos(subtotalBeforeDiscountCents)}
+                {sale.discount_user_name ? ` · Resp.: ${sale.discount_user_name}` : ''}
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="mj-detail-box">
-            <div className="mj-detail-box-label">Cambio entregado</div>
-            <div className="mj-detail-box-value" style={{ fontSize: 18 }}>
-              {formatNullableCents(sale.change_cents, 'No disponible')}
-            </div>
-          </div>
+          {sale.payment_method === 'mixed' ? (
+            <>
+              <div className="mj-detail-box">
+                <div className="mj-detail-box-label">Porción en efectivo</div>
+                <div className="mj-detail-box-value" style={{ fontSize: 18 }}>
+                  {formatNullableCents(sale.cash_amount_cents ?? sale.received_cents, 'No disponible')}
+                </div>
+              </div>
+              <div className="mj-detail-box">
+                <div className="mj-detail-box-label">Porción por QR</div>
+                <div className="mj-detail-box-value" style={{ fontSize: 18 }}>
+                  {formatNullableCents(sale.qr_amount_cents ?? null, 'No disponible')}
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mj-detail-box">
+                <div className="mj-detail-box-label">Efectivo recibido</div>
+                <div className="mj-detail-box-value" style={{ fontSize: 18 }}>
+                  {formatNullableCents(sale.received_cents, 'No disponible')}
+                </div>
+              </div>
+
+              <div className="mj-detail-box">
+                <div className="mj-detail-box-label">Cambio entregado</div>
+                <div className="mj-detail-box-value" style={{ fontSize: 18 }}>
+                  {formatNullableCents(sale.change_cents, 'No disponible')}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="mj-table-wrap" style={{ marginTop: 12 }}>
@@ -109,6 +145,9 @@ function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose
             <tbody>
               {sale.lines.map((line, idx) => {
                 const presentation = describePresentation(line as LineWithPresentation);
+                const discPct = line.discount_percent ?? 0;
+                const discCents = line.discount_cents ?? 0;
+                const baseUnit = line.base_unit_price_cents ?? line.unit_price_cents;
                 return (
                   <tr key={`${line.product_id}-${idx}`}>
                     <td>
@@ -125,7 +164,23 @@ function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose
                         `${line.units} u.`
                       )}
                     </td>
-                    <td>{formatCentsToBolivianos(line.unit_price_cents)}</td>
+                    <td>
+                      {discPct > 0 && discCents > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ textDecoration: 'line-through', fontSize: 12, color: 'var(--cb-text-secondary)' }}>
+                            {formatCentsToBolivianos(baseUnit)}
+                          </span>
+                          <span style={{ fontWeight: 700 }}>
+                            {formatCentsToBolivianos(line.unit_price_cents)}
+                          </span>
+                          <span className="mj-badge mj-badge-success" style={{ width: 'fit-content' }}>
+                            −{discPct}% (−{formatCentsToBolivianos(discCents)})
+                          </span>
+                        </div>
+                      ) : (
+                        formatCentsToBolivianos(line.unit_price_cents)
+                      )}
+                    </td>
                     <td style={{ textAlign: 'right', fontWeight: 800 }}>
                       {formatCentsToBolivianos(line.subtotal_cents)}
                     </td>

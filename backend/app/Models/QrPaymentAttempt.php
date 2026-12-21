@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class QrPaymentAttempt extends Model {
     protected $guarded = ['id'];
     protected $hidden = ['request_key','payload_hash','bank_evidence','qr_image','bank_payment_scope','bank_payment_id'];
-    protected function casts(): array { return ['cart_snapshot'=>'array','bank_evidence'=>'array','expires_at'=>'datetime','last_checked_at'=>'datetime','total_cents'=>'integer']; }
+    protected function casts(): array { return ['cart_snapshot'=>'array','bank_evidence'=>'array','expires_at'=>'datetime','last_checked_at'=>'datetime','total_cents'=>'integer','sale_total_cents'=>'integer','cash_amount_cents'=>'integer']; }
     public function cashier(): BelongsTo { return $this->belongsTo(User::class,'user_id'); }
     public function registerSession(): BelongsTo { return $this->belongsTo(RegisterSession::class,'register_session_id'); }
     public function register(): BelongsTo { return $this->belongsTo(Register::class,'register_id'); }

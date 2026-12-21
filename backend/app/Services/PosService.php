@@ -6,6 +6,7 @@ use Illuminate\Validation\ValidationException;
 
 class PosService {
     public const MAX_CENTS = 100000000000000;
+    public const INDIVIDUAL_DISCOUNT_PERCENT = 10;
     private const MAX_JSON_INTEGER = 9007199254740991;
     private function fail(string $message, string $field='pos'): never { throw ValidationException::withMessages([$field => $message]); }
     /** Texto corto y seguro para mensajes (sin caracteres de control). */
@@ -38,12 +39,14 @@ class PosService {
         foreach ($items as $item) {
             if (!is_array($item)) $this->fail('Línea inválida.');
             $sku=$item['sku'] ?? null; $quantity=$item['quantity'] ?? null; $presentation=$item['presentation'] ?? null;
-            if (!is_string($sku) || $sku === '' || !is_int($quantity) || $quantity < 1 || $quantity > $maxQuantity || !in_array($presentation,['unit','dozen','box'],true)) $this->fail('Línea inválida.');
+            $applyDiscount=$item['apply_discount'] ?? false;
+            if (!is_string($sku) || $sku === '' || !is_int($quantity) || $quantity < 1 || $quantity > $maxQuantity || !in_array($presentation,['unit','dozen','box'],true) || !is_bool($applyDiscount)) $this->fail('Línea inválida.');
         }
         // Orden estable para bloquear productos antes de sus existencias al confirmar.
         if ($lockProducts) usort($items, fn($a,$b)=>strcmp($a['sku'],$b['sku']));
         foreach ($items as $item) {
             $sku=$item['sku']; $quantity=$item['quantity']; $presentation=$item['presentation'];
+            $applyDiscount=(bool)($item['apply_discount'] ?? false);
             $query=DB::table('products')->where('sku',$sku);
             if ($lockProducts) $query->lockForUpdate();
             $p=$query->first();
@@ -51,24 +54,43 @@ class PosService {
             if (!$p->active) $this->fail('SKU no disponible: '.self::label($sku).' ('.self::label($p->name).' está inactivo).');
             $factor=match($presentation) { 'unit'=>$p->sell_unit ? 1 : 0, 'dozen'=>$p->sell_dozen ? 12 : 0, 'box'=>$p->sell_box ? (int)$p->units_per_box : 0 };
             if ($factor < 1) $this->fail('Presentación no disponible o sin equivalencia para '.self::label($p->name).' (SKU '.self::label($p->sku).').');
-            $id=$p->id; $group[$id] ??= ['product'=>$p,'units'=>0,'presentations'=>[]]; $group[$id]['units'] += $quantity*$factor;
+            $id=$p->id; $group[$id] ??= ['product'=>$p,'units'=>0,'presentations'=>[],'apply_discount'=>false]; $group[$id]['units'] += $quantity*$factor;
             $group[$id]['presentations'][$presentation]=($group[$id]['presentations'][$presentation] ?? 0)+$quantity;
+            $group[$id]['apply_discount']=$group[$id]['apply_discount'] || $applyDiscount;
             if ($group[$id]['units'] > 1000000) $this->fail('Cantidad excedida para '.self::label($p->name).'.');
         }
-        ksort($group); $lines=[]; $total=0;
+        ksort($group); $lines=[]; $total=0; $totalBeforeDiscount=0; $totalDiscount=0;
         foreach ($group as $id=>$entry) {
-            $p=$entry['product']; $units=$entry['units']; $price=(int)($units >= 3 ? $p->wholesale_cents : $p->retail_cents);
-            if ($price < 0 || $price > intdiv(PHP_INT_MAX,$units)) $this->fail('Total excedido.');
-            $subtotal=$units*$price;
+            $p=$entry['product']; $units=$entry['units']; $isWholesale=$units >= 3; $applyDiscount=(bool)$entry['apply_discount'];
+            if ($applyDiscount && $isWholesale) {
+                $this->fail('El descuento individual del 10% no se acumula con el precio mayorista (3 o más unidades) para '.self::label($p->name).'. Quita el descuento del 10% para aplicar tarifa mayorista.','discount');
+            }
+            $basePrice=(int)($isWholesale ? $p->wholesale_cents : $p->retail_cents);
+            if ($basePrice < 0 || $basePrice > intdiv(PHP_INT_MAX,$units)) $this->fail('Total excedido.');
+            $baseSubtotal=$units*$basePrice;
+            if ($baseSubtotal > self::MAX_CENTS-$totalBeforeDiscount) $this->fail('Total excedido.');
+            $discountPercent=$applyDiscount ? self::INDIVIDUAL_DISCOUNT_PERCENT : 0;
+            $discountCents=$applyDiscount ? intdiv($baseSubtotal*self::INDIVIDUAL_DISCOUNT_PERCENT+50,100) : 0;
+            $subtotal=$baseSubtotal-$discountCents;
+            $unitPrice=$applyDiscount ? intdiv($subtotal,$units) : $basePrice;
             if ($subtotal > self::MAX_CENTS-$total) $this->fail('Total excedido.');
+            $totalBeforeDiscount += $baseSubtotal;
+            $totalDiscount += $discountCents;
             $total += $subtotal;
             $stock=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$id)->first();
             $mode=$stock->mode ?? 'controlled';
             // Si la misma línea mezcla presentaciones, se registra en unidades.
             [$presentation,$presentationQuantity]=count($entry['presentations']) === 1 ? [array_key_first($entry['presentations']),reset($entry['presentations'])] : ['unit',$units];
-            $lines[]=['product_id'=>$id,'sku'=>$p->sku,'name'=>$p->name,'units'=>$units,'presentation'=>$presentation,'presentation_quantity'=>$presentationQuantity,'unit_price_cents'=>$price,'subtotal_cents'=>$subtotal,'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : ($stock->units ?? 0),'stock_label'=>$mode === 'unlimited' ? 'Ilimitado' : (string)($stock->units ?? 0)];
+            $lines[]=[
+                'product_id'=>$id,'sku'=>$p->sku,'name'=>$p->name,'units'=>$units,
+                'presentation'=>$presentation,'presentation_quantity'=>$presentationQuantity,
+                'base_unit_price_cents'=>$basePrice,'discount_percent'=>$discountPercent,'discount_cents'=>$discountCents,
+                'unit_price_cents'=>$unitPrice,'subtotal_cents'=>$subtotal,
+                'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : ($stock->units ?? 0),
+                'stock_label'=>$mode === 'unlimited' ? 'Ilimitado' : (string)($stock->units ?? 0),
+            ];
         }
-        return ['lines'=>$lines,'total_cents'=>$total];
+        return ['lines'=>$lines,'subtotal_before_discount_cents'=>$totalBeforeDiscount,'discount_cents'=>$totalDiscount,'total_cents'=>$total];
     }
     public function sell(int $user, int $session, array $items, int $received, ?int $expectedTotal=null): int {
         if ($received < 0 || $received > self::MAX_CENTS) $this->fail('Monto recibido inválido.');
@@ -100,7 +122,28 @@ class PosService {
                     $this->fail('Pago QR no verificado.');
             }
             $movements=[];
+            $subtotalBeforeDiscount=0;
+            $saleDiscountCents=0;
+            $saleDiscountUserId=null;
+            $sumLines=0;
             foreach ($lines as $line) {
+                $lineUnits=(int)$line['units'];
+                $lineBaseUnitPrice=isset($line['base_unit_price_cents']) ? (int)$line['base_unit_price_cents'] : (int)$line['unit_price_cents'];
+                $lineDiscountPercent=(int)($line['discount_percent'] ?? 0);
+                $lineDiscountCents=(int)($line['discount_cents'] ?? 0);
+                if (!in_array($lineDiscountPercent,[0,self::INDIVIDUAL_DISCOUNT_PERCENT],true)) $this->fail('Porcentaje de descuento inválido.','discount');
+                if ($lineDiscountPercent > 0 && $lineUnits >= 3) $this->fail('El descuento individual del 10% no se acumula con el precio mayorista.','discount');
+                $lineBaseSubtotal=$lineUnits*$lineBaseUnitPrice;
+                $expectedDiscount=$lineDiscountPercent > 0 ? intdiv($lineBaseSubtotal*$lineDiscountPercent+50,100) : 0;
+                if ($lineDiscountCents !== $expectedDiscount || (int)$line['subtotal_cents'] !== $lineBaseSubtotal-$lineDiscountCents) {
+                    $this->fail('Importe de descuento inválido.','discount');
+                }
+                $subtotalBeforeDiscount += $lineBaseSubtotal;
+                $saleDiscountCents += $lineDiscountCents;
+                $sumLines += (int)$line['subtotal_cents'];
+                if ($lineDiscountCents > 0 && $saleDiscountUserId === null) {
+                    $saleDiscountUserId=(int)($line['discount_user_id'] ?? $user);
+                }
                 // La actualización condicional impide vender existencias ya consumidas.
                 $stock=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$line['product_id'])->lockForUpdate()->first();
                 if (!$stock) $this->fail(self::label($line['name']).' (SKU '.self::label($line['sku']).') no está configurado en esta sucursal.');
@@ -115,13 +158,28 @@ class PosService {
                     'units_before'=>$before,'units_after'=>$before === null ? null : $before-$line['units'],
                     'delta_units'=>$before === null ? null : -$line['units'],'quantity_units'=>$line['units'],'created_at'=>now()];
             }
-            $sale=DB::table('sales')->insertGetId(['register_session_id'=>$session,'total_cents'=>$total,'received_cents'=>$received,'change_cents'=>$received===null ? null : $received-$total,'payment_method'=>$method,'qr_payment_attempt_id'=>$attemptId,'created_at'=>now(),'updated_at'=>now()]);
+            if ($sumLines !== $total) $this->fail('El total de líneas no coincide con el total de la venta.');
+            $cashAmountCents=$method==='cash' ? $total : 0;
+            $qrAmountCents=$method==='qr' ? $total : 0;
+            $sale=DB::table('sales')->insertGetId([
+                'register_session_id'=>$session,'subtotal_before_discount_cents'=>$subtotalBeforeDiscount,
+                'discount_cents'=>$saleDiscountCents,'discount_user_id'=>$saleDiscountUserId,
+                'total_cents'=>$total,'cash_amount_cents'=>$cashAmountCents,'qr_amount_cents'=>$qrAmountCents,
+                'received_cents'=>$received,'change_cents'=>$received===null ? null : $received-$total,
+                'payment_method'=>$method,'qr_payment_attempt_id'=>$attemptId,'created_at'=>now(),'updated_at'=>now(),
+            ]);
             foreach ($lines as $line) {
                 // Las líneas QR guardadas antes de registrar la presentación quedan sin ella (null).
                 $presentation=in_array($line['presentation'] ?? null,['unit','dozen','box'],true) ? $line['presentation'] : null;
                 $presentationQuantity=$presentation !== null && is_int($line['presentation_quantity'] ?? null) && $line['presentation_quantity'] > 0 ? $line['presentation_quantity'] : null;
+                $lineBaseUnitPrice=isset($line['base_unit_price_cents']) ? (int)$line['base_unit_price_cents'] : (int)$line['unit_price_cents'];
+                $lineDiscountPercent=(int)($line['discount_percent'] ?? 0);
+                $lineDiscountCents=(int)($line['discount_cents'] ?? 0);
+                $lineDiscountUserId=$lineDiscountCents > 0 ? (int)($line['discount_user_id'] ?? $user) : null;
                 DB::table('sale_lines')->insert(['sale_id'=>$sale,'product_id'=>$line['product_id'],'sku'=>$line['sku'],'name'=>$line['name'],
-                    'units'=>$line['units'],'unit_price_cents'=>$line['unit_price_cents'],'subtotal_cents'=>$line['subtotal_cents'],
+                    'units'=>$line['units'],'base_unit_price_cents'=>$lineBaseUnitPrice,
+                    'discount_percent'=>$lineDiscountPercent,'discount_cents'=>$lineDiscountCents,'discount_user_id'=>$lineDiscountUserId,
+                    'unit_price_cents'=>$line['unit_price_cents'],'subtotal_cents'=>$line['subtotal_cents'],
                     'presentation'=>$presentation,'presentation_quantity'=>$presentation === null ? null : $presentationQuantity]);
             }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }

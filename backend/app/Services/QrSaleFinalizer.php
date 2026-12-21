@@ -36,9 +36,21 @@ class QrSaleFinalizer {
                 $sum=0;
                 foreach ($ordered as $line) {
                     if (!isset($line['product_id'],$line['sku'],$line['name'],$line['units'],$line['unit_price_cents'],$line['subtotal_cents'],$line['stock_mode'])
-                        || !is_int($line['units']) || $line['units']<1 || !is_int($line['unit_price_cents']) || $line['unit_price_cents']<0
-                        || $line['unit_price_cents']>intdiv(PosService::MAX_CENTS,$line['units']) || $line['subtotal_cents']!==$line['units']*$line['unit_price_cents']
-                        || $line['subtotal_cents']>PosService::MAX_CENTS-$sum) throw ValidationException::withMessages(['qr'=>'Carrito guardado inválido.']);
+                        || !is_int($line['units']) || $line['units']<1 || !is_int($line['unit_price_cents']) || $line['unit_price_cents']<0)
+                        throw ValidationException::withMessages(['qr'=>'Carrito guardado inválido.']);
+                    $baseUnitPrice=array_key_exists('base_unit_price_cents',$line) && $line['base_unit_price_cents']!==null ? $line['base_unit_price_cents'] : $line['unit_price_cents'];
+                    $discountPercent=$line['discount_percent'] ?? 0;
+                    $discountCents=$line['discount_cents'] ?? 0;
+                    if (!is_int($baseUnitPrice) || $baseUnitPrice<0 || $baseUnitPrice>intdiv(PosService::MAX_CENTS,$line['units'])
+                        || !is_int($discountPercent) || !in_array($discountPercent,[0,PosService::INDIVIDUAL_DISCOUNT_PERCENT],true)
+                        || ($discountPercent > 0 && $line['units'] >= 3)
+                        || !is_int($discountCents))
+                        throw ValidationException::withMessages(['qr'=>'Carrito guardado inválido.']);
+                    $baseSubtotal=$line['units']*$baseUnitPrice;
+                    $expectedDiscount=$discountPercent > 0 ? intdiv($baseSubtotal*$discountPercent+50,100) : 0;
+                    if ($discountCents!==$expectedDiscount || $line['subtotal_cents']!==$baseSubtotal-$discountCents
+                        || $line['subtotal_cents']>PosService::MAX_CENTS-$sum)
+                        throw ValidationException::withMessages(['qr'=>'Carrito guardado inválido.']);
                     $sum+=$line['subtotal_cents'];
                     $product=DB::table('products')->where('id',$line['product_id'])->lockForUpdate()->first();
                     if (!$product || !$product->active || $product->sku!==$line['sku']) throw ValidationException::withMessages(['qr'=>'Producto no disponible.']);

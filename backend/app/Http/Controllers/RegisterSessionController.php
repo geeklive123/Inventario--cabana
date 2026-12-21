@@ -73,8 +73,8 @@ class RegisterSessionController extends Controller {
     public function sales(Request $request, PosService $pos, int $session) {
         $pos->sessionForRead($request->user()->id,$session); $data=$this->pagination($request);
         $page=DB::table('sales')->where('register_session_id',$session)->orderByDesc('id')
-            ->paginate((int)($data['per_page'] ?? 25),['id','register_session_id','total_cents','received_cents','change_cents','payment_method','created_at'],'page',(int)($data['page'] ?? 1));
-        $page->appends($request->query()); $this->integers($page,['id','register_session_id','total_cents','received_cents','change_cents']);
+            ->paginate((int)($data['per_page'] ?? 25),['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','received_cents','change_cents','payment_method','created_at'],'page',(int)($data['page'] ?? 1));
+        $page->appends($request->query()); $this->integers($page,['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','received_cents','change_cents']);
         $lines=$this->lines($page->getCollection()->pluck('id')->all())->groupBy('sale_id');
         $page->setCollection($page->getCollection()->map(function ($row) use ($lines) {
             $row->lines=($lines->get($row->id) ?? collect())->map(function ($line) { $line=clone $line; unset($line->sale_id); return $line; })->values();
@@ -84,9 +84,13 @@ class RegisterSessionController extends Controller {
     }
     private function lines(array $saleIds) {
         return DB::table('sale_lines')->whereIn('sale_id',$saleIds)
-            ->select('sale_id','product_id','sku','name','units','unit_price_cents','subtotal_cents','presentation','presentation_quantity')->orderBy('id')->get()
+            ->select('sale_id','product_id','sku','name','units','base_unit_price_cents','discount_percent','discount_cents','discount_user_id','unit_price_cents','subtotal_cents','presentation','presentation_quantity')->orderBy('id')->get()
             ->map(function ($line) {
                 foreach (['sale_id','product_id','units','unit_price_cents','subtotal_cents'] as $field) $line->$field=(int)$line->$field;
+                $line->base_unit_price_cents=$line->base_unit_price_cents === null ? null : (int)$line->base_unit_price_cents;
+                $line->discount_percent=(int)($line->discount_percent ?? 0);
+                $line->discount_cents=(int)($line->discount_cents ?? 0);
+                $line->discount_user_id=$line->discount_user_id === null ? null : (int)$line->discount_user_id;
                 $line->presentation_quantity=$line->presentation_quantity === null ? null : (int)$line->presentation_quantity;
                 return $line;
             });
@@ -95,8 +99,16 @@ class RegisterSessionController extends Controller {
         $row=DB::table('sales')->where('id',$sale)->first(); abort_unless($row,404);
         $pos->sessionForRead($request->user()->id,(int)$row->register_session_id);
         $lines=$this->lines([$sale])->map(function ($line) { unset($line->sale_id); return $line; })->values();
+        $discountUserId=$row->discount_user_id === null ? null : (int)$row->discount_user_id;
         return response()->json(['id'=>(int)$row->id,'register_session_id'=>(int)$row->register_session_id,
-            'total_cents'=>(int)$row->total_cents,'received_cents'=>$row->received_cents === null ? null : (int)$row->received_cents,
+            'subtotal_before_discount_cents'=>$row->subtotal_before_discount_cents === null ? null : (int)$row->subtotal_before_discount_cents,
+            'discount_cents'=>(int)($row->discount_cents ?? 0),
+            'discount_user_id'=>$discountUserId,
+            'discount_user_name'=>$discountUserId === null ? null : DB::table('users')->where('id',$discountUserId)->value('name'),
+            'total_cents'=>(int)$row->total_cents,
+            'cash_amount_cents'=>$row->cash_amount_cents === null ? null : (int)$row->cash_amount_cents,
+            'qr_amount_cents'=>$row->qr_amount_cents === null ? null : (int)$row->qr_amount_cents,
+            'received_cents'=>$row->received_cents === null ? null : (int)$row->received_cents,
             'change_cents'=>$row->change_cents === null ? null : (int)$row->change_cents,'payment_method'=>$row->payment_method,'created_at'=>$row->created_at,
             'lines'=>$lines]);
     }

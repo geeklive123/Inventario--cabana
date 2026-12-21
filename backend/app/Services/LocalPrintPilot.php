@@ -56,9 +56,24 @@ class LocalPrintPilot {
             'Fecha: '.\Carbon\Carbon::parse($s->created_at,'UTC')->timezone('America/La_Paz')->format('Y-m-d H:i:s'),
             'Cajera: '.$clean($s->cashier),'Caja: '.$clean($s->register_name),'Metodo: '.($s->payment_method==='qr' ? 'QR' : 'EFECTIVO'),'--------------------------------'];
         foreach (DB::table('sale_lines')->where('sale_id',$sale)->orderBy('id')->get() as $line) {
-            $lines[]=$clean($line->name); $lines[]=(int)$line->units.' x '.$this->money((int)$line->unit_price_cents).' = '.$this->money((int)$line->subtotal_cents);
+            $lines[]=$clean($line->name);
+            $discPct=(int)($line->discount_percent ?? 0);
+            $discCents=(int)($line->discount_cents ?? 0);
+            $baseUnit=$line->base_unit_price_cents !== null ? (int)$line->base_unit_price_cents : (int)$line->unit_price_cents;
+            if ($discPct > 0 && $discCents > 0) {
+                $lines[]=(int)$line->units.' x '.$this->money($baseUnit).' (-'.$discPct.'%: -'.$this->money($discCents).') = '.$this->money((int)$line->subtotal_cents);
+            } else {
+                $lines[]=(int)$line->units.' x '.$this->money((int)$line->unit_price_cents).' = '.$this->money((int)$line->subtotal_cents);
+            }
         }
-        $lines[]='--------------------------------'; $lines[]='TOTAL: '.$this->money((int)$s->total_cents);
+        $lines[]='--------------------------------';
+        $saleDiscCents=(int)($s->discount_cents ?? 0);
+        if ($saleDiscCents > 0) {
+            $subBefore=$s->subtotal_before_discount_cents !== null ? (int)$s->subtotal_before_discount_cents : ((int)$s->total_cents+$saleDiscCents);
+            $lines[]='SUBTOTAL: '.$this->money($subBefore);
+            $lines[]='DESCUENTO 10%: -'.$this->money($saleDiscCents);
+        }
+        $lines[]='TOTAL: '.$this->money((int)$s->total_cents);
         if ($s->payment_method==='cash') { $lines[]='EFECTIVO: '.$this->money((int)$s->received_cents); $lines[]='CAMBIO: '.$this->money((int)$s->change_cents); }
         $lines[]=$copy==='cliente' ? 'Gracias por su compra!' : 'COMPROBANTE DE CONTROL INTERNO';
         $lines[]='PRUEBA - SIN VALOR';

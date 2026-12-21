@@ -48,7 +48,8 @@ function isValidRow(row: unknown): row is PosCartRow {
     Number.isSafeInteger(r.wholesaleCents) &&
     typeof r.sellUnit === 'boolean' &&
     typeof r.sellDozen === 'boolean' &&
-    typeof r.sellBox === 'boolean'
+    typeof r.sellBox === 'boolean' &&
+    (r.applyDiscount === undefined || typeof r.applyDiscount === 'boolean')
   );
 }
 

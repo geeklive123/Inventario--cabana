@@ -1016,6 +1016,20 @@ export function ReportsPreviewScreen({
                           <CashIcon />
                         </div>
                       </div>
+
+                      {typeof salesReport.summary.discount_cents === 'number' && (
+                        <div className="mj-stat-card">
+                          <div>
+                            <div className="mj-stat-label">Descuentos 10% aplicados</div>
+                            <div className="mj-stat-value" style={{ fontSize: 23 }}>
+                              {formatCentsToBolivianos(salesReport.summary.discount_cents)}
+                            </div>
+                            <div className="mj-stat-note">
+                              Descuento individual registrado
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {salesReport.details.data.length === 0 ? (
@@ -1034,6 +1048,7 @@ export function ReportsPreviewScreen({
                               <th>Caja</th>
                               <th>Cajera</th>
                               <th>Ventas</th>
+                              <th>Descuentos</th>
                               <th>Total vendido</th>
                             </tr>
                           </thead>
@@ -1050,6 +1065,9 @@ export function ReportsPreviewScreen({
                                 </td>
                                 <td data-label="Cajera">{row.cashier_name}</td>
                                 <td data-label="Ventas">{row.sales_count}</td>
+                                <td data-label="Descuentos">
+                                  {formatCentsToBolivianos(row.discount_cents ?? 0)}
+                                </td>
                                 <td data-label="Total vendido" style={{ fontWeight: 800 }}>
                                   {formatCentsToBolivianos(row.total_cents)}
                                 </td>
@@ -1097,6 +1115,20 @@ export function ReportsPreviewScreen({
                           <CashIcon />
                         </div>
                       </div>
+
+                      {typeof productsReport.summary.discount_cents === 'number' && (
+                        <div className="mj-stat-card">
+                          <div>
+                            <div className="mj-stat-label">Descuentos por producto</div>
+                            <div className="mj-stat-value" style={{ fontSize: 23 }}>
+                              {formatCentsToBolivianos(productsReport.summary.discount_cents)}
+                            </div>
+                            <div className="mj-stat-note">
+                              Acumulado de líneas con −10%
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {productsReport.details.data.length === 0 ? (
@@ -1114,6 +1146,7 @@ export function ReportsPreviewScreen({
                               <th>SKU</th>
                               <th>Productos con este SKU</th>
                               <th>Unidades vendidas</th>
+                              <th>Descuento</th>
                               <th>Importe</th>
                             </tr>
                           </thead>
@@ -1128,6 +1161,9 @@ export function ReportsPreviewScreen({
                                 <td data-label="Productos con este SKU">{row.product_count}</td>
                                 <td data-label="Unidades vendidas" style={{ fontWeight: 700 }}>
                                   {row.units} u.
+                                </td>
+                                <td data-label="Descuento">
+                                  {formatCentsToBolivianos(row.discount_cents ?? 0)}
                                 </td>
                                 <td data-label="Importe" style={{ fontWeight: 800 }}>
                                   {formatCentsToBolivianos(row.total_cents)}

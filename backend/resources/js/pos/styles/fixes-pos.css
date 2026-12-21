@@ -857,3 +857,147 @@ button.cb-step-inner:focus-visible {
   letter-spacing: 0;
   font-size: 0.875rem;
 }
+
+/* ==================== DESCUENTO INDIVIDUAL 10% Y PAGOS MIXTOS ==================== */
+.cb-price-original {
+  font-size: 11.5px;
+  color: var(--cb-text-secondary);
+  text-decoration: line-through;
+  font-variant-numeric: tabular-nums;
+}
+
+.cb-price-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.cb-discount-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  min-height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-surface);
+  color: var(--cb-text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cb-discount-toggle:hover:not(:disabled) {
+  border-color: var(--cb-primary);
+  background: var(--cb-blue-soft);
+  color: var(--cb-primary);
+}
+
+.cb-discount-toggle.is-active {
+  border-color: var(--cb-success);
+  background: var(--cb-success-soft);
+  color: var(--cb-success-ink);
+}
+
+.cb-discount-toggle:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.cb-discount-saving-note {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cb-success-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.cb-pos-discount-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  font-variant-numeric: tabular-nums;
+}
+
+.cb-pos-discount-saving {
+  color: #86efac;
+  font-weight: 800;
+}
+
+.mj-pay-methods-grid.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 480px) {
+  .mj-pay-methods-grid.is-three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mj-pay-method-btn.is-method-idle {
+  border: 1.5px solid var(--cb-border-strong);
+  background: var(--cb-surface);
+  color: var(--cb-text);
+  cursor: pointer;
+}
+
+.mj-pay-method-btn.is-method-idle:hover:not(:disabled) {
+  border-color: var(--cb-blue-border);
+  background: var(--cb-blue-soft);
+}
+
+.mj-pay-method-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cb-mixed-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--mj-radius-sm);
+  border: 1px solid var(--cb-blue-border);
+  background: var(--cb-blue-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cb-mixed-breakdown-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cb-mixed-breakdown-row strong {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--cb-text);
+}
+
+.cb-mixed-qr-amount strong {
+  font-size: 17px;
+  color: var(--cb-primary);
+}
+
+.cb-mixed-cash-rule {
+  padding: 8px 10px;
+  border-radius: var(--mj-radius-sm);
+  border: 1px solid var(--cb-warning-border);
+  background: var(--cb-warning-soft);
+  color: var(--cb-warning-ink);
+  font-size: 12px;
+  line-height: 1.35;
+}

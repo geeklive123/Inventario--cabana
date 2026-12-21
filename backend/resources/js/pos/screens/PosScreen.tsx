@@ -92,6 +92,7 @@ export interface PosCartRow {
   unitsPerBox: number | null;
   imageUrl?: string | null;
   factoryCode?: string | null;
+  applyDiscount?: boolean;
 }
 
 export interface UncertainPosSaleState {
@@ -163,6 +164,48 @@ function presentationUnits(pres: ProductPresentation, unitsPerBox: number | null
   if (pres === 'dozen') return 12;
   if (pres === 'box') return unitsPerBox ?? 1;
   return 1;
+}
+
+function toCartLineInput(r: PosCartRow): {
+  sku: string;
+  presentation: ProductPresentation;
+  quantity: number;
+  apply_discount?: boolean;
+} {
+  return r.applyDiscount
+    ? {
+        sku: r.sku,
+        presentation: r.presentation,
+        quantity: r.quantity,
+        apply_discount: true,
+      }
+    : {
+        sku: r.sku,
+        presentation: r.presentation,
+        quantity: r.quantity,
+      };
+}
+
+function normalizeWholesaleDiscounts(rows: PosCartRow[]): {
+  rows: PosCartRow[];
+  clearedNames: string[];
+} {
+  const unitsByProduct = new Map<number, number>();
+  for (const r of rows) {
+    const units = r.quantity * presentationUnits(r.presentation, r.unitsPerBox);
+    unitsByProduct.set(r.productId, (unitsByProduct.get(r.productId) ?? 0) + units);
+  }
+  const clearedSet = new Set<string>();
+  let changed = false;
+  const nextRows = rows.map((r) => {
+    if (r.applyDiscount && (unitsByProduct.get(r.productId) ?? 0) >= 3) {
+      changed = true;
+      clearedSet.add(r.name);
+      return { ...r, applyDiscount: false };
+    }
+    return r;
+  });
+  return { rows: changed ? nextRows : rows, clearedNames: [...clearedSet] };
 }
 
 /** Múltiplos de billetes para sugerir montos redondos por encima del total. */
@@ -517,11 +560,7 @@ export function PosScreen({
     try {
       const res = await quotePosItems(
         branchId,
-        rows.map((r) => ({
-          sku: r.sku,
-          presentation: r.presentation,
-          quantity: r.quantity,
-        })),
+        rows.map(toCartLineInput),
       );
       if (seq === quoteSeqRef.current) {
         setQuote(res);
@@ -766,32 +805,44 @@ export function PosScreen({
     }
 
     const rowId = `${product.sku}::${pres}`;
+    let clearedDiscountNames: string[] = [];
     setCart((prev) => {
       const existing = prev.find((r) => r.rowId === rowId);
-      if (existing) {
-        const nextQty = Math.min(100000, existing.quantity + quantityToAdd);
-        return prev.map((r) => (r.rowId === rowId ? { ...r, quantity: nextQty } : r));
-      }
-      return [
-        ...prev,
-        {
-          rowId,
-          productId: product.id,
-          sku: product.sku,
-          name: product.name,
-          presentation: pres,
-          quantity: Math.min(100000, quantityToAdd),
-          retailCents: product.retail_cents,
-          wholesaleCents: product.wholesale_cents,
-          sellUnit: product.sell_unit,
-          sellDozen: product.sell_dozen,
-          sellBox: product.sell_box,
-          unitsPerBox: product.units_per_box,
-          imageUrl: product.image_urls?.[0] ?? null,
-          factoryCode: product.factory_code ?? null,
-        },
-      ];
+      const rawNext = existing
+        ? prev.map((r) =>
+            r.rowId === rowId
+              ? { ...r, quantity: Math.min(100000, existing.quantity + quantityToAdd) }
+              : r,
+          )
+        : [
+            ...prev,
+            {
+              rowId,
+              productId: product.id,
+              sku: product.sku,
+              name: product.name,
+              presentation: pres,
+              quantity: Math.min(100000, quantityToAdd),
+              retailCents: product.retail_cents,
+              wholesaleCents: product.wholesale_cents,
+              sellUnit: product.sell_unit,
+              sellDozen: product.sell_dozen,
+              sellBox: product.sell_box,
+              unitsPerBox: product.units_per_box,
+              imageUrl: product.image_urls?.[0] ?? null,
+              factoryCode: product.factory_code ?? null,
+              applyDiscount: false,
+            },
+          ];
+      const normalized = normalizeWholesaleDiscounts(rawNext);
+      clearedDiscountNames = normalized.clearedNames;
+      return normalized.rows;
     });
+    if (clearedDiscountNames.length > 0) {
+      setSkuInfo(
+        `Al llegar a 3+ unidades en «${clearedDiscountNames.join(', ')}» se aplica Precio Mayorista (no acumulable con el 10% individual).`,
+      );
+    }
     skuInputRef.current?.focus();
   }
 
@@ -932,27 +983,65 @@ export function PosScreen({
       return;
     }
     const clamped = Math.min(MAX_QTY, Math.trunc(nextQuantity));
-    setCart((prev) => prev.map((r) => (r.rowId === rowId ? { ...r, quantity: clamped } : r)));
+    let clearedDiscountNames: string[] = [];
+    setCart((prev) => {
+      const rawNext = prev.map((r) => (r.rowId === rowId ? { ...r, quantity: clamped } : r));
+      const normalized = normalizeWholesaleDiscounts(rawNext);
+      clearedDiscountNames = normalized.clearedNames;
+      return normalized.rows;
+    });
+    if (clearedDiscountNames.length > 0) {
+      setSkuInfo(
+        `Al llegar a 3+ unidades en «${clearedDiscountNames.join(', ')}» se aplica Precio Mayorista (no acumulable con el 10% individual).`,
+      );
+    }
   }
 
   function updateRowPresentation(row: PosCartRow, nextPres: ProductPresentation) {
     if (saleUncertain || selling || hasActiveQrLock || row.presentation === nextPres) return;
     const targetRowId = `${row.sku}::${nextPres}`;
+    let clearedDiscountNames: string[] = [];
     setCart((prev) => {
       const duplicate = prev.find((r) => r.rowId === targetRowId);
-      if (duplicate) {
-        return prev
-          .filter((r) => r.rowId !== row.rowId)
-          .map((r) =>
-            r.rowId === targetRowId
-              ? { ...r, quantity: Math.min(100000, r.quantity + row.quantity) }
-              : r,
+      const rawNext = duplicate
+        ? prev
+            .filter((r) => r.rowId !== row.rowId)
+            .map((r) =>
+              r.rowId === targetRowId
+                ? { ...r, quantity: Math.min(100000, r.quantity + row.quantity) }
+                : r,
+            )
+        : prev.map((r) =>
+            r.rowId === row.rowId ? { ...r, rowId: targetRowId, presentation: nextPres } : r,
           );
-      }
-      return prev.map((r) =>
-        r.rowId === row.rowId ? { ...r, rowId: targetRowId, presentation: nextPres } : r,
-      );
+      const normalized = normalizeWholesaleDiscounts(rawNext);
+      clearedDiscountNames = normalized.clearedNames;
+      return normalized.rows;
     });
+    if (clearedDiscountNames.length > 0) {
+      setSkuInfo(
+        `Al llegar a 3+ unidades en «${clearedDiscountNames.join(', ')}» se aplica Precio Mayorista (no acumulable con el 10% individual).`,
+      );
+    }
+  }
+
+  function toggleRowDiscount(row: PosCartRow) {
+    if (saleUncertain || selling || hasActiveQrLock) return;
+    const totalUnitsForProduct = cart
+      .filter((r) => r.productId === row.productId)
+      .reduce((acc, r) => acc + r.quantity * presentationUnits(r.presentation, r.unitsPerBox), 0);
+    if (totalUnitsForProduct >= 3) {
+      setSkuInfo(
+        `«${row.name}» ya tiene Precio Mayorista (3+ u.). El descuento individual del 10% no es acumulable.`,
+      );
+      return;
+    }
+    setPriceChangedNotice(null);
+    setSaleError(null);
+    const nextValue = !Boolean(row.applyDiscount);
+    setCart((prev) =>
+      prev.map((r) => (r.productId === row.productId ? { ...r, applyDiscount: nextValue } : r)),
+    );
   }
 
   const receivedParse = useMemo(() => parseMoneyInput(receivedBs, MAX_POS_MONEY_CENTS), [receivedBs]);
@@ -1029,11 +1118,7 @@ export function PosScreen({
     setSaleError(null);
     const payload: CreateQrAttemptPayload = {
       session_id: currentSession.id,
-      items: cart.map((r) => ({
-        sku: r.sku,
-        presentation: r.presentation,
-        quantity: r.quantity,
-      })),
+      items: cart.map(toCartLineInput),
     };
 
     const slot = resolveIdempotentSlot(qrCreateSlotRef.current, 'qr-attempt', payload, 'qra');
@@ -1047,6 +1132,9 @@ export function PosScreen({
         sku: l.sku,
         name: l.name,
         units: l.units,
+        base_unit_price_cents: l.base_unit_price_cents,
+        discount_percent: l.discount_percent,
+        discount_cents: l.discount_cents,
         unit_price_cents: l.unit_price_cents,
         subtotal_cents: l.subtotal_cents,
       }));
@@ -1332,11 +1420,7 @@ export function PosScreen({
         payment_method: 'cash',
         received_cents: parsedReceivedCents,
         expected_total_cents: quote.total_cents,
-        items: cart.map((r) => ({
-          sku: r.sku,
-          presentation: r.presentation,
-          quantity: r.quantity,
-        })),
+        items: cart.map(toCartLineInput),
       };
 
       slot = resolveIdempotentSlot(saleSlotRef.current, 'pos-sale', payload, 'sale');
@@ -2290,6 +2374,15 @@ export function PosScreen({
                                         gap: 3,
                                       }}
                                     >
+                                      {(quoteLine.discount_percent ?? 0) > 0 &&
+                                        (quoteLine.discount_cents ?? 0) > 0 && (
+                                          <span className="cb-price-original">
+                                            {formatCentsToBolivianos(
+                                              quoteLine.base_unit_price_cents ?? row.retailCents,
+                                            )}{' '}
+                                            / u.
+                                          </span>
+                                        )}
                                       <span
                                         style={{
                                           fontWeight: 700,
@@ -2298,13 +2391,55 @@ export function PosScreen({
                                       >
                                         {formatCentsToBolivianos(quoteLine.unit_price_cents)} / u.
                                       </span>
-                                      {isWholesale ? (
-                                        <span className="mj-badge mj-badge-wholesale">
-                                          Mayorista
-                                        </span>
-                                      ) : (
-                                        <span className="mj-badge mj-badge-neutral">
-                                          Público
+                                      <div className="cb-price-badges-row">
+                                        {isWholesale ? (
+                                          <span className="mj-badge mj-badge-wholesale">
+                                            Mayorista
+                                          </span>
+                                        ) : (
+                                          <span className="mj-badge mj-badge-neutral">
+                                            Público
+                                          </span>
+                                        )}
+                                        <button
+                                          type="button"
+                                          className={`cb-discount-toggle ${
+                                            row.applyDiscount && !isWholesale ? 'is-active' : ''
+                                          }`}
+                                          aria-pressed={Boolean(row.applyDiscount && !isWholesale)}
+                                          aria-label={
+                                            isWholesale
+                                              ? `Descuento 10% no acumulable con mayorista en ${row.name}`
+                                              : row.applyDiscount
+                                                ? `Quitar descuento 10% de ${row.name}`
+                                                : `Aplicar descuento 10% a ${row.name}`
+                                          }
+                                          title={
+                                            isWholesale
+                                              ? 'No acumulable con precio mayorista (3+ u.)'
+                                              : row.applyDiscount
+                                                ? 'Quitar descuento individual del 10%'
+                                                : 'Aplicar descuento individual del 10%'
+                                          }
+                                          disabled={
+                                            saleUncertain ||
+                                            selling ||
+                                            hasActiveQrLock ||
+                                            isWholesale
+                                          }
+                                          onClick={() => toggleRowDiscount(row)}
+                                        >
+                                          <TagSmallIcon size={12} />
+                                          <span>
+                                            {row.applyDiscount && !isWholesale
+                                              ? 'Quitar −10%'
+                                              : '−10%'}
+                                          </span>
+                                        </button>
+                                      </div>
+                                      {(quoteLine.discount_cents ?? 0) > 0 && (
+                                        <span className="cb-discount-saving-note">
+                                          Ahorro: −{formatCentsToBolivianos(quoteLine.discount_cents ?? 0)}
                                         </span>
                                       )}
                                     </div>
@@ -2368,6 +2503,20 @@ export function PosScreen({
                       ? formatCentsToBolivianos(quote.total_cents)
                       : 'Bs. 0.00'}
                 </div>
+                {quote && (quote.discount_cents ?? 0) > 0 && (
+                  <div className="cb-pos-discount-summary">
+                    <span>
+                      Subtotal:{' '}
+                      {formatCentsToBolivianos(
+                        quote.subtotal_before_discount_cents ??
+                          quote.total_cents + (quote.discount_cents ?? 0),
+                      )}
+                    </span>
+                    <span className="cb-pos-discount-saving">
+                      Descuento 10%: −{formatCentsToBolivianos(quote.discount_cents ?? 0)}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* MÉTODO DE PAGO (Efectivo activo; QR deshabilitado en app normal hasta integración backend) */}

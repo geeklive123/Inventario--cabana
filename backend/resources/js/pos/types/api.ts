@@ -279,6 +279,7 @@ export interface PosCartLineInput {
   sku: string;
   presentation: ProductPresentation;
   quantity: number;
+  apply_discount?: boolean;
 }
 
 export interface QuoteLine {
@@ -286,6 +287,9 @@ export interface QuoteLine {
   sku: string;
   name: string;
   units: number;
+  base_unit_price_cents?: number;
+  discount_percent?: number;
+  discount_cents?: number;
   unit_price_cents: number;
   subtotal_cents: number;
   stock_mode: StockMode;
@@ -295,6 +299,8 @@ export interface QuoteLine {
 
 export interface QuoteResponse {
   lines: QuoteLine[];
+  subtotal_before_discount_cents?: number;
+  discount_cents?: number;
   total_cents: number;
 }
 
@@ -308,6 +314,7 @@ export interface CreateSalePayload {
 export interface CreateSaleResponse {
   sale_id: number;
   total_cents: number;
+  discount_cents?: number;
   received_cents: number;
   change_cents: number;
 }
@@ -371,7 +378,12 @@ export interface CreateCashMovementResponse {
 export interface SessionSaleRecord {
   id: number;
   register_session_id: number;
+  subtotal_before_discount_cents?: number | null;
+  discount_cents?: number;
+  discount_user_id?: number | null;
   total_cents: number;
+  cash_amount_cents?: number | null;
+  qr_amount_cents?: number | null;
   received_cents: number | null;
   change_cents: number | null;
   payment_method: string;
@@ -383,6 +395,10 @@ export interface SaleDetailLine {
   sku: string;
   name: string;
   units: number;
+  base_unit_price_cents?: number | null;
+  discount_percent?: number;
+  discount_cents?: number;
+  discount_user_id?: number | null;
   unit_price_cents: number;
   subtotal_cents: number;
 }
@@ -390,7 +406,13 @@ export interface SaleDetailLine {
 export interface SaleDetailResponse {
   id: number;
   register_session_id: number;
+  subtotal_before_discount_cents?: number | null;
+  discount_cents?: number;
+  discount_user_id?: number | null;
+  discount_user_name?: string | null;
   total_cents: number;
+  cash_amount_cents?: number | null;
+  qr_amount_cents?: number | null;
   received_cents: number | null;
   change_cents: number | null;
   payment_method: string;
@@ -574,6 +596,7 @@ export interface BranchSalesReportRow {
   cashier_id: number;
   cashier_name: string;
   sales_count: number;
+  discount_cents?: number;
   total_cents: number;
 }
 
@@ -584,6 +607,9 @@ export interface BranchSalesReportResponse {
   timezone: string;
   summary: {
     sales_count: number;
+    discount_cents?: number;
+    cash_cents?: number;
+    qr_cents?: number;
     total_cents: number;
   };
   details: PaginatedResponse<BranchSalesReportRow>;
@@ -593,6 +619,7 @@ export interface BranchProductsReportRow {
   sku: string;
   product_count: number;
   units: number;
+  discount_cents?: number;
   total_cents: number;
 }
 
@@ -603,6 +630,7 @@ export interface BranchProductsReportResponse {
   timezone: string;
   summary: {
     units: number;
+    discount_cents?: number;
     total_cents: number;
   };
   details: PaginatedResponse<BranchProductsReportRow>;
@@ -702,6 +730,9 @@ export interface QrAttemptSnapshotLine {
   presentation?: ProductPresentation;
   quantity?: number;
   units: number;
+  base_unit_price_cents?: number;
+  discount_percent?: number;
+  discount_cents?: number;
   unit_price_cents: number;
   subtotal_cents: number;
 }

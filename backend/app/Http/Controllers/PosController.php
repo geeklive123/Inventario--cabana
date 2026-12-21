@@ -74,6 +74,9 @@ class PosController extends Controller {
             'items.*.presentation'=>'required|string|in:unit,dozen,box',
             'items.*.quantity'=>['required',function ($attribute,$value,$fail) use ($max) {
                 if (!is_int($value) || $value<1 || $value>$max) $fail('La cantidad debe ser un número entero entre 1 y '.number_format($max,0,',','.').'.');
+            }],
+            'items.*.apply_discount'=>['sometimes',function ($attribute,$value,$fail) {
+                if (!is_bool($value)) $fail('El indicador de descuento debe ser booleano.');
             }]];
     }
     public function quote(Request $request, PosService $pos) {
@@ -95,7 +98,7 @@ class PosController extends Controller {
         $response=$idempotency->execute($request,'sale',$payload,201,function () use ($request,$pos,$payload) {
             $id=$pos->sell($request->user()->id,$payload['session_id'],$payload['items'],$payload['received_cents'],$payload['expected_total_cents'] ?? null);
             $sale=DB::table('sales')->where('id',$id)->first();
-            return ['sale_id'=>$id,'total_cents'=>(int)$sale->total_cents,'received_cents'=>(int)$sale->received_cents,'change_cents'=>(int)$sale->change_cents];
+            return ['sale_id'=>$id,'total_cents'=>(int)$sale->total_cents,'discount_cents'=>(int)($sale->discount_cents ?? 0),'received_cents'=>(int)$sale->received_cents,'change_cents'=>(int)$sale->change_cents];
         });
         if ($response->headers->get('Idempotent-Replay') === 'false') {
             try { app(\App\Services\LocalPrintPilot::class)->process((int)$response->getData(true)['sale_id']); }
