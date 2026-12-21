@@ -1196,6 +1196,24 @@ export function PosScreen({
     }
   }
 
+  const resetInputsForNextCustomer = useCallback(() => {
+    setCart([]);
+    setQtyDrafts({});
+    setQtyErrors({});
+    setQuote(null);
+    setReceivedBs('');
+    setSkuInput('');
+    setAddQtyInput('1');
+    setSkuError(null);
+    setSkuInfo(null);
+    setSaleError(null);
+    setPriceChangedNotice(null);
+    setCatalogOpen(false);
+    setCatalogQuery('');
+    setCatalogResults([]);
+    clearCartDraft(user.id);
+  }, [user.id]);
+
   const finishCompletedOrCancelledQr = useCallback(() => {
     if (!activeQrAttempt) return;
     const completedSaleId = activeQrAttempt.saleId;
@@ -1220,13 +1238,10 @@ export function PosScreen({
         payerSummary: latestQrPayerSummaryRef.current,
       });
       latestQrPayerSummaryRef.current = null;
-      setCart([]);
-      setQuote(null);
-      setReceivedBs('');
-      clearCartDraft(user.id);
+      resetInputsForNextCustomer();
     }
     skuInputRef.current?.focus();
-  }, [activeQrAttempt, user.id]);
+  }, [activeQrAttempt, resetInputsForNextCustomer]);
 
   function handleFinishCompletedOrCancelledQr() {
     finishCompletedOrCancelledQr();
@@ -1248,6 +1263,17 @@ export function PosScreen({
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [activeQrAttempt, finishCompletedOrCancelledQr, inspectedSaleDetail, qrModalOpen]);
+
+  // Limpiar automáticamente el aviso verde de venta confirmada tras unos segundos para dejar el POS limpio
+  useEffect(() => {
+    if (!lastCompletedSale || inspectedSaleDetail !== null) return;
+    const delayMs = lastCompletedSale.paymentMethod === 'qr' ? 4000 : 7000;
+    const timer = window.setTimeout(() => {
+      setLastCompletedSale(null);
+      skuInputRef.current?.focus();
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [inspectedSaleDetail, lastCompletedSale]);
 
   // ==================== COBRO EN EFECTIVO CON IDEMPOTENCY-KEY ====================
   async function submitCashCheckout(useLockedSlot = false) {
@@ -1332,9 +1358,6 @@ export function PosScreen({
       try { clearPendingSale(user.id, slot.key); }
       catch { setSaleError('La venta se registró, pero no se pudo liberar el respaldo del cobro. Reintenta el cobro seguro o pide revisión.'); return; }
       saleSlotRef.current = null;
-      clearCartDraft(user.id);
-      setQtyDrafts({});
-      setQtyErrors({});
       onChangeUncertainSale(null);
       setRecentSessionSalesCheck(null);
       setConfirmClearAfterCheck(false);
@@ -1343,9 +1366,7 @@ export function PosScreen({
         replayed,
         quotedTotalBeforeSale: quotedTotalSnapshot,
       });
-      setCart([]);
-      setQuote(null);
-      setReceivedBs('');
+      resetInputsForNextCustomer();
       await loadSessionForBranch(activeBranch);
       window.setTimeout(() => nextCustomerBtnRef.current?.focus(), 0);
     } catch (err) {
@@ -1454,11 +1475,7 @@ export function PosScreen({
 
   function handleNextCustomer() {
     setLastCompletedSale(null);
-    setPriceChangedNotice(null);
-    setSkuInfo(null);
-    setCart([]);
-    setQuote(null);
-    setReceivedBs('');
+    resetInputsForNextCustomer();
     window.setTimeout(() => skuInputRef.current?.focus(), 0);
   }
 
