@@ -1092,3 +1092,20 @@ export interface PriceExcelConfirmResponse {
   batch_id: string;
   updated_count: number;
 }
+
+export type PriceAuditSource = 'individual' | 'bulk_grid' | 'excel_import' | 'exchange_rate';
+
+export interface ProductPriceAuditRecord {
+  id: number;
+  product_id: number;
+  sku: string;
+  product_name: string;
+  user_id: number | null;
+  user_name: string;
+  source: PriceAuditSource;
+  batch_id: string | null;
+  old_values: PriceExcelSnapshotValues;
+  new_values: PriceExcelSnapshotValues;
+  exchange_rates_snapshot: Record<string, unknown> | null;
+  created_at: string | null;
+}

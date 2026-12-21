@@ -95,6 +95,7 @@ Route::middleware(['auth', EnsureActiveUser::class])->prefix('api')->group(funct
         Route::put('/exchange-rates', [\App\Http\Controllers\ExchangeRateController::class, 'update']);
         Route::get('/product-prices', [\App\Http\Controllers\AdminBulkPriceController::class, 'index']);
         Route::put('/product-prices/bulk', [\App\Http\Controllers\AdminBulkPriceController::class, 'bulkUpdate']);
+        Route::get('/product-price-audits', [\App\Http\Controllers\AdminBulkPriceController::class, 'audits']);
         Route::get('/product-prices/export', [\App\Http\Controllers\AdminPriceExcelController::class, 'export']);
         Route::post('/product-prices/import/preview', [\App\Http\Controllers\AdminPriceExcelController::class, 'previewImport']);
         Route::post('/product-prices/import/confirm', [\App\Http\Controllers\AdminPriceExcelController::class, 'confirmImport']);

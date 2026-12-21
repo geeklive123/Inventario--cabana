@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   listAdminBulkProductPrices,
+  listAdminProductPriceAudits,
   saveAdminBulkProductPrices,
 } from '../api/client';
 import { ApiError } from '../api/errors';
@@ -22,8 +23,10 @@ import type {
   BulkPriceConflictItem,
   BulkPriceStatusFilter,
   ExchangeRatesMap,
+  ProductPriceAuditRecord,
   ProductPriceStatus,
 } from '../types/api';
+import { formatServerDateTime } from '../utils/datetime';
 import { resolveImageUrl } from '../utils/imageUrl';
 import { formatNullableCents } from '../utils/money';
 import { setNavigationGuard } from '../utils/navigationGuard';
@@ -274,6 +277,28 @@ export function AdminBulkPricesScreen({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [saveNote, setSaveNote] = useState('');
   const [conflicts, setConflicts] = useState<BulkPriceConflictItem[]>([]);
+
+  // Modal de auditoría / historial de cambios de precios
+  const [auditsOpen, setAuditsOpen] = useState(false);
+  const [auditsLoading, setAuditsLoading] = useState(false);
+  const [audits, setAudits] = useState<ProductPriceAuditRecord[]>([]);
+  const [auditsTotal, setAuditsTotal] = useState(0);
+
+  async function openAuditsDialog() {
+    setAuditsOpen(true);
+    setAuditsLoading(true);
+    try {
+      const res = await listAdminProductPriceAudits({ page: 1, perPage: 25 });
+      setAudits(res.data);
+      setAuditsTotal(res.total);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError ? err.message : 'No se pudo cargar el historial de auditoría.',
+      );
+    } finally {
+      setAuditsLoading(false);
+    }
+  }
 
   const tableContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -791,6 +816,14 @@ export function AdminBulkPricesScreen({
           >
             <TableIcon />
             <span>Pegar desde Excel</span>
+          </button>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary mj-btn-sm"
+            onClick={() => void openAuditsDialog()}
+            disabled={saving}
+          >
+            <span>Historial de cambios</span>
           </button>
           <button
             type="button"
@@ -1638,6 +1671,89 @@ export function AdminBulkPricesScreen({
                 <span>{saving ? 'Guardando lote…' : 'Confirmar guardado masivo'}</span>
               </button>
             </div>
+          </div>
+        </AdminDialog>
+      )}
+
+      {auditsOpen && (
+        <AdminDialog
+          titleId="bulk-price-audits-title"
+          title={`Historial de auditoría de precios (${auditsTotal})`}
+          onClose={() => setAuditsOpen(false)}
+          className="mj-modal-lg"
+        >
+          {auditsLoading ? (
+            <div className="mj-empty-state">
+              <div className="mj-spinner" style={{ margin: '0 auto 10px' }} />
+              <p>Consultando auditoría…</p>
+            </div>
+          ) : audits.length === 0 ? (
+            <div className="mj-empty-state">
+              <p>Todavía no se registraron modificaciones de precios.</p>
+            </div>
+          ) : (
+            <div className="mj-table-wrap" style={{ maxHeight: 380, overflow: 'auto' }}>
+              <table className="mj-table" style={{ fontSize: 12 }}>
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Origen</th>
+                    <th>SKU / Producto</th>
+                    <th>Anterior (USD / Bs)</th>
+                    <th>Nuevo (USD / Bs)</th>
+                    <th>Responsable</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {audits.map((a) => {
+                    const sourceLabel =
+                      a.source === 'individual'
+                        ? 'Individual'
+                        : a.source === 'bulk_grid'
+                          ? 'Planilla masiva'
+                          : a.source === 'excel_import'
+                            ? 'Importación Excel'
+                            : 'Tipo de cambio';
+                    return (
+                      <tr key={a.id}>
+                        <td>{formatServerDateTime(a.created_at)}</td>
+                        <td>
+                          <span className="mj-badge mj-badge-info">{sourceLabel}</span>
+                        </td>
+                        <td>
+                          <span className="mj-sku-pill">{a.sku}</span>
+                          <div style={{ fontSize: 11.5 }}>{a.product_name}</div>
+                        </td>
+                        <td>
+                          Púb: {formatUsdCents(a.old_values.retail_usd_cents, '—')} (
+                          {formatNullableCents(a.old_values.retail_cents, '—')})
+                          <br />
+                          May: {formatUsdCents(a.old_values.wholesale_usd_cents, '—')} (
+                          {formatNullableCents(a.old_values.wholesale_cents, '—')})
+                        </td>
+                        <td>
+                          Púb: <strong>{formatUsdCents(a.new_values.retail_usd_cents, '—')}</strong> (
+                          <strong>{formatNullableCents(a.new_values.retail_cents, '—')}</strong>)
+                          <br />
+                          May: <strong>{formatUsdCents(a.new_values.wholesale_usd_cents, '—')}</strong> (
+                          <strong>{formatNullableCents(a.new_values.wholesale_cents, '—')}</strong>)
+                        </td>
+                        <td>{a.user_name}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="mj-modal-footer">
+            <button
+              type="button"
+              className="mj-btn mj-btn-primary"
+              onClick={() => setAuditsOpen(false)}
+            >
+              Cerrar
+            </button>
           </div>
         </AdminDialog>
       )}

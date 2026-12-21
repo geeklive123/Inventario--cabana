@@ -386,4 +386,69 @@ class AdminBulkPriceController extends Controller
 
         return response()->json($result);
     }
+
+    public function audits(Request $request)
+    {
+        $params = $request->validate([
+            'sku' => 'sometimes|nullable|string|max:255',
+            'source' => 'sometimes|nullable|string|in:all,individual,bulk_grid,excel_import,exchange_rate',
+            'page' => 'sometimes|integer|min:1|max:10000',
+            'per_page' => 'sometimes|integer|min:1|max:100',
+        ]);
+
+        $query = DB::table('product_price_audits')
+            ->join('products', 'product_price_audits.product_id', '=', 'products.id')
+            ->leftJoin('users', 'product_price_audits.user_id', '=', 'users.id');
+
+        if (isset($params['sku']) && $params['sku'] !== '') {
+            $query->whereRaw("products.sku LIKE ? ESCAPE '!'", [self::escapeLike($params['sku'])]);
+        }
+        if (!empty($params['source']) && $params['source'] !== 'all') {
+            $query->where('product_price_audits.source', $params['source']);
+        }
+
+        $page = $query
+            ->orderByDesc('product_price_audits.id')
+            ->paginate(
+                (int) ($params['per_page'] ?? 25),
+                [
+                    'product_price_audits.id',
+                    'product_price_audits.product_id',
+                    'products.sku',
+                    'products.name as product_name',
+                    'product_price_audits.user_id',
+                    'users.name as user_name',
+                    'product_price_audits.source',
+                    'product_price_audits.batch_id',
+                    'product_price_audits.old_values',
+                    'product_price_audits.new_values',
+                    'product_price_audits.exchange_rates_snapshot',
+                    'product_price_audits.created_at',
+                ],
+                'page',
+                (int) ($params['page'] ?? 1),
+            );
+
+        $page->appends($request->query());
+        $page->getCollection()->transform(function ($row) {
+            return [
+                'id' => (int) $row->id,
+                'product_id' => (int) $row->product_id,
+                'sku' => $row->sku,
+                'product_name' => $row->product_name,
+                'user_id' => $row->user_id === null ? null : (int) $row->user_id,
+                'user_name' => $row->user_name ?? 'Sistema',
+                'source' => $row->source,
+                'batch_id' => $row->batch_id,
+                'old_values' => json_decode((string) $row->old_values, true, 512, JSON_THROW_ON_ERROR),
+                'new_values' => json_decode((string) $row->new_values, true, 512, JSON_THROW_ON_ERROR),
+                'exchange_rates_snapshot' => $row->exchange_rates_snapshot === null
+                    ? null
+                    : json_decode((string) $row->exchange_rates_snapshot, true, 512, JSON_THROW_ON_ERROR),
+                'created_at' => $row->created_at,
+            ];
+        });
+
+        return response()->json($page);
+    }
 }

@@ -53,6 +53,7 @@ import type {
   PriceExcelPreviewResponse,
   ProductBranchStock,
   ProductHistoricalSaleRecord,
+  ProductPriceAuditRecord,
   QrAttemptCancelResponse,
   QrAttemptCheckResponse,
   QrAttemptEventRecord,
@@ -1299,4 +1300,20 @@ export function confirmAdminProductPricesExcel(payload: {
     method: 'POST',
     body: payload,
   });
+}
+
+export function listAdminProductPriceAudits(params: {
+  sku?: string;
+  source?: string;
+  page?: number;
+  perPage?: number;
+} = {}): Promise<PaginatedResponse<ProductPriceAuditRecord>> {
+  const qs = new URLSearchParams();
+  if (params.sku && params.sku !== '') qs.set('sku', params.sku);
+  if (params.source && params.source !== 'all') qs.set('source', params.source);
+  qs.set('page', String(params.page ?? 1));
+  qs.set('per_page', String(params.perPage ?? 20));
+  return apiRequest<PaginatedResponse<ProductPriceAuditRecord>>(
+    `/api/admin/product-price-audits?${qs.toString()}`,
+  );
 }
