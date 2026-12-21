@@ -67,11 +67,16 @@ class PosController extends Controller {
     public function sell(Request $request, PosService $pos, PosIdempotency $idempotency) {
         $data=$request->validate(['session_id'=>'required|integer','items'=>'required|array|min:1','payment_method'=>'required|in:cash','received_cents'=>['required',$this->exactMoney()]]);
         $payload=['session_id'=>(int)$data['session_id'],'items'=>$data['items'],'payment_method'=>$data['payment_method'],'received_cents'=>$data['received_cents']];
-        return $idempotency->execute($request,'sale',$payload,201,function () use ($request,$pos,$payload) {
+        $response=$idempotency->execute($request,'sale',$payload,201,function () use ($request,$pos,$payload) {
             $id=$pos->sell($request->user()->id,$payload['session_id'],$payload['items'],$payload['received_cents']);
             $sale=DB::table('sales')->where('id',$id)->first();
             return ['sale_id'=>$id,'total_cents'=>(int)$sale->total_cents,'received_cents'=>(int)$sale->received_cents,'change_cents'=>(int)$sale->change_cents];
         });
+        if ($response->headers->get('Idempotent-Replay') === 'false') {
+            try { app(\App\Services\LocalPrintPilot::class)->process((int)$response->getData(true)['sale_id']); }
+            catch (\Throwable $e) { \Illuminate\Support\Facades\Log::error('No se pudo procesar el piloto de impresiÃ³n tras la venta.', ['exception'=>get_class($e)]); }
+        }
+        return $response;
     }
     public function close(Request $request, PosService $pos, PosIdempotency $idempotency, int $session) {
         $data=$request->validate(['counted_cents'=>['required',$this->exactMoney()]]);
