@@ -1602,7 +1602,7 @@ select.mj-input.has-error {
   white-space: nowrap;
 }
 
-.mj-report-filters > .mj-field:has(> input[type='date']) {
+.mj-report-filters > .mj-field:has(> .mj-date) {
   flex: 0 1 150px;
 }
 
@@ -1614,7 +1614,7 @@ select.mj-input.has-error {
 
 @media (max-width: 640px) {
   .mj-report-filters > .mj-field:has(> .mj-select),
-  .mj-report-filters > .mj-field:has(> input[type='date']) {
+  .mj-report-filters > .mj-field:has(> .mj-date) {
     flex: 1 1 calc(50% - 6px);
     min-width: 0 !important;
   }

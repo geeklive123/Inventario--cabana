@@ -3,6 +3,7 @@ import { listAdminUsers, listAuditLogs } from '../api/client';
 import { ApiError } from '../api/errors';
 import { AuditTimeline } from '../components/AuditTimeline';
 import { formatUnits } from '../utils/money';
+import { DateField } from '../components/DateField';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { RefreshIcon, SearchIcon } from '../components/Icons';
 import type { AdminUser, AuditCategory, AuditLogEntry } from '../types/api';
@@ -168,22 +169,28 @@ export function AuditLogScreen({ onOpenProduct }: AuditLogScreenProps) {
           </label>
           <label className="mj-audit-filter">
             <span>Desde</span>
-            <input
-              type="date"
-              className="mj-input"
+            <DateField
+              aria-label="Desde"
+              clearable
+              rangeWith={to}
               value={from}
-              max={to || undefined}
-              onChange={(e) => setFrom(e.target.value)}
+              onChange={(ymd) => {
+                setFrom(ymd);
+                if (ymd && to && ymd > to) setTo(ymd);
+              }}
             />
           </label>
           <label className="mj-audit-filter">
             <span>Hasta</span>
-            <input
-              type="date"
-              className="mj-input"
+            <DateField
+              aria-label="Hasta"
+              clearable
+              rangeWith={from}
               value={to}
-              min={from || undefined}
-              onChange={(e) => setTo(e.target.value)}
+              onChange={(ymd) => {
+                setTo(ymd);
+                if (ymd && from && ymd < from) setFrom(ymd);
+              }}
             />
           </label>
         </form>

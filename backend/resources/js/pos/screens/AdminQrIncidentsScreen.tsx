@@ -9,6 +9,7 @@ import {
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { useAdminBranch } from '../hooks/adminBranch';
+import { DateField } from '../components/DateField';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   BranchIcon,
@@ -850,7 +851,7 @@ export function AdminQrIncidentsScreen({ user, embedded = false }: AdminQrIncide
         <div className="mj-qr-reconcile-row">
           <label className="mj-field">
             <span className="mj-label">Fecha</span>
-            <input className="mj-input" type="date" value={reconcileDate} onChange={(e) => setReconcileDate(e.target.value)} />
+            <DateField aria-label="Fecha" clearable value={reconcileDate} onChange={setReconcileDate} />
           </label>
           <label className="mj-field">
             <span className="mj-label">Motivo</span>

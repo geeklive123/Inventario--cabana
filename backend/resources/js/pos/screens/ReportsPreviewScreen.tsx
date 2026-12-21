@@ -11,6 +11,7 @@ import {
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { useAdminBranch } from '../hooks/adminBranch';
+import { DateField } from '../components/DateField';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { InventoryStockBadge } from '../components/ProductBadges';
 import {
@@ -888,16 +889,17 @@ export function ReportsPreviewScreen({
                     <label className="mj-label" htmlFor="rep-date-from">
                       Desde
                     </label>
-                    <input
+                    <DateField
                       id="rep-date-from"
-                      type="date"
-                      className={`mj-input ${periodError ? 'has-error' : ''}`}
-                      max={dateTo && dateTo < today ? dateTo : today}
-                      aria-invalid={Boolean(periodError)}
+                      max={today}
+                      invalid={Boolean(periodError)}
                       aria-describedby={periodError ? 'rep-period-error' : undefined}
+                      rangeWith={dateTo}
                       value={dateFrom}
-                      onChange={(e) => {
-                        setDateFrom(e.target.value);
+                      onChange={(ymd) => {
+                        setDateFrom(ymd);
+                        // Si las fechas se cruzan, la otra acompaña: nunca queda un período al revés.
+                        if (dateTo && ymd > dateTo) setDateTo(ymd);
                         setPage(1);
                       }}
                     />
@@ -907,17 +909,16 @@ export function ReportsPreviewScreen({
                     <label className="mj-label" htmlFor="rep-date-to">
                       Hasta
                     </label>
-                    <input
+                    <DateField
                       id="rep-date-to"
-                      type="date"
-                      className={`mj-input ${periodError ? 'has-error' : ''}`}
-                      min={dateFrom || undefined}
                       max={today}
-                      aria-invalid={Boolean(periodError)}
+                      invalid={Boolean(periodError)}
                       aria-describedby={periodError ? 'rep-period-error' : undefined}
+                      rangeWith={dateFrom}
                       value={dateTo}
-                      onChange={(e) => {
-                        setDateTo(e.target.value);
+                      onChange={(ymd) => {
+                        setDateTo(ymd);
+                        if (dateFrom && ymd < dateFrom) setDateFrom(ymd);
                         setPage(1);
                       }}
                     />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAdminProduct, getProductBranchStock, getStockCountProgress, saveStockCount } from '../api/client';
 import { ApiError } from '../api/errors';
+import { DateField } from '../components/DateField';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { RefreshIcon } from '../components/Icons';
 import { ProductLookup } from '../components/ProductLookup';
@@ -276,18 +277,15 @@ function BranchStockCount({ branchId, branchName }: { branchId: number; branchNa
             <label className="mj-label" htmlFor="count-since">
               Conteo iniciado el
             </label>
-            <input
+            <DateField
               id="count-since"
-              type="date"
-              className="mj-input"
               value={since}
               max={getBusinessTodayYmd()}
-              onChange={(e) => {
-                if (!e.target.value) return;
-                setSince(e.target.value);
+              onChange={(ymd) => {
+                setSince(ymd);
                 setPage(1);
                 try {
-                  localStorage.setItem(sinceKey(branchId), e.target.value);
+                  localStorage.setItem(sinceKey(branchId), ymd);
                 } catch {
                   // La fecha vale solo para esta visita.
                 }
