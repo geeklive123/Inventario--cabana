@@ -10,6 +10,7 @@ import {
   listBranchRegisters,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { useAdminBranch } from '../hooks/adminBranch';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { InventoryStockBadge } from '../components/ProductBadges';
 import {
@@ -201,6 +202,11 @@ export function ReportsPreviewScreen({
   onNavigate,
 }: ReportsPreviewScreenProps) {
   const isAdmin = user.role === 'admin';
+  // Administración usa la sucursal activa del menú.
+  const branchScope = useAdminBranch();
+  const scopedBranchId = branchScope?.branchId ?? null;
+  const scopedBranchRef = useRef(scopedBranchId);
+  scopedBranchRef.current = scopedBranchId;
 
   const [activeTab, setActiveTab] = useState<ReportTab>(isAdmin ? 'sales' : 'inventory');
 
@@ -273,6 +279,12 @@ export function ReportsPreviewScreen({
 
       if (assigned.length === 0) {
         setSelectedBranchId(null);
+        return;
+      }
+
+      const scoped = scopedBranchRef.current;
+      if (scoped !== null && assigned.some((b) => b.id === scoped)) {
+        setSelectedBranchId(scoped);
         return;
       }
 
@@ -467,6 +479,14 @@ export function ReportsPreviewScreen({
     setPage(1);
   }
 
+  useEffect(() => {
+    if (scopedBranchId === null || loadingBranches) return;
+    if (scopedBranchId !== selectedBranchId && branches.some((b) => b.id === scopedBranchId)) {
+      handleSelectBranch(scopedBranchId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopedBranchId, loadingBranches]);
+
   function handleSelectTab(nextTab: ReportTab) {
     if (!isAdmin && (nextTab === 'sales' || nextTab === 'products' || nextTab === 'cash')) {
       return;
@@ -591,7 +611,7 @@ export function ReportsPreviewScreen({
           {/* SUCURSAL, PERÍODO Y FILAS POR PÁGINA */}
           <div className="mj-card" style={{ marginBottom: 16 }}>
             <div className="mj-toolbar" style={{ marginBottom: 12 }}>
-              <div className="mj-field" style={{ display: branches.length === 1 ? 'none' : undefined, flex: '1 1 210px' }}>
+              <div className="mj-field" style={{ display: branchScope || branches.length === 1 ? 'none' : undefined, flex: '1 1 210px' }}>
                 <label className="mj-label" htmlFor="rep-branch-select">
                   Sucursal autorizada
                 </label>

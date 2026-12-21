@@ -215,6 +215,15 @@ textarea:focus-visible,
   padding-right: 52px;
 }
 
+.mj-login-input .mj-input::placeholder {
+  color: #74838f;
+  opacity: 1;
+}
+
+.mj-login-input .mj-input:focus::placeholder {
+  color: #b3bfca;
+}
+
 .mj-login-input-icon {
   position: absolute;
   left: 14px;
@@ -1507,5 +1516,286 @@ button.mj-workstation-pill.is-link:hover {
 
   .mj-dash-top-units {
     display: none;
+  }
+}
+
+/* ==================== MENÚ MÓVIL: SE ABRE DESDE «MÁS» ==================== */
+.mj-sidebar-close {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .mj-sidebar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .mj-sidebar-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.85);
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+  }
+
+  .mj-sidebar-close:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .mj-sidebar-close:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+  }
+
+  .mj-mobile-topbar {
+    justify-content: flex-start;
+    min-height: 52px;
+  }
+}
+
+/* ==================== SUCURSAL ACTIVA DE ADMINISTRACIÓN ==================== */
+.mj-branch-switcher {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.mj-branch-switcher:not(.is-static):hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.mj-branch-switcher:focus-within {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.mj-branch-switcher-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.mj-branch-switcher-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+
+.mj-branch-switcher-label {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.66);
+}
+
+.mj-branch-switcher-value {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.mj-branch-switcher-chevron {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* El select nativo cubre toda la tarjeta: abre el selector del sistema y es accesible. */
+.mj-branch-switcher-select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.mj-branch-switcher.is-light {
+  border-color: var(--mj-border);
+  background: #f4f7fa;
+  color: var(--cb-ink, #0f2a40);
+}
+
+.mj-branch-switcher.is-light:not(.is-static):hover {
+  background: #eaf2f9;
+  border-color: #b9d3ea;
+}
+
+.mj-branch-switcher.is-light:focus-within {
+  outline-color: var(--cb-primary);
+}
+
+.mj-branch-switcher.is-light .mj-branch-switcher-icon,
+.mj-branch-switcher.is-light .mj-branch-switcher-chevron {
+  color: var(--cb-primary);
+}
+
+.mj-branch-switcher.is-light .mj-branch-switcher-label {
+  color: var(--cb-text-secondary);
+}
+
+.mj-sidebar-footer .mj-branch-switcher {
+  margin: 4px 0 10px;
+}
+
+.mj-branch-rail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 2px 0 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.mj-branch-rail:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* ==================== CUENTA EN MÓVIL ==================== */
+.mj-account {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .mj-account {
+    display: block;
+    position: relative;
+    margin-left: auto;
+  }
+
+  .mj-topbar-status + .mj-account {
+    margin-left: 8px;
+  }
+
+  .mj-account-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 0 1px var(--mj-border);
+    background: var(--cb-brand-blue);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .mj-account-btn[aria-expanded='true'] {
+    box-shadow: 0 0 0 3px rgba(44, 135, 200, 0.3);
+  }
+
+  .mj-account-btn:focus-visible {
+    outline: 2px solid var(--cb-primary);
+    outline-offset: 2px;
+  }
+
+  .mj-account-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+  }
+
+  .mj-account-pop {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 10px);
+    z-index: 61;
+    width: min(320px, calc(100vw - 24px));
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: #ffffff;
+    border: 1px solid var(--mj-border);
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(15, 42, 64, 0.16);
+    animation: mj-account-in 0.16s ease-out;
+  }
+
+  .mj-account-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .mj-account-meta {
+    min-width: 0;
+  }
+
+  .mj-account-name {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--cb-ink, #0f2a40);
+  }
+
+  .mj-account-role {
+    font-size: 12px;
+    color: var(--cb-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mj-account-action {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    border-top: 1px solid var(--mj-border);
+    border-radius: 0 0 8px 8px;
+    background: transparent;
+    color: var(--cb-ink, #0f2a40);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .mj-account-action:hover {
+    background: #f4f7fa;
+  }
+
+  @keyframes mj-account-in {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-account-pop {
+    animation: none;
   }
 }

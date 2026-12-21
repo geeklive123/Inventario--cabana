@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getAdminQrIncidentDetail,
   listAdminQrIncidents,
@@ -6,6 +6,7 @@ import {
   retryAdminQrIncident,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { useAdminBranch } from '../hooks/adminBranch';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   BranchIcon,
@@ -111,6 +112,11 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
   const [loadingBranches, setLoadingBranches] = useState(true);
+  // Administración usa la sucursal activa del menú.
+  const branchScope = useAdminBranch();
+  const scopedBranchId = branchScope?.branchId ?? null;
+  const scopedBranchRef = useRef(scopedBranchId);
+  scopedBranchRef.current = scopedBranchId;
 
   const [incidents, setIncidents] = useState<QrAttemptRecord[]>([]);
   const [page, setPage] = useState(1);
@@ -167,7 +173,9 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
       const assigned = await listAssignedBranches();
       setBranches(assigned);
       if (assigned.length > 0) {
-        const firstId = assigned[0].id;
+        const scoped = scopedBranchRef.current;
+        const firstId =
+          scoped !== null && assigned.some((b) => b.id === scoped) ? scoped : assigned[0].id;
         setSelectedBranchId(firstId);
         await loadIncidentsForBranch(firstId, 1);
       }
@@ -181,6 +189,16 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
       setLoadingBranches(false);
     }
   }, [loadIncidentsForBranch]);
+
+  useEffect(() => {
+    if (scopedBranchId === null || loadingBranches) return;
+    if (scopedBranchId !== selectedBranchId && branches.some((b) => b.id === scopedBranchId)) {
+      setSelectedBranchId(scopedBranchId);
+      setSelectedDetail(null);
+      void loadIncidentsForBranch(scopedBranchId, 1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopedBranchId, loadingBranches]);
 
   useEffect(() => {
     void loadBranches();
@@ -393,7 +411,7 @@ export function AdminQrIncidentsScreen({ user }: AdminQrIncidentsScreenProps) {
         </div>
       ) : (
         <>
-          {branches.length > 1 && (
+          {!branchScope && branches.length > 1 && (
             <div className="mj-branch-tabs" style={{ marginBottom: 14 }}>
               {branches.map((b) => (
                 <button

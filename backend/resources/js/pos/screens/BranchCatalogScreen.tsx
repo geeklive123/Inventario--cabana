@@ -5,6 +5,7 @@ import {
   listBranchCatalogProducts,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { useAdminBranch } from '../hooks/adminBranch';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   BarcodeIcon,
@@ -46,6 +47,11 @@ export function BranchCatalogScreen({
   onOpenProductInventory,
 }: BranchCatalogScreenProps) {
   const isAdmin = user.role === 'admin';
+  // Administración usa la sucursal activa del menú.
+  const branchScope = useAdminBranch();
+  const scopedBranchId = branchScope?.branchId ?? null;
+  const scopedBranchRef = useRef(scopedBranchId);
+  scopedBranchRef.current = scopedBranchId;
 
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(
@@ -118,7 +124,9 @@ export function BranchCatalogScreen({
         return;
       }
 
-      if (assigned.length > 1 && !workstationRef.current) {
+      const scoped = scopedBranchRef.current;
+      const scopedValid = scoped !== null && assigned.some((b) => b.id === scoped);
+      if (assigned.length > 1 && !workstationRef.current && !scopedValid) {
         // Varias sucursales: la persona elige una en las pestañas.
         setSelectedBranchId(null);
         setProducts([]);
@@ -126,8 +134,11 @@ export function BranchCatalogScreen({
       }
 
       const ws = workstationRef.current;
-      const initialBranchId =
-        ws && assigned.some((b) => b.id === ws.branchId) ? ws.branchId : assigned[0].id;
+      const initialBranchId = scopedValid
+        ? (scoped as number)
+        : ws && assigned.some((b) => b.id === ws.branchId)
+          ? ws.branchId
+          : assigned[0].id;
       setSelectedBranchId(initialBranchId);
       await fetchCatalog(initialBranchId, '', 1, 25);
     } catch (err) {
@@ -153,6 +164,14 @@ export function BranchCatalogScreen({
     setPage(1);
     void fetchCatalog(branchId, appliedQuery, 1, perPage);
   }
+
+  useEffect(() => {
+    if (scopedBranchId === null || loadingBranches) return;
+    if (scopedBranchId !== selectedBranchId && branches.some((b) => b.id === scopedBranchId)) {
+      handleSelectBranch(scopedBranchId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopedBranchId, loadingBranches]);
 
   function handleCatalogSearchSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -294,7 +313,7 @@ export function BranchCatalogScreen({
       ) : (
         <>
           {/* SELECTOR DE SUCURSAL */}
-          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales autorizadas" style={{ display: branches.length === 1 ? 'none' : undefined }}>
+          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales autorizadas" style={{ display: branchScope || branches.length === 1 ? 'none' : undefined }}>
             {branches.map((b) => {
               const isSelected = b.id === selectedBranchId;
               return (

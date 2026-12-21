@@ -32,6 +32,7 @@ import { WorkstationScreen } from './screens/WorkstationScreen';
 import type { AppScreen, BranchCatalogProduct, MeResponse, SelectedWorkstation } from './types/api';
 import { isDevelopmentEnvironment, isLocalPosDesignPreviewRequested } from './utils/env';
 import { readPendingSale } from './utils/pendingSale';
+import { AdminBranchProvider } from './hooks/adminBranch';
 import { normalizeScreen } from './utils/screens';
 
 const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
@@ -360,7 +361,7 @@ export function App() {
 
   const isForbiddenScreen = user.role !== 'admin' && ADMIN_ONLY_SCREENS.has(activeScreen);
 
-  return (
+  const shell = (
     <AppShell
       user={user}
       activeScreen={activeScreen}
@@ -489,5 +490,14 @@ export function App() {
         </>
       )}
     </AppShell>
+  );
+
+  // Administración trabaja sobre una sucursal activa elegida en el menú.
+  return user.role === 'admin' ? (
+    <AdminBranchProvider key={user.id} userId={user.id}>
+      {shell}
+    </AdminBranchProvider>
+  ) : (
+    shell
   );
 }

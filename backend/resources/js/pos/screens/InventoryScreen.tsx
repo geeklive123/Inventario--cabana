@@ -13,6 +13,7 @@ import {
   listProductStockModeChanges,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { useAdminBranch } from '../hooks/adminBranch';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   BranchIcon,
@@ -251,6 +252,11 @@ export function InventoryScreen({
   onNavigate,
 }: InventoryScreenProps) {
   const isAdmin = user.role === 'admin';
+  // Administración usa la sucursal activa del menú.
+  const branchScope = useAdminBranch();
+  const scopedBranchId = branchScope?.branchId ?? null;
+  const scopedBranchRef = useRef(scopedBranchId);
+  scopedBranchRef.current = scopedBranchId;
 
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(
@@ -504,7 +510,9 @@ export function InventoryScreen({
         return;
       }
 
-      if (assigned.length > 1 && !initialTarget && !workstationRef.current) {
+      const scoped = scopedBranchRef.current;
+      const scopedValid = scoped !== null && assigned.some((b) => b.id === scoped);
+      if (assigned.length > 1 && !initialTarget && !workstationRef.current && !scopedValid) {
         // Varias sucursales: la persona elige una en las pestañas.
         setSelectedBranchId(null);
         setItems([]);
@@ -516,6 +524,7 @@ export function InventoryScreen({
         (initialTarget && assigned.some((b) => b.id === initialTarget.branchId)
           ? initialTarget.branchId
           : null) ??
+        (scopedValid ? scoped : null) ??
         (ws && assigned.some((b) => b.id === ws.branchId) ? ws.branchId : null) ??
         assigned[0].id;
 
@@ -571,6 +580,14 @@ export function InventoryScreen({
     }
     return signatures;
   }, [movements]);
+
+  useEffect(() => {
+    if (scopedBranchId === null || loadingBranches) return;
+    if (scopedBranchId !== selectedBranchId && branches.some((b) => b.id === scopedBranchId)) {
+      handleSelectBranch(scopedBranchId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopedBranchId, loadingBranches]);
 
   function handleSelectBranch(branchId: number) {
     setSelectedBranchId(branchId);
@@ -974,7 +991,7 @@ export function InventoryScreen({
       ) : (
         <>
           {/* SELECTOR DE SUCURSAL */}
-          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas" style={{ display: branches.length === 1 ? 'none' : undefined }}>
+          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas" style={{ display: branchScope || branches.length === 1 ? 'none' : undefined }}>
             {branches.map((b) => {
               const isSelected = b.id === selectedBranchId;
               return (

@@ -3,17 +3,19 @@ import type { AppScreen, MeResponse, SelectedWorkstation } from '../types/api';
 import { BrandLogo, BrandMark } from './BrandLogo';
 import { confirmNavigation } from '../utils/navigationGuard';
 import { navOwner } from '../utils/screens';
+import { useAdminBranch } from '../hooks/adminBranch';
+import { BranchSwitcher } from './BranchSwitcher';
 import {
   AlertIcon,
   BranchIcon,
   CartIcon,
   CashIcon,
+  CloseIcon,
   ChartBarIcon,
   HomeIcon,
   ImportReviewIcon,
   InventoryIcon,
   LogoutIcon,
-  MenuIcon,
   MoreIcon,
   PackageIcon,
   QrCodeIcon,
@@ -133,6 +135,8 @@ export function AppShell({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarPreference);
   const [railTip, setRailTip] = useState<RailTip | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const branchScope = useAdminBranch();
 
   const isNarrow = useMediaQuery('(max-width: 960px)');
   // En pantallas angostas el menú es un panel deslizable: siempre completo.
@@ -170,6 +174,18 @@ export function AppShell({
         label,
         icon,
       }));
+
+  useEffect(() => {
+    if (!mobileMenuOpen && !accountOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        setAccountOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileMenuOpen, accountOpen]);
 
   function handleSelect(screen: AppScreen) {
     if (screen !== activeScreen && !confirmNavigation()) return;
@@ -266,6 +282,16 @@ export function AppShell({
             <div className="mj-sidebar-brand-wrap">
               <BrandLogo inverted />
             </div>
+          )}
+          {isNarrow && (
+            <button
+              type="button"
+              className="mj-sidebar-close"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Cerrar menú"
+            >
+              <CloseIcon />
+            </button>
           )}
         </div>
 
@@ -369,16 +395,30 @@ export function AppShell({
               <span className="mj-sr-only">{user.name}</span>
             ) : (
               <div className="mj-user-meta">
-                <div className="mj-user-name" title={user.name}>
+                <div className="mj-user-name" title={`${user.name} · ${user.email}`}>
                   {user.name}
                 </div>
                 <div className="mj-user-email" title={user.email}>
-                  {user.email}
+                  {isAdmin ? 'Administrador' : 'Cajera'}
                 </div>
-                <span className="mj-sidebar-role-badge">{isAdmin ? 'Admin' : 'Cajera'}</span>
               </div>
             )}
           </div>
+
+          {isAdmin &&
+            (compact ? (
+              <button
+                type="button"
+                className="mj-branch-rail"
+                onClick={toggleSidebar}
+                data-tip={`Sucursal: ${branchScope?.branch?.name ?? 'sin asignar'}`}
+                aria-label={`Sucursal activa: ${branchScope?.branch?.name ?? 'sin asignar'}. Expandir menú para cambiarla`}
+              >
+                <BranchIcon size={18} />
+              </button>
+            ) : (
+              <BranchSwitcher tone="dark" />
+            ))}
 
           <button
             type="button"
@@ -407,14 +447,6 @@ export function AppShell({
 
       <div className="mj-main-wrapper">
         <header className="mj-mobile-topbar">
-          <button
-            type="button"
-            className="mj-icon-btn"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Abrir menú de navegación"
-          >
-            <MenuIcon />
-          </button>
           <BrandLogo />
           {!isAdmin && (
             <button
@@ -429,6 +461,49 @@ export function AppShell({
               />
             </button>
           )}
+          <div className="mj-account">
+            <button
+              type="button"
+              className={`mj-account-btn ${!isAdmin ? 'is-cashier' : ''}`}
+              onClick={() => setAccountOpen((v) => !v)}
+              aria-expanded={accountOpen}
+              aria-haspopup="dialog"
+              aria-label={`Cuenta de ${user.name}`}
+            >
+              {getInitials(user.name)}
+            </button>
+            {accountOpen && (
+              <>
+                <div className="mj-account-backdrop" onClick={() => setAccountOpen(false)} aria-hidden="true" />
+                <div className="mj-account-pop" role="dialog" aria-label="Tu cuenta">
+                  <div className="mj-account-head">
+                    <div className={`mj-avatar ${!isAdmin ? 'is-cashier' : ''}`} aria-hidden="true">
+                      {getInitials(user.name)}
+                    </div>
+                    <div className="mj-account-meta">
+                      <div className="mj-account-name">{user.name}</div>
+                      <div className="mj-account-role">
+                        {isAdmin ? 'Administrador' : 'Cajera'} · {user.email}
+                      </div>
+                    </div>
+                  </div>
+                  {isAdmin && <BranchSwitcher tone="light" />}
+                  <button
+                    type="button"
+                    className="mj-account-action"
+                    onClick={() => {
+                      setAccountOpen(false);
+                      void handleLogoutClick();
+                    }}
+                    disabled={loggingOut}
+                  >
+                    <LogoutIcon />
+                    <span>{loggingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </header>
 
         <main className="mj-main">{children}</main>
@@ -451,17 +526,20 @@ export function AppShell({
             </button>
           );
         })}
-        {isAdmin && (
-          <button
-            type="button"
-            className="mj-bottom-nav-btn"
-            data-label="Más"
-            aria-label="Abrir menú completo"
-            onClick={() => setMobileMenuOpen(true)}
-          >
-            <MoreIcon />
-          </button>
-        )}
+        <button
+          type="button"
+          className={`mj-bottom-nav-btn ${
+            mobileMenuOpen || !quickItems.some((item) => item.screen === currentNav)
+              ? 'is-active'
+              : ''
+          }`}
+          data-label="Más"
+          aria-label="Abrir menú completo"
+          aria-expanded={mobileMenuOpen}
+          onClick={() => setMobileMenuOpen(true)}
+        >
+          <MoreIcon />
+        </button>
       </nav>
     </div>
   );

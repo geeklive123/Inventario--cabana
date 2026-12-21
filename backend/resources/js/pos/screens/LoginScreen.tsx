@@ -105,6 +105,7 @@ export function LoginScreen({ onLogin, sessionNotice, onClearNotice }: LoginScre
                     inputMode="email"
                     className={`mj-input ${fieldErrors.email ? 'has-error' : ''}`}
                     autoComplete="username"
+                    placeholder="nombre@ejemplo.com"
                     autoCapitalize="none"
                     spellCheck={false}
                     autoFocus
@@ -137,6 +138,7 @@ export function LoginScreen({ onLogin, sessionNotice, onClearNotice }: LoginScre
                     type={showPassword ? 'text' : 'password'}
                     className={`mj-input ${fieldErrors.password ? 'has-error' : ''}`}
                     autoComplete="current-password"
+                    placeholder="Tu contraseña"
                     ref={passwordRef}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}

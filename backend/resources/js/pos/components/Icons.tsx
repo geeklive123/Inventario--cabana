@@ -376,3 +376,11 @@ export function ChevronLeftIcon({ size = 18 }: IconProps) {
     </svg>
   );
 }
+
+export function CloseIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}

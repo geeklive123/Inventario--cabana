@@ -8,6 +8,7 @@ import {
   listBranchRegisters,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { useAdminBranch } from '../hooks/adminBranch';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { ChevronRightIcon, RefreshIcon } from '../components/Icons';
 import type {
@@ -57,6 +58,10 @@ export function DashboardScreen({
   onNavigate,
 }: DashboardScreenProps) {
   const [loading, setLoading] = useState(true);
+  // El panel muestra la sucursal activa del menú.
+  const branchScope = useAdminBranch();
+  const scopeLoading = branchScope?.loading ?? false;
+  const scopedBranchId = branchScope?.branchId ?? null;
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [registers, setRegisters] = useState<RegisterRow[]>([]);
@@ -81,8 +86,11 @@ export function DashboardScreen({
     const isCurrent = () => loadIdRef.current === loadId;
     setLoading(true);
     setErrorMsg(null);
+    if (scopeLoading) return;
     try {
-      const assigned = await listAssignedBranches();
+      const allAssigned = await listAssignedBranches();
+      const assigned =
+        scopedBranchId !== null ? allAssigned.filter((b) => b.id === scopedBranchId) : allAssigned;
       if (!isCurrent()) return;
       setBranches(assigned);
 
@@ -199,7 +207,7 @@ export function DashboardScreen({
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [onSelectWorkstation]);
+  }, [onSelectWorkstation, scopeLoading, scopedBranchId]);
 
   useEffect(() => {
     void loadSummary();

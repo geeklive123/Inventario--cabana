@@ -365,11 +365,14 @@ describe('Sprint 06 — Reportes conectados por sucursal para Administrador (ven
       }),
     );
 
-    // Con varias asignaciones no se elige una sucursal por defecto.
-    const selector = await screen.findByLabelText('Sucursal autorizada');
-    expect(selector).toHaveValue('');
-    expect(reportCalls.filter((u) => u.includes('/reports/sales?'))).toHaveLength(0);
-    fireEvent.change(selector, { target: { value: '1' } });
+    // Administración usa la sucursal activa del menú: con varias asignaciones toma la primera
+    // y Reportes ya no muestra su propio selector.
+    const shellSwitcher = within(
+      screen.getByRole('complementary', { name: 'Navegación principal' }),
+    ).getByLabelText('Sucursal');
+    expect(shellSwitcher).toHaveValue('1');
+    const localSelector = await screen.findByLabelText('Sucursal autorizada');
+    expect(localSelector.closest('.mj-field')).toHaveStyle({ display: 'none' });
 
     // 1) Ventas por fecha, caja y cajera + nota explícita de horario UTC vs Bolivia
     await waitFor(() => {
