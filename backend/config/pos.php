@@ -18,4 +18,7 @@ return [
     // Inicio de sesión.
     'login_failed_per_minute' => 5,
     'login_ip_per_minute' => 60,
+    'login_account_failed_per_hour' => 30,
+    // Escrituras (POST/PUT/DELETE) por usuario y minuto.
+    'writes_per_minute' => (int) env('POS_WRITES_PER_MINUTE', 300),
 ];

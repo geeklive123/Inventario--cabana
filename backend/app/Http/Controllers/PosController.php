@@ -29,6 +29,7 @@ class PosController extends Controller {
         }
         Auth::login($user);
         $request->session()->regenerate();
+        \Illuminate\Support\Facades\Cache::put(\App\Providers\AppServiceProvider::knownLoginKey($request),true,now()->addDays(30));
         \App\Services\AuditLog::record('auth.login',['type'=>'user','id'=>(int)$user->id,'label'=>$user->name]);
         return response()->json(['user'=>['id'=>$request->user()->id,'name'=>$request->user()->name,'role'=>$request->user()->role]]);
     }

@@ -19,6 +19,10 @@ class SecurityHeaders {
         if (!$headers->has('Content-Security-Policy') && !is_file(public_path('hot'))) {
             $headers->set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
         }
+        // Datos del negocio: que no queden en el disco de una computadora compartida ni en un proxy.
+        if ($request->is('api/*')) $headers->set('Cache-Control','no-store, private');
+        $headers->remove('X-Powered-By');
+        if (!headers_sent()) header_remove('X-Powered-By');
         if ($request->isSecure()) $headers->set('Strict-Transport-Security','max-age=31536000');
         return $response;
     }

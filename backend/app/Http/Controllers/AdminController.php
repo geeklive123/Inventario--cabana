@@ -25,7 +25,17 @@ class AdminController extends Controller {
         return ['required','string','min:12',function ($attribute,$value,$fail) {
             if (is_string($value) && (strlen($value)>72 || str_contains($value,"\0"))) $fail('La contraseña admite como máximo 72 bytes y no admite caracteres nulos.');
             elseif (is_string($value) && trim($value) === '') $fail('La contraseña no puede contener solo espacios.');
+            elseif (is_string($value) && self::weakPassword($value)) $fail('Esa contraseña es demasiado fácil de adivinar. Usa otra, por ejemplo cuatro palabras al azar.');
         }];
+    }
+    /** Contraseña de demostración publicada en el repositorio, repeticiones y secuencias conocidas. */
+    public const PUBLIC_DEMO_PASSWORD='DemoLocal2026!';
+    private static function weakPassword(string $value): bool {
+        $lower=mb_strtolower($value,'UTF-8');
+        if ($lower === mb_strtolower(self::PUBLIC_DEMO_PASSWORD,'UTF-8') || ctype_digit($lower) || count(array_unique(mb_str_split($lower))) < 5) return true;
+        foreach (['password','contraseña','contrasena','123456','qwerty','importadoracabana'] as $common)
+            if (mb_strlen(str_replace($common,'',$lower)) < 6 && str_contains($lower,$common)) return true;
+        return false;
     }
     private function emailRules(?int $ignore=null, ?string $current=null): array {
         return ['required','string','email','max:255',TextInput::plain(),
@@ -50,7 +60,8 @@ class AdminController extends Controller {
     /** La cuenta con acceso a la configuración bancaria solo la toca ella misma u otra cuenta bancaria. */
     private function protectBankAdmin(Request $request, int $user): void {
         if ((int)$request->user()->id === $user) return;
-        $flag=(bool)DB::table('users')->where('id',$user)->value('can_manage_bank_settings');
+        // Con el modelo, si falta la columna (migración bancaria pendiente) el permiso es «no»; SQLite por SQL devolvería el nombre como texto.
+        $flag=(bool)\App\Models\User::find($user)?->can_manage_bank_settings;
         abort_if($flag && !$request->user()->can_manage_bank_settings,403,'Solo un administrador bancario puede modificar esta cuenta.');
     }
     public function updateUser(Request $request, int $user) {
@@ -64,7 +75,8 @@ class AdminController extends Controller {
         }
         $data=$request->validate(['name'=>$this->nameRules(),'email'=>$this->emailRules($user,$current),
             'role'=>'required|in:admin,cashier','active'=>'required|boolean','password'=>'prohibited']);
-        DB::transaction(function () use ($request,$user,$data) {
+        $drop=false;
+        DB::transaction(function () use ($request,$user,$data,&$drop) {
             $admins=DB::table('users')->where('role','admin')->where('active',true)->orderBy('id')->lockForUpdate()->get();
             $target=DB::table('users')->where('id',$user)->lockForUpdate()->first();
             abort_unless($target,404);
@@ -76,6 +88,7 @@ class AdminController extends Controller {
                 throw ValidationException::withMessages(['user'=>'No se puede desactivar ni cambiar el rol con una caja abierta.']);
             $update=['name'=>TextInput::trim($data['name']),'email'=>$data['email'],'role'=>$data['role'],'active'=>$data['active'],'updated_at'=>now()];
             DB::table('users')->where('id',$user)->update($update);
+            $drop=!$data['active'] || $data['role'] !== $target->role;
             $changes=AuditLog::diff(['name'=>$target->name,'email'=>$target->email,'role'=>$target->role,'active'=>(bool)$target->active],
                 ['name'=>$update['name'],'email'=>$update['email'],'role'=>$update['role'],'active'=>(bool)$update['active']],['name','email','role','active']);
             if ($changes !== []) {
@@ -84,6 +97,8 @@ class AdminController extends Controller {
                     ['type'=>'user','id'=>$user,'label'=>$update['name']],$changes);
             }
         },3);
+        // Al desactivar o cambiar el rol se cierran sus sesiones: no reviven si la cuenta se reactiva.
+        if ($drop) $this->dropSessions($user);
         return response()->json($this->userData($user));
     }
     public function assignBranches(Request $request, int $user) {

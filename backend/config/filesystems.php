@@ -33,7 +33,8 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // Sin ruta pública /storage: nada del disco privado se entrega por URL.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

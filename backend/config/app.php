@@ -54,6 +54,9 @@ return [
 
     'url' => env('APP_URL', 'http://localhost'),
 
+    // IP de los proxies propios separadas por coma (Nginx, balanceador). Vacío: no se confía en cabeceras X-Forwarded-*.
+    'trusted_proxies' => env('TRUSTED_PROXIES', ''),
+
     /*
     |--------------------------------------------------------------------------
     | Application Timezone
