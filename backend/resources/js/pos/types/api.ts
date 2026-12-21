@@ -597,6 +597,8 @@ export interface BranchSalesReportRow {
   cashier_name: string;
   sales_count: number;
   discount_cents?: number;
+  cash_cents?: number;
+  qr_cents?: number;
   total_cents: number;
 }
 
@@ -636,7 +638,7 @@ export interface BranchProductsReportResponse {
   details: PaginatedResponse<BranchProductsReportRow>;
 }
 
-export type CashReportEventType = 'opening' | 'cash_sale' | 'in' | 'out' | 'closing';
+export type CashReportEventType = 'opening' | 'cash_sale' | 'qr_sale' | 'in' | 'out' | 'closing';
 
 export interface CashReportBucketSummary {
   count: number;
@@ -675,6 +677,7 @@ export interface BranchCashReportResponse {
   summary: {
     opening: CashReportBucketSummary;
     cash_sale: CashReportBucketSummary;
+    qr_sale?: CashReportBucketSummary;
     in: CashReportBucketSummary;
     out: CashReportBucketSummary;
     closing: CashReportClosingSummary;
@@ -740,11 +743,15 @@ export interface QrAttemptSnapshotLine {
 export interface CreateQrAttemptPayload {
   session_id: number;
   items: PosCartLineInput[];
+  cash_amount_cents?: number;
 }
 
 export interface CreateQrAttemptResponse {
   id: string;
   status: QrAttemptStatus;
+  payment_mode?: 'qr' | 'mixed';
+  sale_total_cents?: number;
+  cash_amount_cents?: number;
   total_cents: number;
   currency: string;
 }
@@ -791,6 +798,9 @@ export interface QrAttemptRecord {
   commercial_reference?: string | null;
   bank_qr_id?: string | null;
   status: QrAttemptStatus;
+  payment_mode?: 'qr' | 'mixed';
+  sale_total_cents?: number;
+  cash_amount_cents?: number;
   total_cents: number;
   currency: string;
   issue_code: string | null;

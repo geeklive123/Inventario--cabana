@@ -20,8 +20,8 @@ class QrAttemptService {
 
     public function __construct(private readonly PosService $pos) {}
 
-    public function create(int $user, int $session, array $items, string $key): QrPaymentAttempt {
-        return DB::transaction(function () use ($user,$session,$items,$key) {
+    public function create(int $user, int $session, array $items, string $key, int $cashAmountCents=0): QrPaymentAttempt {
+        return DB::transaction(function () use ($user,$session,$items,$key,$cashAmountCents) {
             abort_unless(DB::table('users')->where('id',$user)->where('active',true)->exists(),403);
             $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) abort(403);
@@ -29,7 +29,23 @@ class QrAttemptService {
             abort_unless($register && DB::table('branch_user')->where('user_id',$user)->where('branch_id',$register->branch_id)->exists(),403);
             if (QrPaymentAttempt::where('active_session_id',$session)->exists()) abort(409,'Ya existe un intento QR sin resolver en esta caja.');
             $quote=$this->pos->quote((int)$register->branch_id,$items,true);
-            if ($quote['total_cents'] < 1) throw ValidationException::withMessages(['items'=>'El total QR debe ser positivo.']);
+            $saleTotalCents=(int)$quote['total_cents'];
+            if ($saleTotalCents < 1) throw ValidationException::withMessages(['items'=>'El total QR debe ser positivo.']);
+            if ($cashAmountCents < 0) throw ValidationException::withMessages(['cash_amount_cents'=>'El monto en efectivo no puede ser negativo.']);
+            if ($cashAmountCents > 0) {
+                if ($cashAmountCents >= $saleTotalCents) {
+                    throw ValidationException::withMessages(['cash_amount_cents'=>'El efectivo asignado cubre el total de la venta; utiliza el cobro directo en efectivo.']);
+                }
+                $totals=$this->pos->totals($s);
+                if ($cashAmountCents > PosService::MAX_CENTS-$totals['expected_cash_cents'] || $cashAmountCents > 9007199254740991-$totals['cash_sales_cents']) {
+                    throw ValidationException::withMessages(['cash_amount_cents'=>'Total de efectivo de caja excedido.']);
+                }
+                $paymentMode='mixed';
+                $qrBalanceCents=$saleTotalCents-$cashAmountCents;
+            } else {
+                $paymentMode='qr';
+                $qrBalanceCents=$saleTotalCents;
+            }
             foreach ($quote['lines'] as $line) {
                 $stock=DB::table('stocks')->where('branch_id',$register->branch_id)->where('product_id',$line['product_id'])->lockForUpdate()->first();
                 if (!$stock || !in_array($stock->mode,['controlled','unlimited'],true) || ($stock->mode === 'controlled' && (int)$stock->units < $line['units']))
@@ -39,15 +55,26 @@ class QrAttemptService {
                 if ((int)($line['discount_cents'] ?? 0) > 0) $line['discount_user_id']=$user;
                 return $line;
             },$quote['lines']);
+            $payloadForHash=$cashAmountCents > 0
+                ? ['session_id'=>$session,'items'=>$items,'cash_amount_cents'=>$cashAmountCents]
+                : ['session_id'=>$session,'items'=>$items];
             // Referencia numérica de 16 dígitos, siguiendo el formato observado en el POS de referencia.
             $reference=now()->format('ymdHis').str_pad((string)random_int(0,9999),4,'0',STR_PAD_LEFT);
             $attempt=QrPaymentAttempt::create([
                 'public_id'=>(string)Str::uuid(),'register_session_id'=>$session,'active_session_id'=>$session,
                 'register_id'=>$register->id,'branch_id'=>$register->branch_id,'user_id'=>$user,
-                'request_key'=>hash('sha256',$key),'payload_hash'=>hash('sha256',json_encode(['session_id'=>$session,'items'=>$items],JSON_THROW_ON_ERROR)),
-                'cart_snapshot'=>['items'=>$items,'lines'=>$snapshotLines,'subtotal_before_discount_cents'=>$quote['subtotal_before_discount_cents'] ?? $quote['total_cents'],'discount_cents'=>$quote['discount_cents'] ?? 0],
-                'payment_mode'=>'qr','sale_total_cents'=>$quote['total_cents'],'cash_amount_cents'=>0,
-                'total_cents'=>$quote['total_cents'],'currency'=>'BOB',
+                'request_key'=>hash('sha256',$key),'payload_hash'=>hash('sha256',json_encode($payloadForHash,JSON_THROW_ON_ERROR)),
+                'cart_snapshot'=>[
+                    'items'=>$items,'lines'=>$snapshotLines,
+                    'subtotal_before_discount_cents'=>$quote['subtotal_before_discount_cents'] ?? $saleTotalCents,
+                    'discount_cents'=>$quote['discount_cents'] ?? 0,
+                    'payment_mode'=>$paymentMode,
+                    'sale_total_cents'=>$saleTotalCents,
+                    'cash_amount_cents'=>$cashAmountCents,
+                    'qr_amount_cents'=>$qrBalanceCents,
+                ],
+                'payment_mode'=>$paymentMode,'sale_total_cents'=>$saleTotalCents,'cash_amount_cents'=>$cashAmountCents,
+                'total_cents'=>$qrBalanceCents,'currency'=>'BOB',
                 'commercial_reference'=>$reference,'status'=>'prepared','send_phase'=>'prepared',
             ]);
             QrAttemptEvent::create(['qr_payment_attempt_id'=>$attempt->id,'user_id'=>$user,'event'=>'created','from_status'=>null,'to_status'=>'prepared','created_at'=>now()]);
@@ -97,11 +124,14 @@ class QrAttemptService {
             'payment_time'=>$payer['payment_time'] ?? null,
             'transaction_id'=>is_string($txId) && $txId!=='' ? $txId : null,
         ] : null;
-        return $attempt->toArray()+[
+        return array_replace($attempt->toArray(),[
+            'payment_mode'=>$attempt->payment_mode ?? 'qr',
+            'sale_total_cents'=>(int)($attempt->sale_total_cents ?? $attempt->total_cents),
+            'cash_amount_cents'=>(int)($attempt->cash_amount_cents ?? 0),
             'bank_payment_confirmed'=>(bool)($e['confirmed'] ?? false),
             'bank_reported_paid'=>(bool)($e['bank_reported_paid'] ?? false),
             'payer_info'=>$payerInfo,
-        ];
+        ]);
     }
 
     public function listForUser(int $user,int $session) {

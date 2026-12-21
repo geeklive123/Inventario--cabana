@@ -112,13 +112,27 @@ class PosService {
     }
     /** El llamador mantiene la transacción y bloquea sesión y productos. */
     public function recordSale(int $user,int $session,int $branch,array $lines,int $total,string $method,?int $received=null,?int $attemptId=null): int {
-            if (DB::transactionLevel()===0 || !in_array($method,['cash','qr'],true) || ($method==='cash' && $received===null) || ($method==='qr' && (!$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrActive())))) $this->fail('Operación de venta inválida.');
-            if ($method==='qr') {
+            if (DB::transactionLevel()===0
+                || !in_array($method,['cash','qr','mixed'],true)
+                || ($method==='cash' && ($received===null || $attemptId!==null))
+                || ($method==='qr' && ($received!==null || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrActive())))
+                || ($method==='mixed' && ($received===null || $received<1 || $received>=$total || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrActive())))) {
+                $this->fail('Operación de venta inválida.');
+            }
+            if (in_array($method,['qr','mixed'],true)) {
                 $attempt=\App\Models\QrPaymentAttempt::whereKey($attemptId)->lockForUpdate()->first();
                 $e=$attempt?->bank_evidence ?? [];
+                $attemptMode=$attempt->payment_mode ?? 'qr';
+                $attemptCash=(int)($attempt->cash_amount_cents ?? 0);
+                $attemptQr=(int)($attempt->total_cents ?? 0);
+                $attemptSaleTotal=$attempt && $attempt->sale_total_cents !== null ? (int)$attempt->sale_total_cents : ($attemptCash+$attemptQr);
                 if (!$attempt || $attempt->status!=='review' || !in_array($attempt->issue_code,['payment_verified_simulated','sale_finalize_failed'],true)
                     || (int)$attempt->register_session_id!==$session || (int)$attempt->user_id!==$user || (int)$attempt->branch_id!==$branch
-                    || (int)$attempt->total_cents!==$total || ($e['confirmed'] ?? false)!==true || ($e['reference_verified'] ?? false)!==true)
+                    || $attemptMode!==$method || $attemptSaleTotal!==$total
+                    || ($method==='qr' && $attemptCash!==0)
+                    || ($method==='mixed' && ($attemptCash!==$received || $attemptQr!==$total-$received))
+                    || ($e['confirmed'] ?? false)!==true || ($e['reference_verified'] ?? false)!==true
+                    || ($e['amount_cents'] ?? null)!==$attemptQr)
                     $this->fail('Pago QR no verificado.');
             }
             $movements=[];
@@ -147,25 +161,27 @@ class PosService {
                 // La actualización condicional impide vender existencias ya consumidas.
                 $stock=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$line['product_id'])->lockForUpdate()->first();
                 if (!$stock) $this->fail(self::label($line['name']).' (SKU '.self::label($line['sku']).') no está configurado en esta sucursal.');
-                if ($method==='qr' && $stock->mode !== $line['stock_mode']) $this->fail('La modalidad de inventario cambió.');
+                if (in_array($method,['qr','mixed'],true) && $stock->mode !== $line['stock_mode']) $this->fail('La modalidad de inventario cambió.');
                 if ($stock->mode === 'controlled') {
                     $changed=DB::table('stocks')->where('branch_id',$branch)->where('product_id',$line['product_id'])->where('mode','controlled')->where('units','>=',$line['units'])->decrement('units',$line['units']);
                     if (!$changed) $this->fail('Stock insuficiente para '.self::label($line['name']).' (SKU '.self::label($line['sku']).'): disponible '.(int)$stock->units.', solicitado '.(int)$line['units'].' unidades.');
                 } elseif ($stock->mode !== 'unlimited') $this->fail('Modalidad de inventario inválida.');
                 $before=$stock->mode === 'controlled' ? (int)$stock->units : null;
+                $movementReason=match($method) { 'cash'=>'Venta en efectivo', 'mixed'=>'Venta mixta (Efectivo + QR)', default=>'Venta QR' };
                 $movements[]=['branch_id'=>$branch,'product_id'=>$line['product_id'],'user_id'=>$user,'type'=>'sale',
-                    'reason'=>$method==='cash' ? 'Venta en efectivo' : 'Venta QR','mode_before'=>$stock->mode,'mode_after'=>$stock->mode,
+                    'reason'=>$movementReason,'mode_before'=>$stock->mode,'mode_after'=>$stock->mode,
                     'units_before'=>$before,'units_after'=>$before === null ? null : $before-$line['units'],
                     'delta_units'=>$before === null ? null : -$line['units'],'quantity_units'=>$line['units'],'created_at'=>now()];
             }
             if ($sumLines !== $total) $this->fail('El total de líneas no coincide con el total de la venta.');
-            $cashAmountCents=$method==='cash' ? $total : 0;
-            $qrAmountCents=$method==='qr' ? $total : 0;
+            $cashAmountCents=match($method) { 'cash'=>$total, 'mixed'=>(int)$received, default=>0 };
+            $qrAmountCents=match($method) { 'qr'=>$total, 'mixed'=>$total-(int)$received, default=>0 };
+            $changeCents=$method==='cash' ? ((int)$received-$total) : ($method==='mixed' ? 0 : null);
             $sale=DB::table('sales')->insertGetId([
                 'register_session_id'=>$session,'subtotal_before_discount_cents'=>$subtotalBeforeDiscount,
                 'discount_cents'=>$saleDiscountCents,'discount_user_id'=>$saleDiscountUserId,
                 'total_cents'=>$total,'cash_amount_cents'=>$cashAmountCents,'qr_amount_cents'=>$qrAmountCents,
-                'received_cents'=>$received,'change_cents'=>$received===null ? null : $received-$total,
+                'received_cents'=>$received,'change_cents'=>$changeCents,
                 'payment_method'=>$method,'qr_payment_attempt_id'=>$attemptId,'created_at'=>now(),'updated_at'=>now(),
             ]);
             foreach ($lines as $line) {
@@ -184,7 +200,7 @@ class PosService {
             }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }
             app(LocalPrintPilot::class)->enqueue((int)$sale);
-            if ($method==='qr') DB::afterCommit(function () use ($sale) {
+            if (in_array($method,['qr','mixed'],true)) DB::afterCommit(function () use ($sale) {
                 try { app(LocalPrintPilot::class)->process((int)$sale); } catch (\Throwable) { /* La venta ya está confirmada. */ }
             });
             return $sale;
@@ -207,8 +223,12 @@ class PosService {
         return (int)$value;
     }
     public function totals(object $s): array {
-        $cash=$this->amount(DB::table('sales')->where('register_session_id',$s->id)->where('payment_method','cash')->sum('total_cents'));
-        $qr=$this->amount(DB::table('sales')->where('register_session_id',$s->id)->where('payment_method','qr')->sum('total_cents'));
+        $agg=DB::table('sales')->where('register_session_id',$s->id)->selectRaw(
+            "COALESCE(SUM(CASE WHEN payment_method='cash' THEN total_cents WHEN payment_method='mixed' THEN COALESCE(cash_amount_cents,0) ELSE 0 END),0) AS cash_cents, ".
+            "COALESCE(SUM(CASE WHEN payment_method='qr' THEN total_cents WHEN payment_method='mixed' THEN COALESCE(qr_amount_cents,0) ELSE 0 END),0) AS qr_cents"
+        )->first();
+        $cash=$this->amount($agg->cash_cents ?? 0);
+        $qr=$this->amount($agg->qr_cents ?? 0);
         $in=$this->amount(DB::table('cash_movements')->where('register_session_id',$s->id)->where('type','in')->sum('amount_cents'));
         $out=$this->amount(DB::table('cash_movements')->where('register_session_id',$s->id)->where('type','out')->sum('amount_cents'));
         $opening=$this->amount($s->opening_cents);

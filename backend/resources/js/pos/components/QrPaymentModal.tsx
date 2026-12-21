@@ -14,6 +14,9 @@ export interface QrPaymentModalProps {
   open: boolean;
   publicId: string;
   status: QrAttemptStatus;
+  paymentMode?: 'qr' | 'mixed';
+  saleTotalCents?: number;
+  cashAmountCents?: number;
   totalCents: number;
   currency?: string;
   cashierName: string;
@@ -65,6 +68,9 @@ export function QrPaymentModal(props: QrPaymentModalProps) {
 function QrPaymentDialog({
   publicId,
   status,
+  paymentMode = 'qr',
+  saleTotalCents,
+  cashAmountCents = 0,
   totalCents,
   cashierName,
   registerLabel,
@@ -96,6 +102,10 @@ function QrPaymentDialog({
   const isCancelled = status === 'cancelled';
   const isReview = status === 'review';
   const isUnknown = status === 'unknown';
+  const isMixed = paymentMode === 'mixed' && cashAmountCents > 0;
+  const effectiveSaleTotalCents = isMixed
+    ? (saleTotalCents ?? totalCents + cashAmountCents)
+    : totalCents;
   const showQrFrame =
     status === 'pending' || status === 'generating' || (isExpired && status !== 'review');
   // Esc minimiza (el intento sigue bloqueado); nunca cancela ni descarta el cobro.
@@ -126,7 +136,7 @@ function QrPaymentDialog({
             </span>
             <div>
               <h2 className="mj-modal-title" style={{ fontSize: 18.5 }}>
-                Cobro con código QR
+                {isMixed ? 'Pago mixto · Saldo con código QR' : 'Cobro con código QR'}
               </h2>
               <div style={{ fontSize: 12, color: 'var(--cb-text-secondary)' }}>
                 {cashierName} · {registerLabel}
@@ -156,13 +166,23 @@ function QrPaymentDialog({
         {/* VISOR OSCURO #263746 CON TOTAL A COBRAR GRANDE E IMPORTE BLOQUEADO */}
         <div className="mj-pos-total-box mj-qr-total-visor">
           <div className="mj-pos-total-head">
-            <span className="mj-pos-total-label">Total a cobrar por QR</span>
+            <span className="mj-pos-total-label">
+              {isMixed ? 'Saldo a cobrar por QR' : 'Total a cobrar por QR'}
+            </span>
             <span className="mj-qr-lock-pill">
               <LockIcon size={13} />
               <span>Importe bloqueado · {linesSummary}</span>
             </span>
           </div>
           <div className="mj-pos-total-amount">{formatCentsToBolivianos(totalCents)}</div>
+          {isMixed && (
+            <div className="cb-pos-discount-summary">
+              <span>Total de la venta: {formatCentsToBolivianos(effectiveSaleTotalCents)}</span>
+              <span className="cb-pos-discount-saving">
+                Efectivo recibido: {formatCentsToBolivianos(cashAmountCents)}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* 1) ESTADO COMPLETADO DEFINITIVO (SOLO CON CONFIRMACIÓN DEL BACKEND Y SALE_ID) */}
@@ -171,10 +191,27 @@ function QrPaymentDialog({
             <div className="mj-qr-state-head">
               <CheckCircleIcon size={26} />
               <div>
-                <h3>¡Pago QR confirmado! Venta #{saleId} registrada</h3>
+                <h3>
+                  {isMixed
+                    ? `¡Pago mixto confirmado! Venta #${saleId} registrada`
+                    : `¡Pago QR confirmado! Venta #${saleId} registrada`}
+                </h3>
                 <p>
-                  El servidor verificó el pago bancario y registró la venta por{' '}
-                  <strong>{formatCentsToBolivianos(totalCents)}</strong>. Enviando comprobante y cerrando automáticamente...
+                  {isMixed ? (
+                    <>
+                      El servidor verificó el saldo QR por{' '}
+                      <strong>{formatCentsToBolivianos(totalCents)}</strong> más el efectivo por{' '}
+                      <strong>{formatCentsToBolivianos(cashAmountCents)}</strong> (Total{' '}
+                      <strong>{formatCentsToBolivianos(effectiveSaleTotalCents)}</strong>). Ingresa
+                      el efectivo recibido a la gaveta. Enviando comprobante y cerrando...
+                    </>
+                  ) : (
+                    <>
+                      El servidor verificó el pago bancario y registró la venta por{' '}
+                      <strong>{formatCentsToBolivianos(totalCents)}</strong>. Enviando comprobante y
+                      cerrando automáticamente...
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -199,15 +236,29 @@ function QrPaymentDialog({
             </div>
           </div>
         ) : isCancelled ? (
-          /* 2) ESTADO CANCELADO ANTES DE EMITIR */
+          /* 2) ESTADO CANCELADO ANTES O DESPUÉS DE EMITIR */
           <div className="mj-qr-state-card is-neutral" role="status">
             <div className="mj-qr-state-head">
               <AlertIcon size={22} />
               <div>
                 <h3>Intento QR cancelado</h3>
                 <p>
-                  El servidor confirmó la cancelación del intento. Puedes volver
-                  al carrito con seguridad.
+                  {isMixed ? (
+                    <>
+                      El servidor confirmó la cancelación del saldo QR y no se registró ninguna
+                      venta.{' '}
+                      <strong>
+                        Devuelve al cliente el efectivo en custodia (
+                        {formatCentsToBolivianos(cashAmountCents)})
+                      </strong>{' '}
+                      o vuelve al carrito para cambiar el método de pago.
+                    </>
+                  ) : (
+                    <>
+                      El servidor confirmó la cancelación del intento. Puedes volver al carrito con
+                      seguridad.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -260,8 +311,12 @@ function QrPaymentDialog({
               <span>
                 <strong>Importante:</strong> Esta operación aún{' '}
                 <strong>no es una venta finalizada</strong>. No entregues comprobante de venta ni
-                cobres nuevamente en efectivo o QR. Solicita a Administración resolver el intento{' '}
-                <code>{publicId}</code> en <strong>Incidencias QR</strong>.
+                cobres nuevamente en efectivo o QR.
+                {isMixed
+                  ? ` Conserva aparte el efectivo en custodia (${formatCentsToBolivianos(cashAmountCents)}) sin mezclarlo en gaveta ni devolverlo hasta conciliar.`
+                  : ''}{' '}
+                Solicita a Administración resolver el intento <code>{publicId}</code> en{' '}
+                <strong>Incidencias QR</strong>.
               </span>
             </div>
 
@@ -450,8 +505,18 @@ function QrPaymentDialog({
                   <div className="mj-qr-rule-note">
                     <ShieldIcon size={16} />
                     <span>
-                      Seguridad Cabana: la cajera no confirma pagos manualmente y el importe de un
-                      QR emitido no puede modificarse.
+                      {isMixed ? (
+                        <>
+                          Custodia de efectivo ({formatCentsToBolivianos(cashAmountCents)}):
+                          consérvalo separado sin mezclarlo en gaveta hasta que se confirme este QR
+                          por {formatCentsToBolivianos(totalCents)}.
+                        </>
+                      ) : (
+                        <>
+                          Seguridad Cabana: la cajera no confirma pagos manualmente y el importe de
+                          un QR emitido no puede modificarse.
+                        </>
+                      )}
                     </span>
                   </div>
                 </div>

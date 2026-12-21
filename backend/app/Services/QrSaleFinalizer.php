@@ -55,9 +55,24 @@ class QrSaleFinalizer {
                     $product=DB::table('products')->where('id',$line['product_id'])->lockForUpdate()->first();
                     if (!$product || !$product->active || $product->sku!==$line['sku']) throw ValidationException::withMessages(['qr'=>'Producto no disponible.']);
                 }
-                if ($sum!==(int)$a->total_cents) throw ValidationException::withMessages(['qr'=>'El total guardado no coincide.']);
-                if ($sum>9007199254740991-$this->pos->totals($session)['qr_sales_cents']) throw ValidationException::withMessages(['qr'=>'Total QR de caja excedido.']);
-                $sale=$this->pos->recordSale((int)$a->user_id,(int)$a->register_session_id,(int)$a->branch_id,$lines,$sum,'qr',null,$a->id);
+                $paymentMode=$a->payment_mode ?? 'qr';
+                if (!in_array($paymentMode,['qr','mixed'],true)) throw ValidationException::withMessages(['qr'=>'Modalidad de pago inválida.']);
+                $cashAmount=(int)($a->cash_amount_cents ?? 0);
+                $qrAmount=(int)$a->total_cents;
+                $expectedSaleTotal=$a->sale_total_cents !== null ? (int)$a->sale_total_cents : ($cashAmount+$qrAmount);
+                if ($paymentMode==='qr' && ($cashAmount!==0 || $expectedSaleTotal!==$qrAmount)) {
+                    throw ValidationException::withMessages(['qr'=>'Importes QR inconsistentes.']);
+                }
+                if ($paymentMode==='mixed' && ($cashAmount<1 || $qrAmount<1 || $expectedSaleTotal!==$cashAmount+$qrAmount)) {
+                    throw ValidationException::withMessages(['qr'=>'Importes de pago mixto inconsistentes.']);
+                }
+                if ($sum!==$expectedSaleTotal) throw ValidationException::withMessages(['qr'=>'El total guardado no coincide.']);
+                $sessionTotals=$this->pos->totals($session);
+                if ($qrAmount>9007199254740991-$sessionTotals['qr_sales_cents']) throw ValidationException::withMessages(['qr'=>'Total QR de caja excedido.']);
+                if ($cashAmount>0 && ($cashAmount>PosService::MAX_CENTS-$sessionTotals['expected_cash_cents'] || $cashAmount>9007199254740991-$sessionTotals['cash_sales_cents'])) {
+                    throw ValidationException::withMessages(['qr'=>'Total de efectivo de caja excedido.']);
+                }
+                $sale=$this->pos->recordSale((int)$a->user_id,(int)$a->register_session_id,(int)$a->branch_id,$lines,$sum,$paymentMode,$paymentMode==='mixed' ? $cashAmount : null,$a->id);
                 $a->status='completed'; $a->issue_code=null; $a->active_session_id=null; $a->save();
                 QrAttemptEvent::create(['qr_payment_attempt_id'=>$a->id,'user_id'=>$actorId,'event'=>'sale_completed','from_status'=>'review','to_status'=>'completed','reason'=>null,'created_at'=>now()]);
                 return $a->refresh();

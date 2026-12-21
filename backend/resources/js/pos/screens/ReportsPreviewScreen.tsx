@@ -80,6 +80,7 @@ interface ReportsPreviewScreenProps {
 const CASH_EVENT_LABELS: Record<CashReportEventType, string> = {
   opening: 'Apertura de caja',
   cash_sale: 'Venta en efectivo',
+  qr_sale: 'Venta por QR',
   in: 'Ingreso de efectivo',
   out: 'Egreso de efectivo',
   closing: 'Cierre de caja',
@@ -106,6 +107,7 @@ const MOVEMENT_BADGE: Record<InventoryMovementType, string> = {
 const CASH_EVENT_BADGE: Record<CashReportEventType, string> = {
   opening: 'mj-badge-info',
   cash_sale: 'mj-badge-success',
+  qr_sale: 'mj-badge-info',
   in: 'mj-badge-success',
   out: 'mj-badge-warning',
   closing: 'mj-badge-neutral',
@@ -847,6 +849,7 @@ export function ReportsPreviewScreen({
                         <option value="">Todos los eventos</option>
                         <option value="opening">Aperturas</option>
                         <option value="cash_sale">Ventas en efectivo</option>
+                        <option value="qr_sale">Ventas por QR</option>
                         <option value="in">Ingresos</option>
                         <option value="out">Egresos</option>
                         <option value="closing">Cierres</option>
@@ -1016,6 +1019,34 @@ export function ReportsPreviewScreen({
                           <CashIcon />
                         </div>
                       </div>
+
+                      {typeof salesReport.summary.cash_cents === 'number' && (
+                        <div className="mj-stat-card">
+                          <div>
+                            <div className="mj-stat-label">Recaudado en efectivo</div>
+                            <div className="mj-stat-value" style={{ fontSize: 23 }}>
+                              {formatCentsToBolivianos(salesReport.summary.cash_cents)}
+                            </div>
+                            <div className="mj-stat-note">
+                              Incluye porción efectivo de pagos mixtos
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {typeof salesReport.summary.qr_cents === 'number' && (
+                        <div className="mj-stat-card">
+                          <div>
+                            <div className="mj-stat-label">Recaudado por QR</div>
+                            <div className="mj-stat-value" style={{ fontSize: 23 }}>
+                              {formatCentsToBolivianos(salesReport.summary.qr_cents)}
+                            </div>
+                            <div className="mj-stat-note">
+                              Incluye saldo QR de pagos mixtos
+                            </div>
+                          </div>
+                        </div>
+                      )}
 
                       {typeof salesReport.summary.discount_cents === 'number' && (
                         <div className="mj-stat-card">
@@ -1191,6 +1222,9 @@ export function ReportsPreviewScreen({
                         [
                           ['opening', 'Aperturas de caja', cashReport.summary.opening],
                           ['cash_sale', 'Ventas en efectivo', cashReport.summary.cash_sale],
+                          ...(cashReport.summary.qr_sale
+                            ? ([['qr_sale', 'Ventas por QR (banco)', cashReport.summary.qr_sale]] as const)
+                            : []),
                           ['in', 'Ingresos manuales', cashReport.summary.in],
                           ['out', 'Egresos manuales', cashReport.summary.out],
                           ['closing', 'Efectivo contado en cierres', cashReport.summary.closing],

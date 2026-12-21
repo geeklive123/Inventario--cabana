@@ -599,6 +599,12 @@ export function CashSessionsScreen({
                     </div>
                   </div>
                   <div className="mj-detail-box">
+                    <div className="mj-detail-box-label">Ventas por QR (banco)</div>
+                    <div className="mj-detail-box-value">
+                      {formatCentsToBolivianos(myCurrentSession.qr_sales_cents)}
+                    </div>
+                  </div>
+                  <div className="mj-detail-box">
                     <div className="mj-detail-box-label">Ingresos</div>
                     <div className="mj-detail-box-value cb-tone-ok">
                       {formatCentsToBolivianos(myCurrentSession.cash_in_cents)}
@@ -977,6 +983,12 @@ export function CashSessionsScreen({
                         </div>
                       </div>
                       <div className="mj-detail-box">
+                        <div className="mj-detail-box-label">Ventas por QR (banco)</div>
+                        <div className="mj-detail-box-value">
+                          {formatCentsToBolivianos(inspectedSession.qr_sales_cents)}
+                        </div>
+                      </div>
+                      <div className="mj-detail-box">
                         <div className="mj-detail-box-label">Ingresos</div>
                         <div className="mj-detail-box-value cb-tone-ok">
                           {formatCentsToBolivianos(inspectedSession.cash_in_cents)}
@@ -1069,7 +1081,16 @@ export function CashSessionsScreen({
                               {sessionSales.map((sale) => (
                                 <tr key={sale.id}>
                                   <td>
-                                    <strong>Venta #{sale.id}</strong>
+                                    <div className="cb-badge-row">
+                                      <strong>Venta #{sale.id}</strong>
+                                      <span className="mj-badge mj-badge-neutral">
+                                        {sale.payment_method === 'mixed'
+                                          ? 'Mixto'
+                                          : sale.payment_method === 'qr'
+                                            ? 'QR'
+                                            : 'Efectivo'}
+                                      </span>
+                                    </div>
                                     <div className="cb-muted-sm">{formatDateTime(sale.created_at)}</div>
                                   </td>
                                   <td style={{ fontWeight: 800 }}>{formatCentsToBolivianos(sale.total_cents)}</td>

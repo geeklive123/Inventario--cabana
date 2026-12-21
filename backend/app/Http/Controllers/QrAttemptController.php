@@ -16,11 +16,24 @@ class QrAttemptController extends Controller {
             }],
             'items.*.apply_discount'=>['sometimes',function ($attribute,$value,$fail) {
                 if (!is_bool($value)) $fail('El indicador de descuento debe ser booleano.');
+            }],
+            'cash_amount_cents'=>['sometimes',function ($attribute,$value,$fail) {
+                if (!is_int($value) || $value<0 || $value>\App\Services\PosService::MAX_CENTS) {
+                    $fail('El monto en efectivo debe ser un entero JSON de centavos dentro del rango permitido.');
+                }
             }]]);
+        $cashAmountCents=(int)($data['cash_amount_cents'] ?? 0);
         $payload=['session_id'=>(int)$data['session_id'],'items'=>$data['items']];
-        return $idempotency->execute($request,'qr_attempt',$payload,201,function () use ($request,$attempts,$payload) {
-            $attempt=$attempts->create((int)$request->user()->id,$payload['session_id'],$payload['items'],$request->header('Idempotency-Key'));
-            return ['id'=>$attempt->public_id,'status'=>$attempt->status,'total_cents'=>$attempt->total_cents,'currency'=>$attempt->currency];
+        if (array_key_exists('cash_amount_cents',$data)) $payload['cash_amount_cents']=$cashAmountCents;
+        return $idempotency->execute($request,'qr_attempt',$payload,201,function () use ($request,$attempts,$payload,$cashAmountCents) {
+            $attempt=$attempts->create((int)$request->user()->id,$payload['session_id'],$payload['items'],$request->header('Idempotency-Key'),$cashAmountCents);
+            $base=['id'=>$attempt->public_id,'status'=>$attempt->status,'total_cents'=>(int)$attempt->total_cents,'currency'=>$attempt->currency];
+            if ($cashAmountCents > 0) {
+                $base['payment_mode']='mixed';
+                $base['sale_total_cents']=(int)($attempt->sale_total_cents ?? ($attempt->total_cents+$cashAmountCents));
+                $base['cash_amount_cents']=(int)($attempt->cash_amount_cents ?? $cashAmountCents);
+            }
+            return $base;
         });
     }
     public function show(Request $request,QrAttemptService $attempts,string $id) {

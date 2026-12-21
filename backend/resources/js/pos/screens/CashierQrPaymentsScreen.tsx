@@ -672,6 +672,11 @@ export function CashierQrPaymentsScreen({
                         >
                           {formatCentsToBolivianos(item.total_cents)}
                         </strong>
+                        {(item.payment_mode === 'mixed' || (item.cash_amount_cents ?? 0) > 0) && (
+                          <div style={{ fontSize: 11, color: 'var(--mj-ink-secondary)', marginTop: 2 }}>
+                            Mixto · Efectivo {formatCentsToBolivianos(item.cash_amount_cents ?? 0)}
+                          </div>
+                        )}
                       </td>
 
                       <td>

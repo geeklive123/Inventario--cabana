@@ -235,6 +235,10 @@ export function CloseRegisterModal({
             <dd>{detail ? formatCentsToBolivianos(detail.cash_sales_cents) : '—'}</dd>
           </div>
           <div>
+            <dt>Ventas por QR (banco)</dt>
+            <dd>{detail ? formatCentsToBolivianos(detail.qr_sales_cents) : '—'}</dd>
+          </div>
+          <div>
             <dt>Ingresos</dt>
             <dd>{detail ? formatCentsToBolivianos(detail.cash_in_cents) : '—'}</dd>
           </div>

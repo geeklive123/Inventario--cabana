@@ -107,6 +107,9 @@ export interface UncertainPosSaleState {
 interface ActiveQrAttemptState {
   publicId: string;
   status: QrAttemptStatus;
+  paymentMode: 'qr' | 'mixed';
+  saleTotalCents: number;
+  cashAmountCents: number;
   totalCents: number;
   currency: string;
   linesSummary: string;
@@ -297,6 +300,7 @@ export function PosScreen({
   const skuInputRef = useRef<HTMLInputElement | null>(null);
   const manualSearchRef = useRef<HTMLInputElement | null>(null);
   const receivedInputRef = useRef<HTMLInputElement | null>(null);
+  const mixedCashInputRef = useRef<HTMLInputElement | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Buscador auxiliar de catálogo de sucursal e imágenes de referencia
@@ -324,8 +328,10 @@ export function PosScreen({
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const quoteSeqRef = useRef(0);
 
-  // Cobro en efectivo con Idempotency-Key
+  // Cobro en efectivo y modo mixto (Efectivo + QR)
+  const [checkoutMode, setCheckoutMode] = useState<'cash' | 'mixed'>('cash');
   const [receivedBs, setReceivedBs] = useState<string>(() => uncertainSale?.receivedBs ?? '');
+  const [mixedCashBs, setMixedCashBs] = useState<string>('');
   const [selling, setSelling] = useState(false);
   const [saleError, setSaleError] = useState<string | null>(
     () => uncertainSale?.errorMessage ?? null,
@@ -351,7 +357,8 @@ export function PosScreen({
     | (CreateSaleResponse & {
         replayed: boolean;
         quotedTotalBeforeSale: number | null;
-        paymentMethod?: 'cash' | 'qr';
+        paymentMethod?: 'cash' | 'qr' | 'mixed';
+        qrAmountCents?: number;
         payerSummary?: string | null;
       })
     | null
@@ -526,13 +533,15 @@ export function PosScreen({
           manualSearchRef.current?.select();
         }, 0);
       } else if (e.key === 'F4') {
-        if (receivedInputRef.current && !receivedInputRef.current.disabled) {
+        const targetInput =
+          checkoutMode === 'mixed' ? mixedCashInputRef.current : receivedInputRef.current;
+        if (targetInput && !targetInput.disabled) {
           e.preventDefault();
-          receivedInputRef.current.focus();
-          receivedInputRef.current.select();
+          targetInput.focus();
+          targetInput.select();
         }
       } else if (e.key === 'F8') {
-        if (quote) {
+        if (quote && checkoutMode === 'cash') {
           e.preventDefault();
           setReceivedBs(centsToDecimalInput(quote.total_cents));
           window.setTimeout(() => {
@@ -543,7 +552,7 @@ export function PosScreen({
     }
     window.addEventListener('keydown', handlePosShortcuts);
     return () => window.removeEventListener('keydown', handlePosShortcuts);
-  }, [catalogOpen, previewImage, quote, saleUncertain, selling]);
+  }, [catalogOpen, checkoutMode, previewImage, quote, saleUncertain, selling]);
 
   // Recalcular cotización en el servidor cada vez que cambia el carrito (salvo cuando está bloqueado en estado incierto)
   const refreshServerQuote = useCallback(async (branchId: number, rows: PosCartRow[]) => {
@@ -610,9 +619,17 @@ export function PosScreen({
           const totalUnits = snapLines.reduce((acc, l) => acc + l.units, 0);
           setActiveQrAttempt((prev) => {
             if (prev && prev.publicId === unresolved.public_id) return prev;
+            const recoveredCashCents = unresolved.cash_amount_cents ?? 0;
+            const recoveredMode =
+              unresolved.payment_mode === 'mixed' || recoveredCashCents > 0 ? 'mixed' : 'qr';
+            const recoveredSaleTotal =
+              unresolved.sale_total_cents ?? unresolved.total_cents + recoveredCashCents;
             return {
               publicId: unresolved.public_id,
               status: unresolved.status,
+              paymentMode: recoveredMode,
+              saleTotalCents: recoveredSaleTotal,
+              cashAmountCents: recoveredCashCents,
               totalCents: unresolved.total_cents,
               currency: unresolved.currency,
               linesSummary:
@@ -1058,6 +1075,37 @@ export function PosScreen({
       ? `El cambio no puede pasar de ${formatCentsToBolivianos(MAX_OVERPAY_CENTS)}. Revisa el monto recibido.`
       : null);
 
+  const mixedCashParse = useMemo(
+    () => parseMoneyInput(mixedCashBs, MAX_POS_MONEY_CENTS),
+    [mixedCashBs],
+  );
+  const parsedMixedCashCents = mixedCashParse.cents;
+
+  const mixedCashError: string | null = useMemo(() => {
+    if (mixedCashParse.error) return mixedCashParse.error;
+    if (parsedMixedCashCents === null) return null;
+    if (parsedMixedCashCents < 1) {
+      return 'El efectivo del pago mixto debe ser mayor a Bs. 0.00.';
+    }
+    if (quote && parsedMixedCashCents >= quote.total_cents) {
+      return 'El efectivo cubre todo el total. Usa el método «Efectivo» para cobrar con cambio.';
+    }
+    return null;
+  }, [mixedCashParse.error, parsedMixedCashCents, quote]);
+
+  const mixedQrBalanceCents: number | null = useMemo(() => {
+    if (
+      !quote ||
+      parsedMixedCashCents === null ||
+      mixedCashError !== null ||
+      parsedMixedCashCents < 1 ||
+      parsedMixedCashCents >= quote.total_cents
+    ) {
+      return null;
+    }
+    return quote.total_cents - parsedMixedCashCents;
+  }, [mixedCashError, parsedMixedCashCents, quote]);
+
   // ==================== COBRO QR CON IDEMPOTENCY-KEY Y BLOQUEO DE IMPORTE ====================
   async function handleGenerateQrForAttempt(publicId: string) {
     setQrGenerating(true);
@@ -1099,7 +1147,7 @@ export function PosScreen({
     }
   }
 
-  async function handleStartQrCheckout() {
+  async function handleStartQrCheckout(cashAmountCents = 0) {
     if (!qrCheckoutEnabled || !activeBranch || selling || saleUncertain) return;
     if (activeQrAttempt && hasActiveQrLock) {
       setQrModalOpen(true);
@@ -1114,12 +1162,23 @@ export function PosScreen({
       setSaleError('Agrega productos con stock válido y espera la cotización del servidor.');
       return;
     }
+    if (cashAmountCents > 0 && cashAmountCents >= quote.total_cents) {
+      setSaleError('El efectivo asignado cubre todo el total; usa el modo Efectivo.');
+      return;
+    }
 
     setSaleError(null);
-    const payload: CreateQrAttemptPayload = {
-      session_id: currentSession.id,
-      items: cart.map(toCartLineInput),
-    };
+    const payload: CreateQrAttemptPayload =
+      cashAmountCents > 0
+        ? {
+            session_id: currentSession.id,
+            items: cart.map(toCartLineInput),
+            cash_amount_cents: cashAmountCents,
+          }
+        : {
+            session_id: currentSession.id,
+            items: cart.map(toCartLineInput),
+          };
 
     const slot = resolveIdempotentSlot(qrCreateSlotRef.current, 'qr-attempt', payload, 'qra');
     qrCreateSlotRef.current = slot;
@@ -1139,10 +1198,18 @@ export function PosScreen({
         subtotal_cents: l.subtotal_cents,
       }));
       const summaryText = `${cart.length} ${cart.length === 1 ? 'línea' : 'líneas'} · ${totalQuotedUnits} u.`;
+      const resolvedCashCents = created.cash_amount_cents ?? cashAmountCents;
+      const resolvedMode =
+        created.payment_mode ?? (resolvedCashCents > 0 ? 'mixed' : 'qr');
+      const resolvedSaleTotal =
+        created.sale_total_cents ?? resolvedCashCents + created.total_cents;
 
       setActiveQrAttempt({
         publicId: created.id,
         status: created.status,
+        paymentMode: resolvedMode,
+        saleTotalCents: resolvedSaleTotal,
+        cashAmountCents: resolvedCashCents,
         totalCents: created.total_cents,
         currency: created.currency,
         linesSummary: summaryText,
@@ -1290,6 +1357,8 @@ export function PosScreen({
     setQtyErrors({});
     setQuote(null);
     setReceivedBs('');
+    setMixedCashBs('');
+    setCheckoutMode('cash');
     setSkuInput('');
     setAddQtyInput('1');
     setSkuError(null);
@@ -1305,7 +1374,10 @@ export function PosScreen({
   const finishCompletedOrCancelledQr = useCallback(() => {
     if (!activeQrAttempt) return;
     const completedSaleId = activeQrAttempt.saleId;
-    const completedTotalCents = activeQrAttempt.totalCents;
+    const completedQrCents = activeQrAttempt.totalCents;
+    const completedCashCents = activeQrAttempt.cashAmountCents;
+    const completedSaleTotalCents = activeQrAttempt.saleTotalCents;
+    const completedMode = activeQrAttempt.paymentMode;
     const wasCompleted = activeQrAttempt.status === 'completed' && completedSaleId !== null;
     const wasCancelled = activeQrAttempt.status === 'cancelled';
     if (!wasCompleted && !wasCancelled) return;
@@ -1317,12 +1389,13 @@ export function PosScreen({
     if (wasCompleted && completedSaleId !== null) {
       setLastCompletedSale({
         sale_id: completedSaleId,
-        total_cents: completedTotalCents,
-        received_cents: completedTotalCents,
+        total_cents: completedSaleTotalCents,
+        received_cents: completedMode === 'mixed' ? completedCashCents : completedQrCents,
+        qrAmountCents: completedQrCents,
         change_cents: 0,
         replayed: false,
-        quotedTotalBeforeSale: completedTotalCents,
-        paymentMethod: 'qr',
+        quotedTotalBeforeSale: completedSaleTotalCents,
+        paymentMethod: completedMode,
         payerSummary: latestQrPayerSummaryRef.current,
       });
       latestQrPayerSummaryRef.current = null;
@@ -1355,7 +1428,10 @@ export function PosScreen({
   // Limpiar automáticamente el aviso verde de venta confirmada tras unos segundos para dejar el POS limpio
   useEffect(() => {
     if (!lastCompletedSale || inspectedSaleDetail !== null) return;
-    const delayMs = lastCompletedSale.paymentMethod === 'qr' ? 4000 : 7000;
+    const delayMs =
+      lastCompletedSale.paymentMethod === 'qr' || lastCompletedSale.paymentMethod === 'mixed'
+        ? 4000
+        : 7000;
     const timer = window.setTimeout(() => {
       setLastCompletedSale(null);
       skuInputRef.current?.focus();
@@ -1737,24 +1813,39 @@ export function PosScreen({
                 </span>
                 <div style={{ minWidth: 0 }}>
                   <div className="cb-sale-done-title">
-                    {lastCompletedSale.paymentMethod === 'qr'
-                      ? `Venta #${lastCompletedSale.sale_id} · Pago QR confirmado`
-                      : `Venta #${lastCompletedSale.sale_id} · Cambio ${formatCentsToBolivianos(
-                          lastCompletedSale.change_cents,
-                        )}`}
+                    {lastCompletedSale.paymentMethod === 'mixed'
+                      ? `Venta #${lastCompletedSale.sale_id} · Pago mixto confirmado`
+                      : lastCompletedSale.paymentMethod === 'qr'
+                        ? `Venta #${lastCompletedSale.sale_id} · Pago QR confirmado`
+                        : `Venta #${lastCompletedSale.sale_id} · Cambio ${formatCentsToBolivianos(
+                            lastCompletedSale.change_cents,
+                          )}`}
                   </div>
                   <div className="cb-sale-done-sub">
-                    {lastCompletedSale.paymentMethod === 'qr'
-                      ? `Total ${formatCentsToBolivianos(lastCompletedSale.total_cents)}${
+                    {lastCompletedSale.paymentMethod === 'mixed'
+                      ? `Total ${formatCentsToBolivianos(
+                          lastCompletedSale.total_cents,
+                        )} · Efectivo ${formatCentsToBolivianos(
+                          lastCompletedSale.received_cents,
+                        )} + QR ${formatCentsToBolivianos(
+                          lastCompletedSale.qrAmountCents ??
+                            lastCompletedSale.total_cents - lastCompletedSale.received_cents,
+                        )}${
                           lastCompletedSale.payerSummary
                             ? ` · Pagador: ${lastCompletedSale.payerSummary}`
-                            : ' · Comprobante enviado automáticamente a impresora'
+                            : ''
                         }`
-                      : `Total ${formatCentsToBolivianos(
-                          lastCompletedSale.total_cents,
-                        )} · Recibido ${formatCentsToBolivianos(
-                          lastCompletedSale.received_cents,
-                        )}`}
+                      : lastCompletedSale.paymentMethod === 'qr'
+                        ? `Total ${formatCentsToBolivianos(lastCompletedSale.total_cents)}${
+                            lastCompletedSale.payerSummary
+                              ? ` · Pagador: ${lastCompletedSale.payerSummary}`
+                              : ' · Comprobante enviado automáticamente a impresora'
+                          }`
+                        : `Total ${formatCentsToBolivianos(
+                            lastCompletedSale.total_cents,
+                          )} · Recibido ${formatCentsToBolivianos(
+                            lastCompletedSale.received_cents,
+                          )}`}
                   </div>
                   {lastCompletedSale.replayed && (
                     <div className="cb-sale-done-sub">Venta confirmada sin cobrar dos veces.</div>
@@ -2519,17 +2610,25 @@ export function PosScreen({
                 )}
               </div>
 
-              {/* MÉTODO DE PAGO (Efectivo activo; QR deshabilitado en app normal hasta integración backend) */}
+              {/* MÉTODO DE PAGO: Efectivo, Cobro con QR y Pago Mixto (Efectivo + QR) */}
               <div style={{ marginBottom: 12 }}>
                 <div className="mj-label" style={{ marginBottom: 6 }}>
                   Método de pago
                 </div>
-                <div className="mj-pay-methods-grid">
+                <div className="mj-pay-methods-grid is-three">
                   <button
                     type="button"
-                    className="mj-pay-method-btn is-cash-active"
-                    aria-pressed={!hasActiveQrLock}
-                    disabled={hasActiveQrLock}
+                    className={`mj-pay-method-btn ${
+                      checkoutMode === 'cash' && !hasActiveQrLock
+                        ? 'is-cash-active'
+                        : 'is-method-idle'
+                    }`}
+                    aria-pressed={checkoutMode === 'cash' && !hasActiveQrLock}
+                    disabled={hasActiveQrLock || saleUncertain || selling}
+                    onClick={() => {
+                      setCheckoutMode('cash');
+                      window.setTimeout(() => receivedInputRef.current?.focus(), 0);
+                    }}
                   >
                     <span className="mj-pay-method-icon">
                       <CashIcon size={20} />
@@ -2541,7 +2640,7 @@ export function PosScreen({
                     <button
                       type="button"
                       className="mj-pay-method-btn is-qr-ready"
-                      onClick={() => void handleStartQrCheckout()}
+                      onClick={() => void handleStartQrCheckout(0)}
                       disabled={
                         selling ||
                         saleUncertain ||
@@ -2573,13 +2672,48 @@ export function PosScreen({
                       type="button"
                       className="mj-pay-method-btn is-qr-disabled"
                       disabled
-                      title="Pago QR no disponible hasta completar la integración bancaria"
+                      title="Pago QR no disponible hasta habilitar la integración bancaria"
                     >
                       <span className="mj-pay-method-icon">
                         <QrCodeIcon size={20} />
                       </span>
                       <span className="mj-pay-method-title">Pago QR</span>
                       <span className="mj-pay-method-sub">Aún no disponible</span>
+                    </button>
+                  )}
+                  {qrCheckoutEnabled ? (
+                    <button
+                      type="button"
+                      className={`mj-pay-method-btn ${
+                        checkoutMode === 'mixed' && !hasActiveQrLock
+                          ? 'is-cash-active'
+                          : 'is-method-idle'
+                      }`}
+                      aria-pressed={checkoutMode === 'mixed' && !hasActiveQrLock}
+                      disabled={selling || saleUncertain || hasActiveQrLock}
+                      onClick={() => {
+                        setCheckoutMode('mixed');
+                        window.setTimeout(() => mixedCashInputRef.current?.focus(), 0);
+                      }}
+                    >
+                      <span className="mj-pay-method-icon">
+                        <QrCodeIcon size={20} />
+                      </span>
+                      <span className="mj-pay-method-title">Efectivo + QR</span>
+                      <span className="mj-pay-method-sub">Pago mixto por saldo</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="mj-pay-method-btn is-qr-disabled"
+                      disabled
+                      title="Pago mixto requiere cobro QR habilitado"
+                    >
+                      <span className="mj-pay-method-icon">
+                        <QrCodeIcon size={20} />
+                      </span>
+                      <span className="mj-pay-method-title">Efectivo + QR</span>
+                      <span className="mj-pay-method-sub">Requiere QR activo</span>
                     </button>
                   )}
                 </div>
@@ -2766,6 +2900,120 @@ export function PosScreen({
                     </button>
                   </div>
                 </div>
+              ) : checkoutMode === 'mixed' && qrCheckoutEnabled && !saleUncertain ? (
+                <form
+                  className="mj-form-grid"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (
+                      parsedMixedCashCents !== null &&
+                      mixedQrBalanceCents !== null &&
+                      !checkoutBlocked &&
+                      !hasQtyErrors
+                    ) {
+                      void handleStartQrCheckout(parsedMixedCashCents);
+                    }
+                  }}
+                  noValidate
+                >
+                  <FeedbackBanner
+                    kind="warning"
+                    message={priceChangedNotice}
+                    onDismiss={() => setPriceChangedNotice(null)}
+                  />
+
+                  <div className="mj-field">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <label className="mj-label" htmlFor="pos-mixed-cash-bs">
+                        Efectivo asignado al pago mixto
+                      </label>
+                      <span className="mj-kbd-hint" aria-hidden="true">
+                        F4
+                      </span>
+                    </div>
+                    <input
+                      ref={mixedCashInputRef}
+                      id="pos-mixed-cash-bs"
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      maxLength={20}
+                      className={`mj-input mj-pos-cash-input ${mixedCashError ? 'has-error' : ''}`}
+                      placeholder="0,00"
+                      value={mixedCashBs}
+                      onChange={(e) => setMixedCashBs(e.target.value)}
+                      disabled={
+                        selling ||
+                        saleUncertain ||
+                        hasActiveQrLock ||
+                        qrRecoveryBlocked ||
+                        qrGenerating ||
+                        !quote
+                      }
+                      required
+                      aria-invalid={mixedCashError ? true : undefined}
+                      aria-describedby={mixedCashError ? 'pos-mixed-cash-error' : undefined}
+                    />
+                    {mixedCashError && (
+                      <span id="pos-mixed-cash-error" className="mj-field-error" role="alert">
+                        {mixedCashError}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="cb-mixed-breakdown" aria-live="polite">
+                    <div className="cb-mixed-breakdown-row">
+                      <span>Total de la venta</span>
+                      <strong>
+                        {quote ? formatCentsToBolivianos(quote.total_cents) : 'Bs. 0.00'}
+                      </strong>
+                    </div>
+                    <div className="cb-mixed-breakdown-row">
+                      <span>Efectivo recibido (sin cambio)</span>
+                      <strong>
+                        {parsedMixedCashCents !== null && !mixedCashError
+                          ? formatCentsToBolivianos(parsedMixedCashCents)
+                          : '—'}
+                      </strong>
+                    </div>
+                    <div className="cb-mixed-breakdown-row cb-mixed-qr-amount">
+                      <span>Saldo pendiente a generar por QR</span>
+                      <strong>
+                        {mixedQrBalanceCents !== null
+                          ? formatCentsToBolivianos(mixedQrBalanceCents)
+                          : '—'}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="cb-mixed-cash-rule">
+                    <strong>Custodia del efectivo:</strong> conserva aparte el efectivo recibido sin
+                    mezclarlo en gaveta hasta que el QR se confirme e imprima el ticket. Si el QR no
+                    se paga y se cancela, devuelve ese efectivo al cliente.
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="mj-btn mj-btn-primary mj-btn-block cb-charge-btn"
+                    disabled={
+                      checkoutBlocked ||
+                      hasQtyErrors ||
+                      qrGenerating ||
+                      mixedQrBalanceCents === null ||
+                      parsedMixedCashCents === null ||
+                      mixedCashError !== null
+                    }
+                  >
+                    <QrCodeIcon size={19} />
+                    <span>
+                      {qrGenerating
+                        ? 'Generando QR del saldo…'
+                        : mixedQrBalanceCents !== null
+                          ? `Generar QR por saldo ${formatCentsToBolivianos(mixedQrBalanceCents)}`
+                          : 'Ingresa el efectivo para calcular el saldo QR'}
+                    </span>
+                  </button>
+                </form>
               ) : (
                 <form className="mj-form-grid" onSubmit={handleCheckoutSubmit} noValidate>
                   <FeedbackBanner
@@ -2907,6 +3155,9 @@ export function PosScreen({
           open={qrModalOpen}
           publicId={activeQrAttempt.publicId}
           status={activeQrAttempt.status}
+          paymentMode={activeQrAttempt.paymentMode}
+          saleTotalCents={activeQrAttempt.saleTotalCents}
+          cashAmountCents={activeQrAttempt.cashAmountCents}
           totalCents={activeQrAttempt.totalCents}
           currency={activeQrAttempt.currency}
           cashierName={user.name}
