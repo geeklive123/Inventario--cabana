@@ -11,7 +11,11 @@ return new class extends Migration {
             && config('database.default')==='sqlite' && !config('database.connections.sqlite.url')
             && strcasecmp(str_replace('\\','/',base_path()),'C:/Dev/Mundo-Juguete-integracion/backend')===0
             && $expected && realpath((string)config('database.connections.sqlite.database'))===$expected;
-        if (!$testing && !$local) throw new RuntimeException('La migración de prueba solo admite SQLite de integración o memoria aislada.');
+        $simExpected=realpath(base_path('runtime/sqlite-qr-simulado/catalogo.sqlite'));
+        $simLocal=app()->environment('local') && getenv('CABANA_QR_SIMULATION_DB')==='1' && config('database.default')==='sqlite'
+            && !config('database.connections.sqlite.url') && strcasecmp(str_replace('\\','/',base_path()),'C:/Dev/Mundo-Juguete-integracion/backend')===0
+            && $simExpected && realpath((string)config('database.connections.sqlite.database'))===$simExpected;
+        if (!$testing && !$local && !$simLocal) throw new RuntimeException('La migración de prueba solo admite SQLite local aislada o memoria.');
         Schema::create('local_print_jobs',function (Blueprint $t) {
             $t->id(); $t->foreignId('sale_id')->constrained(); $t->string('copy_type',16); $t->string('status',20);
             $t->string('error_code',64)->nullable(); $t->timestamps(); $t->unique(['sale_id','copy_type']);

@@ -26,6 +26,7 @@ class BankSettingController extends Controller {
     }
     public function show() { return response()->json($this->view(BankSetting::find(1)))->header('Cache-Control','no-store'); }
     public function save(Request $request) {
+        abort_if(getenv('CABANA_QR_BROWSER_DEMO')==='1',403,'No se guardan credenciales en el simulador QR.');
         abort_unless($request->isJson() && $request->expectsJson(),415,'Se requiere JSON.');
         $data=$request->validate(['environment'=>'required|in:production,certification','base_url'=>'required|string|max:255',
             'username'=>'nullable|string|max:255','password'=>'nullable|string|max:255','aes_key'=>'nullable|string|max:255',
@@ -66,10 +67,13 @@ class BankSettingController extends Controller {
         },3);
         return response()->json($this->view($result))->header('Cache-Control','no-store');
     }
-    public function testConnection(Request $request) {
+    public function testConnection(Request $request,\App\Services\BankAuthenticationProbe $probe) {
+        abort_unless($request->isJson() && $request->expectsJson(),415,'Se requiere JSON.');
+        $request->validate(['current_password'=>'required|string','confirmed'=>'accepted']);
         $this->identify($request);
-        // Ninguna URL, credencial ni red se utiliza hasta que se autorice una fase posterior.
-        return response()->json(['message'=>'La prueba bancaria real permanece bloqueada y requiere autorización expresa.'],503)->header('Cache-Control','no-store');
+        $s=$probe->run((int)$request->user()->id);
+        return response()->json(['validation_status'=>$s->validation_status,'validated_at'=>$s->validated_at?->toISOString(),
+            'message'=>$s->validation_status==='success'?'Autenticación verificada.':'No se pudo verificar la autenticación.'])->header('Cache-Control','no-store');
     }
     public function enable(Request $request) {
         $this->identify($request);

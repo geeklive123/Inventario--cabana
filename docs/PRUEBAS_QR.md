@@ -47,3 +47,8 @@ Faltan pruebas reales de simultaneidad con seis cajas sobre caché y base dedica
 
 Con el manual 1.4.0, sección 7.4 y anexo 1, se añadió respuesta simulada con payment como arreglo y transactionId bancario distinto de la referencia comercial. Se comprueba una sola venta, un movimiento y un ticket, con stock descontado una vez. Las 32 pruebas focalizadas QR pasaron. La suite PHP completa: 89 aprobadas, 1 omitida, 1027 aserciones. Sin impresión física ni banco real. Pendientes las pruebas de navegador-Laravel, cancelación, conciliación y carreras concurrentes.
 Prueba adicional de branchCode: cinco caracteres admitidos y seis rechazados antes de enviar. Repetición completa: 91 pruebas, 90 aprobadas, 1 omitida y 1031 aserciones.
+
+## Comprobación de autenticación preparada
+
+PHPUnit ejecutó 112 pruebas con SQLite en memoria; las pruebas del panel cubren confirmación, éxito y fallo ficticios, token no expuesto, bloqueo de producción por defecto, rechazo del simulador y resultado obsoleto tras cambio de credenciales. No hubo tráfico bancario real. La suite React completa tuvo un fallo de espera en recuperación de efectivo (47/48); su archivo pasó al repetirse aisladamente. Los tres casos focalizados del panel pasaron antes de añadir el caso de ambiente no guardado, que se ejecutará nuevamente.
+La repetición posterior de los cuatro casos del panel, incluido el cambio de ambiente sin guardar, aprobó.

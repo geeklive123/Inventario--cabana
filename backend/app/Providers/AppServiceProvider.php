@@ -20,7 +20,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if (getenv('CABANA_QR_BROWSER_DEMO') !== '1') return;
-        $expected=realpath(base_path('runtime/sqlite-temporal/catalogo.sqlite'));
+        $expected=realpath(base_path('runtime/sqlite-qr-simulado/catalogo.sqlite'));
         $actual=realpath((string)config('database.connections.sqlite.database'));
 
         if (!app()->environment('testing') || PHP_SAPI!=='cli-server' || config('database.default')!=='sqlite' || config('database.connections.sqlite.url')

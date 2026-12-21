@@ -387,7 +387,7 @@ export function App() {
             <AdminQrIncidentsScreen user={user} />
           )}
 
-          {activeScreen === 'admin-bank-settings' && <BankSettingsScreen />}
+          {activeScreen === 'admin-bank-settings' && <BankSettingsScreen simulatedBank={qrSimulated} />}
 
           {activeScreen === 'admin-reports' && (
             <ReportsPreviewScreen

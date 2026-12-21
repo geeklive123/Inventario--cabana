@@ -43,11 +43,12 @@ El backend tiene cancelación QR simulada, conciliación administrativa por API,
 Pendientes: prueba completa navegador–Laravel con proveedor simulado, interfaz de cancelación y conciliación, concurrencia con seis cajas en InnoDB dedicado, revisión de trazas y proxies, validación de autenticación y habilitación únicamente tras autorización expresa, y agente de impresión definitivo. La primera prueba de Bs 1 requiere autorización separada y acuerdo con el banco. No importar los 814 productos hasta conciliar el stock. Para el contrato del panel y su coordinación con Antigravity consultar `backend/CONTRATO_API.md` y `docs/CONFIGURACION_BANCARIA_QR.md`.
 ## Simulación QR integrada
 
-Con la SQLite temporal existente, migraciones aplicadas y 8087 libre, el proveedor ficticio se inicia con:
+El simulador usa `runtime/sqlite-qr-simulado`, con SQLite, APP_KEY, cuentas y cookies independientes de `runtime/sqlite-temporal`. Nunca copiar la base que contiene configuración bancaria a este directorio. Solo si el directorio simulado no existe, inicializarlo una vez; la acción se niega a sobrescribirlo. Después iniciar en 8087, si está libre:
 
 ```powershell
 cd C:\Dev\Mundo-Juguete-integracion\backend
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\sqlite_temporal.ps1 -Accion init -Puerto 8087 -SimuladorQr
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\sqlite_temporal.ps1 -Accion serve -Puerto 8087 -SimuladorQr
 ```
 
-El proveedor usa un estado ficticio local, confirma automáticamente tras consultas de prueba y nunca emite HTTP al banco ni imprime. El cuadro del QR indica que es ficticio y no debe escanearse. El proceso registra ventas e inventario ficticios en la SQLite temporal, y crea trabajos de impresión pendientes sin enviarlos: usar solo datos de demostración. Para el modo local ordinario omitir `-SimuladorQr`. No habilitar este modo en un sitio público o producción. No se ha autorizado ninguna comunicación bancaria real.
+El proveedor ficticio no hace HTTP al banco ni imprime. Las ventas e inventario son ficticios; el formulario simulado rechaza guardar y probar credenciales bancarias. No usar el simulador en producción ni escanear el QR ficticio. Para desarrollo normal, omitir el modificador y revisar el entorno y sus permisos antes de iniciarlo.

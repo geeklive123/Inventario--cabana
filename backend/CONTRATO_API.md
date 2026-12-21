@@ -183,3 +183,6 @@ En las pruebas aisladas, una confirmación de banco simulado con importe, moneda
 ## Prueba local de interfaz QR
 
 El POS dispone del control `Cancelar QR en el banco` para intentos pendientes; al fallar la respuesta conserva estado incierto y bloquea otro cobro. La pantalla de incidencias permite consultar conciliación por fecha y motivo; la respuesta es solo informativa y auditada. El modo `-SimuladorQr` es exclusivo de SQLite temporal en loopback, sin HTTP bancario ni impresión física; muestra una advertencia de simulación y no contiene un QR escaneable. No representa una autorización para operar un banco real.
+## Autenticación bancaria aislada preparada
+
+`POST /api/admin/bank-settings/test` requiere sesión y permiso bancario, JSON con `current_password` y `confirmed:true`. En pruebas exclusivamente simuladas devuelve `validation_status` (`success` o `failed`), `validated_at` y mensaje genérico; registra un evento sin datos sensibles. Si la configuración cambia durante la llamada responde 409 sin registrar una validación obsoleta. No retorna ni guarda el token. La operación real sigue bloqueada por defecto; el simulador SQLite de archivo no puede realizarla. `PUT /api/admin/bank-settings` rechaza guardar credenciales en el simulador. Ninguno de estos pasos habilita cobros QR.

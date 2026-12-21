@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Cache;
 /** Exclusivo para el servidor de prueba local; no realiza HTTP. */
 class LocalBrowserQrBank extends BancoEconomicoAdapter {
     public function __construct() {
-        $expected=realpath(base_path('runtime/sqlite-temporal/catalogo.sqlite'));
+        $expected=realpath(base_path('runtime/sqlite-qr-simulado/catalogo.sqlite'));
         if (getenv('CABANA_QR_BROWSER_DEMO')!=='1' || !app()->environment('testing') || PHP_SAPI!=='cli-server'
             || config('database.default')!=='sqlite' || config('database.connections.sqlite.url') || !$expected || realpath((string)config('database.connections.sqlite.database'))!==$expected
             || !in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1','::1'],true)) throw new \LogicException('Simulador QR no permitido.');
