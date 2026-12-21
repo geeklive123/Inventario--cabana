@@ -1,5 +1,6 @@
 import type {
   AdminProduct,
+  ProductStockFilter,
   AdminProductPayload,
   AdminQrIncidentDetailResponse,
   AdminQrIncidentRetryPayload,
@@ -531,12 +532,17 @@ export interface AdminProductsParams {
   q?: string;
   page?: number;
   perPage?: number;
+  /** Sucursal cuyo stock se incluye en cada producto. */
+  branchId?: number | null;
+  stock?: ProductStockFilter;
 }
 
 export function listAdminProducts({
   q,
   page = 1,
   perPage = 25,
+  branchId,
+  stock,
 }: AdminProductsParams = {}): Promise<PaginatedResponse<AdminProduct>> {
   const queryParts = [
     `page=${encodeURIComponent(String(page))}`,
@@ -544,6 +550,10 @@ export function listAdminProducts({
   ];
   if (q !== undefined && q !== '') {
     queryParts.push(`q=${encodeURIComponent(q)}`);
+  }
+  if (branchId !== undefined && branchId !== null) {
+    queryParts.push(`branch_id=${encodeURIComponent(String(branchId))}`);
+    if (stock !== undefined && stock !== 'all') queryParts.push(`stock=${encodeURIComponent(stock)}`);
   }
   return apiRequest<PaginatedResponse<AdminProduct>>(`/api/admin/products?${queryParts.join('&')}`);
 }

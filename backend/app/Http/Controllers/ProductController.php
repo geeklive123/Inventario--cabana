@@ -54,10 +54,35 @@ class ProductController extends Controller {
     }
     public function index(Request $request) {
         $params=$this->filters($request);
+        // Stock opcional de una sucursal asignada: Productos e Inventario son una sola vista.
+        $scope=$request->validate(['branch_id'=>'sometimes|integer|min:1','stock'=>'sometimes|in:controlled,unlimited,unconfigured,out']);
+        $branch=$scope['branch_id'] ?? null;
+        if ($branch !== null)
+            abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
         $query=DB::table('products'); $this->search($query,$params['q'] ?? null);
-        $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($params['per_page'] ?? 25),['products.*'],'page',(int)($params['page'] ?? 1));
+        $columns=['products.*'];
+        if ($branch !== null) {
+            $query->leftJoin('stocks',function ($join) use ($branch) {
+                $join->on('stocks.product_id','=','products.id')->where('stocks.branch_id','=',$branch);
+            });
+            $columns=['products.*','stocks.mode as stock_mode','stocks.units as stock_units','stocks.product_id as stock_product_id'];
+            $filter=$scope['stock'] ?? null;
+            if ($filter === 'unconfigured') $query->whereNull('stocks.product_id');
+            elseif ($filter === 'out') $query->where('stocks.mode','controlled')->where('stocks.units','<=',0);
+            elseif ($filter !== null) $query->where('stocks.mode',$filter);
+        }
+        $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($params['per_page'] ?? 25),$columns,'page',(int)($params['page'] ?? 1));
         $page->appends($request->query());
-        $page->setCollection($page->getCollection()->map(fn($p)=>$this->data($p,true)));
+        $page->setCollection($page->getCollection()->map(function ($p) use ($branch) {
+            $result=$this->data($p,true);
+            if ($branch !== null) {
+                $configured=$p->stock_product_id !== null;
+                $units=$configured && $p->stock_mode === 'controlled' ? (int)$p->stock_units : null;
+                $result['stock']=['branch_id'=>(int)$branch,'configured'=>$configured,'mode'=>$configured ? $p->stock_mode : null,'units'=>$units,
+                    'label'=>!$configured ? 'Sin configurar' : ($p->stock_mode === 'unlimited' ? 'Ilimitado' : (string)$units)];
+            }
+            return $result;
+        }));
         return response()->json($page);
     }
     public function show(int $product) {

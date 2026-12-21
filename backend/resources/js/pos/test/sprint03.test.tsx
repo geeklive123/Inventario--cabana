@@ -347,6 +347,30 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
         if (url.startsWith('/api/registers?branch_id=1')) {
           return jsonResponse([]);
         }
+        if (url.startsWith('/api/admin/products')) {
+          const product = {
+            id: 301,
+            sku: '0301-JUG',
+            factory_code: null,
+            name: 'Robot Transformable Titan',
+            description: null,
+            category: null,
+            brand: null,
+            image_urls: [],
+            retail_cents: 12000,
+            wholesale_cents: 10000,
+            wholesale_min_units: 3,
+            sell_unit: true,
+            sell_dozen: false,
+            sell_box: false,
+            units_per_box: null,
+            active: true,
+            cost_cents: null,
+            stock: { ...currentStock, branch_id: 1 },
+          };
+          if (url.startsWith('/api/admin/products/301')) return jsonResponse(product);
+          return jsonResponse({ data: [product], current_page: 1, per_page: 25, total: 1, last_page: 1 });
+        }
         if (url.startsWith('/api/branches/1/inventory?')) {
           return jsonResponse({
             data: [
@@ -427,14 +451,15 @@ describe('Sprint 03 — Configuración inicial, entradas, ajustes, conteos y cam
       expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^Inventario$/i }));
+    // Inventario vive dentro de Productos: se abre la ficha del producto.
+    fireEvent.click(screen.getAllByRole('button', { name: /^Productos$/i })[0]);
 
     await waitFor(() => {
       expect(screen.getByText('Robot Transformable Titan')).toBeInTheDocument();
     });
 
     // 1) Configurar inventario inicial como controlado con 10 unidades
-    fireEvent.click(screen.getByRole('button', { name: /Ver stock de Robot/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Abrir Robot/i }));
 
     const panel = await screen.findByLabelText('Inventario de Robot Transformable Titan');
     fireEvent.change(within(panel).getByLabelText(/Unidades en tienda/i), {

@@ -292,8 +292,8 @@ export function DashboardScreen({
               ? 'Desde las 00:00'
               : `${(today.units / today.salesCount).toFixed(1)} por venta`
           }
-          goLabel="Ver inventario"
-          onGo={() => onNavigate('inventory')}
+          goLabel="Ver productos y stock"
+          onGo={() => onNavigate('admin-products')}
         />
         <StatTile
           tone="is-blue"

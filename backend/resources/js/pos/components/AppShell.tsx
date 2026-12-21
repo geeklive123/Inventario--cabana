@@ -15,7 +15,6 @@ import {
   ChartBarIcon,
   HomeIcon,
   ImportReviewIcon,
-  InventoryIcon,
   ReceiptIcon,
   LogoutIcon,
   MoreIcon,
@@ -95,7 +94,7 @@ const CASHIER_ITEMS: NavItem[] = [
 /** Administración supervisa: no vende ni tiene turno de caja propio. */
 const ADMIN_OPERATION_ITEMS: NavItem[] = [
   { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
-  { screen: 'inventory', label: 'Inventario', icon: <InventoryIcon /> },
+  { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
   { screen: 'admin-receipts', label: 'Recepciones', icon: <ReceiptIcon /> },
   { screen: 'admin-reports', label: 'Reportes', icon: <ChartBarIcon /> },
 ];
@@ -118,7 +117,6 @@ const BANK_SETTINGS_ITEM: NavItem = {
 };
 
 const ADMIN_ITEMS: NavItem[] = [
-  { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
   {
     screen: 'admin-catalog-imports',
     label: 'Migración de catálogo',
@@ -180,19 +178,19 @@ export function AppShell({
     ? [
         { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
         {
-          screen: 'inventory',
-          label: 'Inventario',
-          icon: <InventoryIcon />,
+          screen: 'admin-products',
+          label: 'Productos',
+          icon: <PackageIcon />,
+        },
+        {
+          screen: 'admin-receipts',
+          label: 'Recepciones',
+          icon: <ReceiptIcon />,
         },
         {
           screen: 'admin-reports',
           label: 'Reportes',
           icon: <ChartBarIcon />,
-        },
-        {
-          screen: 'admin-products',
-          label: 'Productos',
-          icon: <PackageIcon />,
         },
       ]
     : CASHIER_ITEMS.map(({ screen, label, icon }) => ({

@@ -113,6 +113,8 @@ export function App() {
   const [targetUserIdForAssignment, setTargetUserIdForAssignment] = useState<number | null>(null);
   const [targetBranchIdForRegisters, setTargetBranchIdForRegisters] = useState<number | null>(null);
   const [targetProductIdForEdit, setTargetProductIdForEdit] = useState<number | null>(null);
+  // Administración: ficha unificada (datos, precios, stock y kárdex) de un producto.
+  const [targetProductIdForOpen, setTargetProductIdForOpen] = useState<number | null>(null);
   const [targetInventoryItem, setTargetInventoryItem] = useState<InitialInventoryTarget | null>(
     null,
   );
@@ -233,6 +235,7 @@ export function App() {
     setTargetUserIdForAssignment(null);
     setTargetBranchIdForRegisters(null);
     setTargetProductIdForEdit(null);
+    setTargetProductIdForOpen(null);
     setTargetInventoryItem(null);
     setActiveScreen('dashboard');
   }
@@ -246,6 +249,7 @@ export function App() {
     }
     if (screen !== 'admin-products') {
       setTargetProductIdForEdit(null);
+      setTargetProductIdForOpen(null);
     }
     if (screen !== 'inventory') {
       setTargetInventoryItem(null);
@@ -269,6 +273,12 @@ export function App() {
   }
 
   function handleOpenProductInventory(branchId: number, product: BranchCatalogProduct) {
+    if (user?.role === 'admin') {
+      // Productos e Inventario son una sola vista: se abre la ficha del producto.
+      setTargetProductIdForOpen(product.id);
+      setActiveScreen('admin-products');
+      return;
+    }
     setTargetInventoryItem({
       branchId,
       productId: product.id,
@@ -281,6 +291,10 @@ export function App() {
 
   const clearTargetEditProduct = useCallback(() => {
     setTargetProductIdForEdit(null);
+  }, []);
+
+  const clearTargetOpenProduct = useCallback(() => {
+    setTargetProductIdForOpen(null);
   }, []);
 
   const clearTargetInventoryItem = useCallback(() => {
@@ -458,6 +472,10 @@ export function App() {
               initialEditProductId={targetProductIdForEdit}
               onConsumeInitialEdit={clearTargetEditProduct}
               onNavigate={handleNavigate}
+              user={user}
+              workstation={workstation}
+              initialOpenProductId={targetProductIdForOpen}
+              onConsumeInitialOpen={clearTargetOpenProduct}
             />
           )}
 

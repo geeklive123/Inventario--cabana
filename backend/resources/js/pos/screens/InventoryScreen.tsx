@@ -59,6 +59,11 @@ interface InventoryScreenProps {
   initialTarget: InitialInventoryTarget | null;
   onConsumeInitialTarget: () => void;
   onNavigate: (screen: AppScreen) => void;
+  /**
+   * Dentro de la ficha de Productos: muestra solo el stock y el kárdex del producto de
+   * `initialTarget`, sin encabezado, pestañas de sucursal ni listado.
+   */
+  embedded?: boolean;
 }
 
 type HistoryTab = 'movements' | 'sales' | 'mode-changes';
@@ -250,6 +255,7 @@ export function InventoryScreen({
   initialTarget,
   onConsumeInitialTarget,
   onNavigate,
+  embedded = false,
 }: InventoryScreenProps) {
   const isAdmin = user.role === 'admin';
   // Administración usa la sucursal activa del menú.
@@ -530,7 +536,7 @@ export function InventoryScreen({
 
       setSelectedBranchId(chosenBranchId);
       await Promise.all([
-        fetchInventoryPage(chosenBranchId, '', 'all', 1, 25),
+        embedded ? Promise.resolve() : fetchInventoryPage(chosenBranchId, '', 'all', 1, 25),
         loadBranchRegistersLookup(chosenBranchId),
       ]);
 
@@ -554,6 +560,7 @@ export function InventoryScreen({
       setLoadingBranches(false);
     }
   }, [
+    embedded,
     fetchInventoryPage,
     initialTarget,
     isAdmin,
@@ -917,7 +924,8 @@ export function InventoryScreen({
   }
 
   return (
-    <div className="mj-inventory-screen">
+    <div className={`mj-inventory-screen${embedded ? ' is-embedded' : ''}`}>
+      {!embedded && (
       <div className="mj-page-header">
         <div>
           <h1 className="mj-page-title">{isAdmin ? 'Inventario' : 'Stock e historial'}</h1>
@@ -957,6 +965,7 @@ export function InventoryScreen({
           )}
         </div>
       </div>
+      )}
 
       <FeedbackBanner kind="error" message={pageError} onDismiss={() => setPageError(null)} />
       <FeedbackBanner kind="success" message={pageSuccess} onDismiss={() => setPageSuccess(null)} />
@@ -991,7 +1000,7 @@ export function InventoryScreen({
       ) : (
         <>
           {/* SELECTOR DE SUCURSAL */}
-          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas" style={{ display: branchScope || branches.length === 1 ? 'none' : undefined }}>
+          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas" style={{ display: embedded || branchScope || branches.length === 1 ? 'none' : undefined }}>
             {branches.map((b) => {
               const isSelected = b.id === selectedBranchId;
               return (
@@ -1026,19 +1035,21 @@ export function InventoryScreen({
               <div className="mj-card-header mj-inv-panel-header">
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                    <span className="mj-sku-pill" title={selectedProductMeta.sku}>
-                      {selectedProductMeta.sku}
-                    </span>
+                    {!embedded && (
+                      <span className="mj-sku-pill" title={selectedProductMeta.sku}>
+                        {selectedProductMeta.sku}
+                      </span>
+                    )}
                     <span className="mj-badge mj-badge-neutral">
                       <BranchIcon size={14} />
                       {activeBranch.name}
                     </span>
-                    {!selectedProductMeta.active && (
+                    {!selectedProductMeta.active && !embedded && (
                       <span className="mj-badge mj-badge-danger">Producto inactivo</span>
                     )}
                   </div>
                   <h2 className="mj-card-title" style={{ fontSize: 21, marginTop: 8 }}>
-                    {selectedProductMeta.name}
+                    {embedded ? 'Stock y kárdex' : selectedProductMeta.name}
                   </h2>
                 </div>
 
@@ -1054,7 +1065,7 @@ export function InventoryScreen({
                     <RefreshIcon />
                     <span>Actualizar</span>
                   </button>
-                  {isAdmin && (
+                  {isAdmin && !embedded && (
                     <button
                       type="button"
                       className="mj-btn mj-btn-ghost mj-btn-sm"
@@ -1932,7 +1943,7 @@ export function InventoryScreen({
 
           {/* TABLA PRINCIPAL DE INVENTARIO POR SUCURSAL.
               La cajera llega aquí desde Productos para ver un producto: la lista ya la tiene allí. */}
-          {!isAdmin && selectedProductMeta ? null : !activeBranch ? (
+          {embedded || (!isAdmin && selectedProductMeta) ? null : !activeBranch ? (
             <div className="mj-card mj-empty-state">
               <BranchIcon size={28} />
               <h3>Elige una sucursal</h3>

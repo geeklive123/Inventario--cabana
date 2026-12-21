@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createAdminProduct,
   getAdminProduct,
@@ -13,16 +13,27 @@ import { BulkProductSheet } from '../components/BulkProductSheet';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   BranchIcon,
+  ChevronLeftIcon,
   ImageIcon,
+  InventoryIcon,
   PackageIcon,
   PlusIcon,
   RefreshIcon,
   SearchIcon,
   TrashIcon,
 } from '../components/Icons';
-import { ProductPresentationsBadges } from '../components/ProductBadges';
+import { InventoryStockBadge, ProductPresentationsBadges } from '../components/ProductBadges';
 import { ProductDetailModal } from '../components/ProductDetailModal';
-import type { AdminProduct, AdminProductPayload, AppScreen } from '../types/api';
+import { useAdminBranch } from '../hooks/adminBranch';
+import { InventoryScreen, type InitialInventoryTarget } from './InventoryScreen';
+import type {
+  AdminProduct,
+  AdminProductPayload,
+  AppScreen,
+  MeResponse,
+  ProductStockFilter,
+  SelectedWorkstation,
+} from '../types/api';
 import { precheckImageFile, resolveImageUrl } from '../utils/imageUrl';
 import {
   centsToDecimalInput,
@@ -36,7 +47,23 @@ interface AdminProductsScreenProps {
   initialEditProductId: number | null;
   onConsumeInitialEdit: () => void;
   onNavigate: (screen: AppScreen) => void;
+  /** Para mostrar el stock y el kárdex dentro de la ficha del producto. */
+  user?: MeResponse;
+  workstation?: SelectedWorkstation | null;
+  /** Abre directamente la ficha de un producto (por ejemplo desde Ver en sucursales). */
+  initialOpenProductId?: number | null;
+  onConsumeInitialOpen?: () => void;
 }
+
+const STOCK_FILTERS: Array<[ProductStockFilter, string]> = [
+  ['all', 'Todo el stock'],
+  ['out', 'Agotados'],
+  ['controlled', 'Controlado'],
+  ['unlimited', 'Ilimitado'],
+  ['unconfigured', 'Sin configurar'],
+];
+
+const noop = () => {};
 
 interface ProductFormState {
   sku: string;
@@ -165,7 +192,18 @@ export function AdminProductsScreen({
   initialEditProductId,
   onConsumeInitialEdit,
   onNavigate,
+  user,
+  workstation = null,
+  initialOpenProductId = null,
+  onConsumeInitialOpen,
 }: AdminProductsScreenProps) {
+  // Sucursal activa del menú: su stock se muestra junto a cada producto.
+  const branchScope = useAdminBranch();
+  const branchId = branchScope?.branchId ?? null;
+  const branchName = branchScope?.branch?.name ?? null;
+  const [stockFilter, setStockFilter] = useState<ProductStockFilter>('all');
+  // Ficha unificada: datos, precios, stock y kárdex de un producto.
+  const [openProduct, setOpenProduct] = useState<AdminProduct | null>(null);
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [searchInput, setSearchInput] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
@@ -173,6 +211,11 @@ export function AdminProductsScreen({
   const [perPage, setPerPage] = useState(25);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
+
+  const appliedQueryRef = useRef('');
+  appliedQueryRef.current = appliedQuery;
+  const perPageRef = useRef(25);
+  perPageRef.current = perPage;
 
   const [loading, setLoading] = useState(true);
   const [loadingModalProduct, setLoadingModalProduct] = useState(false);
@@ -204,8 +247,11 @@ export function AdminProductsScreen({
     return () => setNavigationGuard(NAV_GUARD_KEY, null);
   }, [formDirty]);
 
+  const scopeRef = useRef({ branchId, stockFilter });
+  scopeRef.current = { branchId, stockFilter };
+
   const loadProducts = useCallback(
-    async (q: string, targetPage: number, targetPerPage: number) => {
+    async (q: string, targetPage: number, targetPerPage: number, filter?: ProductStockFilter) => {
       setLoading(true);
       setPageError(null);
       try {
@@ -213,6 +259,8 @@ export function AdminProductsScreen({
           q,
           page: targetPage,
           perPage: targetPerPage,
+          branchId: scopeRef.current.branchId,
+          stock: filter ?? scopeRef.current.stockFilter,
         });
         setProducts(res.data);
         setPage(res.current_page);
@@ -228,9 +276,38 @@ export function AdminProductsScreen({
     [],
   );
 
+  // Carga inicial y al cambiar la sucursal activa (el stock mostrado es el de esa sucursal).
   useEffect(() => {
-    void loadProducts('', 1, 25);
-  }, [loadProducts]);
+    if (branchScope?.loading) return;
+    void loadProducts(appliedQueryRef.current, 1, perPageRef.current);
+  }, [loadProducts, branchId, branchScope?.loading]);
+
+  const openProductById = useCallback(async (productId: number) => {
+    setLoadingModalProduct(true);
+    setPageError(null);
+    try {
+      setOpenProduct(await getAdminProduct(productId));
+      document.documentElement.scrollTop = 0;
+    } catch (err) {
+      setPageError(err instanceof ApiError ? err.message : 'No se pudo abrir el producto.');
+    } finally {
+      setLoadingModalProduct(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialOpenProductId !== null) {
+      const id = initialOpenProductId;
+      onConsumeInitialOpen?.();
+      void openProductById(id);
+    }
+  }, [initialOpenProductId, onConsumeInitialOpen, openProductById]);
+
+  function closeOpenProduct() {
+    setOpenProduct(null);
+    // El stock pudo cambiar en la ficha: se refresca la lista.
+    void loadProducts(appliedQuery, page, perPage);
+  }
 
   const openEditById = useCallback(async (productId: number) => {
     setLoadingModalProduct(true);
@@ -503,13 +580,16 @@ export function AdminProductsScreen({
       if (formMode === 'create') {
         const created = await createAdminProduct(payload);
         setFormMode('closed');
-        setSuccessMsg(`Producto «${created.name}» creado. Configura su stock en Inventario.`);
+        setSuccessMsg(`Producto «${created.name}» creado. Ábrelo para configurar su stock.`);
         await loadProducts(appliedQuery, 1, perPage);
       } else if (formMode === 'edit' && editingId !== null) {
         const updated = await updateAdminProduct(editingId, payload);
         setFormMode('closed');
         setEditingId(null);
-        setProducts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setProducts((prev) =>
+          prev.map((item) => (item.id === updated.id ? { ...updated, stock: item.stock } : item)),
+        );
+        setOpenProduct((current) => (current?.id === updated.id ? { ...updated, stock: current.stock } : current));
         setSuccessMsg(`Producto «${updated.name}» actualizado.`);
       }
     } catch (err) {
@@ -547,10 +627,32 @@ export function AdminProductsScreen({
 
   return (
     <div className="mj-admin-products">
+      {openProduct ? (
+        <ProductWorkspace
+          key={openProduct.id}
+          product={openProduct}
+          user={user}
+          workstation={workstation}
+          branchId={branchId}
+          busy={loadingModalProduct}
+          onBack={closeOpenProduct}
+          onEdit={() => void openEditById(openProduct.id)}
+          onViewPhotos={() => setDetailProduct(openProduct)}
+          error={pageError}
+          success={successMsg}
+          onDismissError={() => setPageError(null)}
+          onDismissSuccess={() => setSuccessMsg(null)}
+        />
+      ) : (
+      <>
       <div className="mj-page-header">
         <div>
           <h1 className="mj-page-title">Productos</h1>
-          <p className="mj-page-subtitle">Crea y edita productos, precios, fotos y formas de venta.</p>
+          <p className="mj-page-subtitle">
+            {branchName
+              ? `Catálogo, precios y stock en ${branchName}. Abre un producto para ver su stock y kárdex.`
+              : 'Crea y edita productos, precios, fotos y formas de venta.'}
+          </p>
         </div>
 
         <div className="mj-page-actions">
@@ -626,6 +728,26 @@ export function AdminProductsScreen({
             <option value={50}>50 por página</option>
             <option value={100}>100 por página</option>
           </select>
+
+          {branchId !== null && (
+            <select
+              className="mj-select"
+              style={{ width: 'auto', minWidth: 150 }}
+              aria-label="Filtrar por stock"
+              value={stockFilter}
+              onChange={(e) => {
+                const next = e.target.value as ProductStockFilter;
+                setStockFilter(next);
+                void loadProducts(appliedQuery, 1, perPage, next);
+              }}
+            >
+              {STOCK_FILTERS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          )}
         </form>
 
         {loading ? (
@@ -640,7 +762,9 @@ export function AdminProductsScreen({
             <p>
               {appliedQuery
                 ? `Sin resultados para «${appliedQuery}».`
-                : 'Registra el primer producto con «Nuevo producto».'}
+                : stockFilter !== 'all'
+                  ? 'Ningún producto coincide con este filtro de stock.'
+                  : 'Registra el primer producto con «Nuevo producto».'}
             </p>
           </div>
         ) : (
@@ -651,10 +775,9 @@ export function AdminProductsScreen({
                   <tr>
                     <th>Producto</th>
                     <th>SKU</th>
-                    <th>Estado</th>
                     <th>Se vende por</th>
-                    <th>Costo</th>
-                    <th>Precios</th>
+                    <th>Precios y costo</th>
+                    {branchId !== null && <th>Stock</th>}
                     <th style={{ textAlign: 'right' }}>Acciones</th>
                   </tr>
                 </thead>
@@ -680,6 +803,12 @@ export function AdminProductsScreen({
                               <div className="mj-product-cell-meta">
                                 {[p.category, p.brand].filter(Boolean).join(' · ') || 'Sin categoría'}
                               </div>
+                              {!p.active && (
+                                <span className="mj-badge mj-badge-neutral" style={{ marginTop: 4 }}>
+                                  <span className="mj-dot is-hollow" aria-hidden="true" />
+                                  Inactivo
+                                </span>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -697,32 +826,20 @@ export function AdminProductsScreen({
                           </div>
                         </td>
 
-                        <td data-label="Estado">
-                          <span className={`mj-badge ${p.active ? 'mj-badge-success' : 'mj-badge-neutral'}`}>
-                            <span className={`mj-dot ${p.active ? '' : 'is-hollow'}`} aria-hidden="true" />
-                            {p.active ? 'Activo' : 'Inactivo'}
-                          </span>
-                        </td>
-
                         <td data-label="Se vende por">
                           <ProductPresentationsBadges product={p} />
                         </td>
 
-                        <td data-label="Costo">
-                          {p.cost_cents !== null ? (
-                            <span style={{ fontWeight: 700 }}>{formatCentsToBolivianos(p.cost_cents)}</span>
-                          ) : (
-                            <span className="mj-product-cell-meta">Sin costo</span>
-                          )}
-                        </td>
-
-                        <td data-label="Precios">
+                        <td data-label="Precios y costo">
                           <div className="mj-price-cell">
                             <div style={{ fontWeight: 800 }}>{formatCentsToBolivianos(p.retail_cents)}</div>
                             <div className="mj-price-cell-wholesale">
                               <span className="mj-badge mj-badge-wholesale">Mayorista</span>
                               <span>{formatCentsToBolivianos(p.wholesale_cents)}</span>
                               <span className="mj-product-cell-meta">desde {p.wholesale_min_units ?? 3} u.</span>
+                            </div>
+                            <div className="mj-product-cell-meta">
+                              {p.cost_cents !== null ? `Costo ${formatCentsToBolivianos(p.cost_cents)}` : 'Sin costo'}
                             </div>
                             {zeroPrice && (
                               <span className="mj-badge mj-badge-danger">
@@ -745,17 +862,27 @@ export function AdminProductsScreen({
                           </div>
                         </td>
 
+                        {branchId !== null && (
+                          <td data-label="Stock">
+                            {p.stock ? <InventoryStockBadge stock={p.stock} /> : null}
+                          </td>
+                        )}
+
                         <td className="is-stack-actions">
                           <div className="mj-row-actions">
                             <button
                               type="button"
                               className="mj-btn mj-btn-ghost mj-btn-sm"
-                              onClick={() => void handleViewDetail(p.id)}
+                              onClick={() =>
+                                user && branchId !== null
+                                  ? void openProductById(p.id)
+                                  : void handleViewDetail(p.id)
+                              }
                               disabled={loadingModalProduct}
-                              aria-label={`Ver ficha de ${p.name}`}
+                              aria-label={`Abrir ${p.name}`}
                             >
                               <EyeOpenIcon />
-                              <span>Ficha</span>
+                              <span>Abrir</span>
                             </button>
                             <button
                               type="button"
@@ -803,6 +930,8 @@ export function AdminProductsScreen({
           </>
         )}
       </div>
+      </>
+      )}
 
       <ProductDetailModal
         product={detailProduct}
@@ -1237,6 +1366,148 @@ export function AdminProductsScreen({
             </div>
           </form>
         </AdminDialog>
+      )}
+    </div>
+  );
+}
+
+interface ProductWorkspaceProps {
+  product: AdminProduct;
+  user?: MeResponse;
+  workstation: SelectedWorkstation | null;
+  branchId: number | null;
+  busy: boolean;
+  onBack: () => void;
+  onEdit: () => void;
+  onViewPhotos: () => void;
+  error: string | null;
+  success: string | null;
+  onDismissError: () => void;
+  onDismissSuccess: () => void;
+}
+
+/**
+ * Ficha unificada de un producto: arriba lo del catálogo (datos y precios, se edita con
+ * «Editar datos y precios») y debajo lo del inventario (stock y kárdex de la sucursal activa).
+ * Son acciones separadas: cambiar un precio nunca mueve stock y cada una queda en su registro.
+ */
+function ProductWorkspace({
+  product,
+  user,
+  workstation,
+  branchId,
+  busy,
+  onBack,
+  onEdit,
+  onViewPhotos,
+  error,
+  success,
+  onDismissError,
+  onDismissSuccess,
+}: ProductWorkspaceProps) {
+  const [brokenPhoto, setBrokenPhoto] = useState(false);
+  const photo = brokenPhoto ? null : resolveImageUrl(product.image_urls?.[0]);
+  const photoCount = (product.image_urls ?? []).length;
+  const target = useMemo<InitialInventoryTarget | null>(
+    () =>
+      branchId === null
+        ? null
+        : { branchId, productId: product.id, sku: product.sku, name: product.name, active: product.active },
+    [branchId, product.id, product.sku, product.name, product.active],
+  );
+  const facts: Array<[string, React.ReactNode]> = [
+    ['Precio al público', formatCentsToBolivianos(product.retail_cents)],
+    [
+      'Precio mayorista',
+      `${formatCentsToBolivianos(product.wholesale_cents)} desde ${product.wholesale_min_units ?? 3} u.`,
+    ],
+    ['Costo', product.cost_cents !== null ? formatCentsToBolivianos(product.cost_cents) : 'Sin costo'],
+    ['Se vende por', <ProductPresentationsBadges key="p" product={product} />],
+    ['Código de fábrica', product.factory_code || '—'],
+    ['Categoría y marca', [product.category, product.brand].filter(Boolean).join(' · ') || '—'],
+  ];
+
+  return (
+    <div className="mj-product-workspace">
+      <div className="mj-page-header">
+        <div style={{ minWidth: 0 }}>
+          <button type="button" className="mj-btn mj-btn-ghost mj-btn-sm mj-back-link" onClick={onBack}>
+            <ChevronLeftIcon size={16} />
+            <span>Volver a Productos</span>
+          </button>
+          <h1 className="mj-page-title">{product.name}</h1>
+          <div className="mj-workspace-meta">
+            <span className="mj-sku-pill" title={product.sku}>
+              {product.sku}
+            </span>
+            <span className={`mj-badge ${product.active ? 'mj-badge-success' : 'mj-badge-neutral'}`}>
+              <span className={`mj-dot ${product.active ? '' : 'is-hollow'}`} aria-hidden="true" />
+              {product.active ? 'Activo' : 'Inactivo'}
+            </span>
+          </div>
+        </div>
+        <div className="mj-page-actions">
+          <button type="button" className="mj-btn mj-btn-primary" onClick={onEdit} disabled={busy}>
+            <EditIcon />
+            <span>Editar datos y precios</span>
+          </button>
+        </div>
+      </div>
+
+      <FeedbackBanner kind="error" message={error} onDismiss={onDismissError} />
+      <FeedbackBanner kind="success" message={success} onDismiss={onDismissSuccess} />
+
+      <section className="mj-card mj-workspace-catalog" aria-labelledby="ws-catalog-title">
+        <div className="mj-card-header">
+          <h2 className="mj-card-title" id="ws-catalog-title">
+            <PackageIcon size={18} />
+            <span>Datos y precios</span>
+          </h2>
+          <span className="mj-product-cell-meta">Iguales en todas las sucursales</span>
+        </div>
+        <div className="mj-workspace-catalog-body">
+          <button
+            type="button"
+            className="mj-workspace-photo"
+            onClick={onViewPhotos}
+            disabled={photoCount === 0}
+            aria-label={photoCount > 0 ? `Ver fotos de ${product.name}` : 'Sin fotos'}
+          >
+            {photo ? (
+              <img src={photo} alt="" onError={() => setBrokenPhoto(true)} />
+            ) : (
+              <ImageIcon size={28} />
+            )}
+            {photoCount > 1 && <span className="mj-workspace-photo-count">{photoCount} fotos</span>}
+          </button>
+          <dl className="mj-workspace-facts">
+            {facts.map(([label, value]) => (
+              <div key={label} className="mj-workspace-fact">
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        {product.description && <p className="mj-workspace-description">{product.description}</p>}
+      </section>
+
+      {user && target ? (
+        <InventoryScreen
+          key={`${target.branchId}-${target.productId}`}
+          user={user}
+          workstation={workstation}
+          initialTarget={target}
+          onConsumeInitialTarget={noop}
+          onNavigate={noop}
+          embedded
+        />
+      ) : (
+        <div className="mj-card mj-empty-state">
+          <InventoryIcon size={28} />
+          <h3>Elige una sucursal</h3>
+          <p>Selecciona la sucursal activa en el menú para ver el stock y el kárdex.</p>
+        </div>
       )}
     </div>
   );

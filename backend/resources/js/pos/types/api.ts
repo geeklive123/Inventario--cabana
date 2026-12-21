@@ -127,9 +127,23 @@ export interface BranchCatalogProduct extends ProductBase {
   stock_configured: boolean;
 }
 
+/** Stock de un producto en una sucursal, tal como lo muestra InventoryStockBadge. */
+export interface ProductStockSummary {
+  branch_id: number;
+  configured: boolean;
+  mode: StockMode | null;
+  units: number | null;
+  label: string;
+}
+
+/** Filtro de stock del listado de Productos ('out' = controlado y agotado). */
+export type ProductStockFilter = 'all' | 'controlled' | 'unlimited' | 'unconfigured' | 'out';
+
 export interface AdminProduct extends ProductBase {
   active: boolean;
   cost_cents: number | null;
+  /** Solo si se pidió el listado con una sucursal. */
+  stock?: ProductStockSummary;
 }
 
 export interface AdminProductPayload {
