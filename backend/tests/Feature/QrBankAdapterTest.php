@@ -23,6 +23,8 @@ class QrBankAdapterTest extends TestCase {
     private string $generatedId='bank-1';
     private string $currency='BOB';
     private bool $authFail=false;
+    private bool $cancelTimeout=false;
+    private bool $cancelPaidRace=false;
     private bool $generationTimeout=false;
     private bool $status401=false;
     private bool $networkDown=false;
@@ -31,6 +33,7 @@ class QrBankAdapterTest extends TestCase {
     private bool $numericAmount=false;
     private bool $shortToken=false;
     private bool $wrongReference=false;
+    private bool $officialArray=false;
     private int $authCount=0;
     private int $generateCount=0;
 
@@ -54,10 +57,18 @@ class QrBankAdapterTest extends TestCase {
                 $png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=';
                 return Http::response(['responseCode'=>0,'qrId'=>$this->generatedId,'qrImage'=>$this->invalidImage ? 'bad-image' : $png],200);
             }
-            if (str_contains($url,'statusQR')) {
+            if (str_contains($url,'cancelQR')) {
+                if ($this->cancelTimeout) throw new ConnectionException('fake timeout');
+                $this->bankStatus=$this->cancelPaidRace ? '1' : '9';
+                return Http::response(['responseCode'=>0],200);
+            }
+            if (str_contains($url,'paidQR/20260101')) return Http::response(['responseCode'=>0,'paymentList'=>[
+                ['qrId'=>'bank-1','transactionId'=>'pago-ficticio','currency'=>'BOB','amount'=>'24.00','paymentDate'=>'2026-01-01','paymentTime'=>'12:00:00','extra'=>'ignorar']
+            ]],200);            if (str_contains($url,'statusQR')) {
                 if ($this->networkDown) throw new ConnectionException('fake network failure');
                 if ($this->status401) { $this->status401=false; return Http::response([],401); }
                 if ($this->numericAmount) return Http::response('{"responseCode":0,"statusQrCode":1,"payment":{"amount":24.00,"currency":"BOB","qrId":"bank-1","transactionId":"fake-payment-1"}}',200);
+                if ($this->officialArray) return Http::response(['responseCode'=>0,'statusQrCode'=>$this->bankStatus,'payment'=>[['amount'=>$this->amount,'currency'=>$this->currency,'qrId'=>$this->bankId,'transactionId'=>'bank-transaction-distinct']]],200);
                 $ref=$this->wrongReference ? 'incorrecta' : QrPaymentAttempt::where('bank_qr_id',$this->bankId)->value('commercial_reference');
                 return Http::response(['responseCode'=>0,'statusQrCode'=>$this->bankStatus,'payment'=>['amount'=>$this->amount,'currency'=>$this->currency,'qrId'=>$this->bankId,'transactionId'=>'fake-payment-1','commercialReference'=>$ref]],200);
             }
@@ -76,6 +87,11 @@ class QrBankAdapterTest extends TestCase {
         return compact('user','other','admin','branch','session','product','id');
     }
 
+    private function rejectCorrelationForTest(): void {
+        app()->instance(QrReferenceVerifier::class,new class extends QrReferenceVerifier {
+            public function verify(QrPaymentAttempt $attempt,array $bankResult): bool { return false; }
+        });
+    }
     private function trustOnlyFictitiousCorrelation(): void {
         app()->instance(QrReferenceVerifier::class,new class extends QrReferenceVerifier {
             public function verify(QrPaymentAttempt $attempt,array $bankResult): bool {
@@ -84,8 +100,136 @@ class QrBankAdapterTest extends TestCase {
         });
     }
 
-    public function test_generation_pending_and_confirmed_preserve_payment_without_creating_sale(): void {
+    public function test_cancel_checks_before_and_after_and_preserves_uncertainty(): void {
         $f=$this->setupBank();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertJsonPath('status','pending');
+        $this->actingAs($f['other'])->postJson('/api/qr-attempts/'.$f['id'].'/cancel-bank')->assertForbidden();
+        $this->actingAs($f['user'])->postJson('/api/qr-attempts/'.$f['id'].'/cancel-bank')->assertOk()->assertJsonPath('status','cancelled');
+        $this->assertDatabaseHas('qr_attempt_events',['event'=>'cancellation_checked','to_status'=>'cancelled']);
+        $this->assertDatabaseCount('sales',0);
+    }
+    public function test_cancel_timeout_keeps_attempt_active_and_blocks_new_charge(): void {
+        $f=$this->setupBank(); $this->cancelTimeout=true;
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/cancel-bank')->assertJsonPath('status','unknown')->assertJsonPath('issue_code','cancellation_unconfirmed');
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/cancel-bank')->assertStatus(409);
+        $this->withHeader('Idempotency-Key',(string)Str::uuid())->postJson('/api/qr-attempts',['session_id'=>$f['session'],'items'=>[['sku'=>'SKU-1','presentation'=>'unit','quantity'=>1]]])->assertStatus(409);
+        $this->withHeader('Idempotency-Key',(string)Str::uuid())->postJson('/api/sales',['session_id'=>$f['session'],'payment_method'=>'cash','received_cents'=>1000,
+            'items'=>[['sku'=>'SKU-1','presentation'=>'unit','quantity'=>1]]])->assertStatus(422);
+        $this->assertDatabaseCount('sales',0);
+    }
+    public function test_payment_during_cancellation_is_retained_for_review(): void {
+        $f=$this->setupBank(); $this->cancelPaidRace=true;
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/cancel-bank')->assertJsonPath('status','review')->assertJsonPath('issue_code','payment_during_cancellation');
+        $attempt=QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail();
+        $this->assertTrue($attempt->bank_evidence['confirmed']);
+        $this->assertDatabaseCount('sales',0);
+    }
+    public function test_manual_reconciliation_classifies_late_duplicate_and_unassociated(): void {
+        $f=$this->setupBank();
+        QrPaymentAttempt::where('public_id',$f['id'])->update(['bank_qr_id'=>'late-qr','expires_at'=>'2025-12-31 23:00:00']);
+        $payments=[
+            ['qrId'=>'late-qr','transactionId'=>'pago-uno','currency'=>'BOB','amount'=>'24.00','paymentDate'=>'2026-01-01','paymentTime'=>'12:00:00'],
+            ['qrId'=>'otro-qr','transactionId'=>'pago-doble','currency'=>'BOB','amount'=>'1.00','paymentDate'=>'2026-01-01','paymentTime'=>'12:00:00'],
+            ['qrId'=>'otro-qr-2','transactionId'=>'pago-doble','currency'=>'BOB','amount'=>'1.00','paymentDate'=>'2026-01-01','paymentTime'=>'12:00:00'],
+            ['qrId'=>'desconocido','transactionId'=>'pago-tres','currency'=>'BOB','amount'=>'1.00','paymentDate'=>'2026-01-01','paymentTime'=>'12:00:00'],
+        ];
+        app()->instance(BancoEconomicoAdapter::class,new class($payments) extends BancoEconomicoAdapter {
+            public function __construct(private array $fixture) {}
+            public function paidOn(string $date): array { return $this->fixture; }
+        });
+        $this->actingAs($f['admin'])->postJson('/api/admin/branches/'.$f['branch'].'/qr-reconciliations',['date'=>'2026-01-01','reason'=>'Revisión ficticia'])
+            ->assertOk()->assertJsonPath('items.0.classification','late')->assertJsonPath('items.1.classification','duplicate')
+            ->assertJsonPath('items.2.classification','duplicate')->assertJsonPath('items.3.classification','unassociated');
+        $this->assertDatabaseCount('sales',0);
+    }
+    public function test_manual_reconciliation_is_admin_audited_and_does_not_finalize(): void {
+        $f=$this->setupBank();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $path='/api/admin/branches/'.$f['branch'].'/qr-reconciliations';
+        $this->postJson($path,['date'=>'2026-01-01','reason'=>'Revisión ficticia'])->assertForbidden();
+        $this->actingAs($f['admin'])->postJson($path,['date'=>'2026-01-01','reason'=>'Revisión ficticia'])
+            ->assertOk()->assertJsonPath('items.0.classification','pending')->assertJsonPath('items.0.attempt_id',$f['id']);
+        $this->assertDatabaseHas('qr_reconciliation_runs',['user_id'=>$f['admin']->id,'branch_id'=>$f['branch'],'reason'=>'Revisión ficticia']);
+        $this->assertDatabaseCount('sales',0);
+    }
+    public function test_cancel_and_paid_list_are_simulated_and_do_not_finalize_sales(): void {
+        $f=$this->setupBank();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $attempt=QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail();
+        $adapter=app(BancoEconomicoAdapter::class);
+        $adapter->cancel($attempt);
+        $payments=$adapter->paidOn('20260101');
+        $this->assertCount(1,$payments);
+        $this->assertSame('bank-1',$payments[0]['qrId']);
+        $this->assertSame('24.00',$payments[0]['amount']);
+        $this->assertArrayNotHasKey('extra',$payments[0]);
+        $this->assertDatabaseCount('sales',0);
+        $this->assertDatabaseHas('qr_payment_attempts',['id'=>$attempt->id,'status'=>'pending']);
+        try { $adapter->paidOn('20260230'); $this->fail('Fecha inválida aceptada'); }
+        catch (QrBankException $e) { $this->assertSame('invalid_paid_date',$e->issue); }
+    }
+    public function test_check_does_not_contact_bank_when_attempt_is_already_locked(): void {
+        $f=$this->setupBank();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $attempt=QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail();
+        $lock=\Illuminate\Support\Facades\Cache::lock('cabana:qr:check:'.$attempt->id,30);
+        $this->assertTrue($lock->get());
+        try {
+            $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('status','pending');
+            $this->assertNull($attempt->fresh()->last_checked_at);
+        } finally { $lock->release(); }
+    }
+    public function test_settings_cannot_change_while_qr_attempt_is_active(): void {
+        $f=$this->setupBank();
+        $f['admin']->password='identidad-falsa'; $f['admin']->can_manage_bank_settings=true; $f['admin']->save();
+        $this->actingAs($f['admin'])->putJson('/api/admin/bank-settings',[
+            'environment'=>'production','base_url'=>'https://apimkt.baneco.com.bo/ApiGateway/',
+            'username'=>'ficticio','password'=>'ficticia','aes_key'=>'ficticia','account_credit'=>'ficticia','current_password'=>'identidad-falsa',
+        ])->assertUnprocessable();
+        $this->assertDatabaseCount('bank_settings',0);
+    }
+    public function test_adapter_uses_saved_encrypted_settings_in_testing(): void {
+        $f=$this->setupBank();
+        $stored=new \App\Models\BankSetting; $stored->id=1; $stored->environment='certification';
+        $stored->base_url='https://stored-bank.example.test/'; $stored->credentials=['username'=>'u-ficticio','password'=>'p-ficticio','aes_key'=>'k-ficticia','account_credit'=>'c-ficticia','branch_code'=>''];
+        $stored->enabled=false; $stored->save();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk()->assertJsonPath('status','pending');
+        Http::assertSent(fn(Request $r)=>str_starts_with($r->url(),'https://stored-bank.example.test/') && str_contains($r->url(),'generateQR'));
+    }
+    public function test_branch_code_accepts_five_characters_and_rejects_six_before_network(): void {
+        $f=$this->setupBank();
+        $attempt=QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail();
+        config(['baneco.branch_code'=>'ABCDEF']);
+        try { app(BancoEconomicoAdapter::class)->generate($attempt); $this->fail('Código largo aceptado'); }
+        catch (QrBankException $e) { $this->assertSame('invalid_branch_code',$e->issue); }
+        config(['baneco.branch_code'=>'ABCDE']);
+        try { app(BancoEconomicoAdapter::class)->generate($attempt); $this->fail('Falta vencimiento'); }
+        catch (QrBankException $e) { $this->assertSame('missing_expiry',$e->issue); }
+        $this->assertSame(0,$this->generateCount);
+    }
+    public function test_official_payment_array_correlates_by_qr_id_and_creates_one_sale(): void {
+        $f=$this->setupBank(); $this->officialArray=true;
+        $pilot=new class extends \App\Services\LocalPrintPilot {
+            public function enabled(): bool { return true; }
+            protected function send(string $bytes): void { throw new \LogicException('No se imprime en pruebas.'); }
+        };
+        app()->instance(\App\Services\LocalPrintPilot::class,$pilot);
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk()->assertJsonPath('status','pending');
+        $this->assertDatabaseCount('sales',0); $this->assertDatabaseCount('local_print_jobs',0);
+        $this->bankStatus='1';
+        $sale=$this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('status','completed')->json('sale_id');
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('sale_id',$sale);
+        $attempt=QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail();
+        $this->assertNotSame($attempt->commercial_reference,$attempt->bank_payment_id);
+        $this->assertSame('bank-transaction-distinct',$attempt->bank_payment_id);
+        $this->assertTrue($attempt->bank_evidence['reference_verified']);
+        $this->assertDatabaseCount('sales',1); $this->assertDatabaseCount('inventory_movements',1); $this->assertDatabaseCount('local_print_jobs',1);
+        $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>2]);
+    }
+    public function test_generation_pending_and_confirmed_preserve_payment_without_creating_sale(): void {
+        $f=$this->setupBank(); $this->rejectCorrelationForTest();
         $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk()->assertJsonPath('status','pending')->assertJsonPath('image_available',true);
         $this->get('/api/qr-attempts/'.$f['id'].'/image')->assertOk()->assertHeader('Content-Type','image/png');
         $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('status','pending');
@@ -146,7 +290,7 @@ class QrBankAdapterTest extends TestCase {
     }
 
     public function test_numeric_json_amount_is_compared_exactly_without_float(): void {
-        $f=$this->setupBank(); $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $f=$this->setupBank(); $this->rejectCorrelationForTest(); $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
         $this->numericAmount=true;
         $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('bank_payment_confirmed',true)->assertJsonPath('status','review');
         $this->assertDatabaseCount('sales',0);
@@ -159,7 +303,7 @@ class QrBankAdapterTest extends TestCase {
     }
 
     public function test_same_bank_payment_on_two_attempts_is_preserved_for_review(): void {
-        $f=$this->setupBank(); $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk(); $this->bankStatus='1';
+        $f=$this->setupBank(); $this->rejectCorrelationForTest(); $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk(); $this->bankStatus='1';
         $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','review');
         $r=DB::table('registers')->insertGetId(['branch_id'=>$f['branch'],'name'=>'Otra caja']);
         $s=DB::table('register_sessions')->insertGetId(['register_id'=>$r,'user_id'=>$f['other']->id,'opening_cents'=>0,'opened_at'=>now()]);
@@ -197,6 +341,12 @@ class QrBankAdapterTest extends TestCase {
         $this->assertSame(2,$this->authCount); $this->travelBack();
     }
 
+    public function test_browser_simulator_cannot_be_constructed_in_cli(): void {
+        putenv('CABANA_QR_BROWSER_DEMO=1');
+        try { new \App\Services\LocalBrowserQrBank(); $this->fail('El simulador no debe iniciarse desde CLI.'); }
+        catch (\LogicException $e) { $this->assertSame('Simulador QR no permitido.',$e->getMessage()); }
+        finally { putenv('CABANA_QR_BROWSER_DEMO'); }
+    }
     public function test_network_is_disabled_outside_testing_even_when_enabled(): void {
         $f=$this->setupBank(); app()->detectEnvironment(fn ()=>'production');
         try { app(BancoEconomicoAdapter::class)->generate(QrPaymentAttempt::where('public_id',$f['id'])->firstOrFail()); $this->fail('La red bancaria debe estar bloqueada.'); }
@@ -219,7 +369,7 @@ class QrBankAdapterTest extends TestCase {
     }
 
     public function test_invalid_image_preserves_known_qr_id_for_recovery(): void {
-        $f=$this->setupBank(); $this->invalidImage=true;
+        $f=$this->setupBank(); $this->rejectCorrelationForTest(); $this->invalidImage=true;
         $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk()->assertJsonPath('status','unknown');
         $this->assertDatabaseHas('qr_payment_attempts',['public_id'=>$f['id'],'bank_qr_id'=>'bank-1']);
         $this->bankStatus='1';
@@ -242,6 +392,26 @@ class QrBankAdapterTest extends TestCase {
         $this->actingAs($f['admin'])->getJson('/api/branches/'.$f['branch'].'/reports/cash?from='.$date.'&to='.$date)->assertOk()->assertJsonPath('summary.qr_sale.known_amount_cents',2400)->assertJsonPath('summary.cash_sale.known_amount_cents',0);
     }
 
+    public function test_confirmed_qr_enqueues_one_customer_ticket_without_cash_fields(): void {
+        $f=$this->setupBank(); $this->trustOnlyFictitiousCorrelation();
+        $pilot=new class extends \App\Services\LocalPrintPilot {
+            public function enabled(): bool { return true; }
+            protected function send(string $bytes): void { throw new \LogicException('La prueba no imprime.'); }
+        };
+        app()->instance(\App\Services\LocalPrintPilot::class,$pilot);
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
+        $this->assertDatabaseCount('local_print_jobs',0);
+        $this->bankStatus='1';
+        $sale=$this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','completed')->json('sale_id');
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('sale_id',$sale);
+        $this->assertDatabaseCount('sales',1);
+        $this->assertDatabaseCount('local_print_jobs',1);
+        $this->assertDatabaseHas('local_print_jobs',['sale_id'=>$sale,'copy_type'=>'cliente','status'=>'pending']);
+        $document=$pilot->render($sale,'cliente');
+        $this->assertStringContainsString('Metodo: QR',$document);
+        $this->assertStringNotContainsString('EFECTIVO:',$document);
+        $this->assertSame(1,substr_count($document,"\x1d\x56\x42\x00"));
+    }
     public function test_public_price_and_unlimited_inventory_are_recorded_without_fictitious_stock(): void {
         $f=$this->setupBank(1,'unlimited'); $this->amount='10.00'; $this->trustOnlyFictitiousCorrelation();
         $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk(); $this->bankStatus='1';
@@ -253,9 +423,9 @@ class QrBankAdapterTest extends TestCase {
 
     public function test_two_units_use_public_price_and_cash_is_separate_from_qr(): void {
         $f=$this->setupBank(2); $this->amount='20.00'; $this->trustOnlyFictitiousCorrelation();
-        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
         $this->withHeader('Idempotency-Key',(string)Str::uuid())->postJson('/api/sales',['session_id'=>$f['session'],'payment_method'=>'cash','received_cents'=>1000,
             'items'=>[['sku'=>'SKU-1','presentation'=>'unit','quantity'=>1]]])->assertCreated();
+        $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk();
         $this->bankStatus='1';
         $sale=$this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('status','completed')->json('sale_id');
         $this->assertDatabaseHas('sale_lines',['sale_id'=>$sale,'units'=>2,'unit_price_cents'=>1000,'subtotal_cents'=>2000]);

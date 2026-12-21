@@ -75,6 +75,7 @@ class PosService {
         return DB::transaction(function () use ($user,$session,$items,$received,$expectedTotal) {
             $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) $this->fail('Sesión de caja no disponible.');
+            if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->whereIn('status',['generating','pending','unknown','review'])->exists()) $this->fail('Hay un cobro QR sin resolver en esta caja.');
             $r=DB::table('registers')->where('id',$s->register_id)->first(); $this->authorized($user,$r->branch_id);
             $quote=$this->quote($r->branch_id,$items,true);
             // La excepción revierte la transacción: no se registra la venta ni se reserva la clave idempotente.
@@ -124,7 +125,10 @@ class PosService {
                     'presentation'=>$presentation,'presentation_quantity'=>$presentation === null ? null : $presentationQuantity]);
             }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }
-            if ($method==='cash') app(LocalPrintPilot::class)->enqueue((int)$sale);
+            app(LocalPrintPilot::class)->enqueue((int)$sale);
+            if ($method==='qr') DB::afterCommit(function () use ($sale) {
+                try { app(LocalPrintPilot::class)->process((int)$sale); } catch (\Throwable) { /* La venta ya está confirmada. */ }
+            });
             return $sale;
     }
     public function changeStockMode(int $user, int $branch, int $product, string $mode, ?int $physicalUnits): void {

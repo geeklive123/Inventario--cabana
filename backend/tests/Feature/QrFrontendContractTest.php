@@ -77,7 +77,7 @@ class QrFrontendContractTest extends TestCase {
         DB::table('stocks')->insert(['branch_id'=>$branch,'product_id'=>$product,'mode'=>'unlimited','units'=>0]);
         $id=$this->actingAs($user)->withHeader('Idempotency-Key',(string)Str::uuid())->postJson('/api/qr-attempts',
             ['session_id'=>$session,'items'=>[['sku'=>'001','presentation'=>'unit','quantity'=>1]]])->assertCreated()->json('id');
-        $this->postJson('/api/qr-attempts/'.$id.'/generate')->assertOk()->assertExactJsonStructure(['id','status','issue_code','image_available'])->assertJsonPath('status','pending');
+        $this->postJson('/api/qr-attempts/'.$id.'/generate')->assertOk()->assertExactJsonStructure(['id','status','issue_code','image_available','expires_at'])->assertJsonPath('status','pending')->assertJsonPath('expires_at',QrPaymentAttempt::where('public_id',$id)->firstOrFail()->expires_at->toISOString());
         $this->get('/api/qr-attempts/'.$id.'/image')->assertOk()->assertHeader('Content-Type','image/png')->assertHeader('Cache-Control','no-store, private');
         $this->postJson('/api/qr-attempts/'.$id.'/check')->assertOk()->assertExactJsonStructure(['id','status','issue_code','bank_payment_confirmed','bank_reported_paid','sale_id'])->assertJsonPath('status','pending')->assertJsonPath('sale_id',null);
         $this->assertDatabaseCount('sales',0);

@@ -9,11 +9,22 @@ use Illuminate\Support\Facades\Http;
 
 /** Adaptado del gateway interno de Masa Maná. En esta fase nunca contacta un banco real. */
 class BancoEconomicoAdapter implements QrBankAdapter {
+    private ?array $settingsSnapshot=null;
+    /** La configuración guardada solo se consume dentro del bloqueo de pruebas existente. */
+    private function setting(string $key): mixed {
+        if ($this->settingsSnapshot===null) {
+            $stored=\App\Models\BankSetting::find(1);
+            $this->settingsSnapshot=$stored ? array_merge($stored->credentials,['base_url'=>$stored->base_url]) : [];
+        }
+        return array_key_exists($key,$this->settingsSnapshot) ? $this->settingsSnapshot[$key] : config('baneco.'.$key);
+    }
     private function ready(): void {
         if (!app()->environment('testing') || !config('baneco.enabled')) throw new QrBankException('bank_disabled');
-        $url=(string)config('baneco.base_url');
+        $url=(string)$this->setting('base_url');
         if (!str_starts_with($url,'https://') || parse_url($url,PHP_URL_USER) || parse_url($url,PHP_URL_PASS)) throw new QrBankException('invalid_bank_url');
-        foreach (['username','password','aes_key','account_credit'] as $key) if (!is_string(config('baneco.'.$key)) || config('baneco.'.$key)==='') throw new QrBankException('missing_bank_configuration');
+        foreach (['username','password','aes_key','account_credit'] as $key) if (!is_string($this->setting($key)) || $this->setting($key)==='') throw new QrBankException('missing_bank_configuration');
+        $branch=$this->setting('branch_code');
+        if (!is_string($branch) || mb_strlen($branch)>5) throw new QrBankException('invalid_branch_code');
     }
     private function request(string $method,string $path,?array $query=null,?string $body=null,?string $token=null,bool $uncertain=false) {
         $this->ready();
@@ -22,11 +33,11 @@ class BancoEconomicoAdapter implements QrBankAdapter {
             $req=Http::acceptJson()->connectTimeout((int)config('baneco.connect_timeout'))->timeout((int)config('baneco.timeout'))->withoutRedirecting();
             if ($token!==null) $req=$req->withToken($token);
             if ($body!==null) $req=$req->withBody($body,'application/json');
-            return $req->send($method,rtrim((string)config('baneco.base_url'),'/').'/'.$path,$query ? ['query'=>$query] : []);
+            return $req->send($method,rtrim((string)$this->setting('base_url'),'/').'/'.$path,$query ? ['query'=>$query] : []);
         } catch (\Throwable) { throw new QrBankException('bank_unreachable',$uncertain); }
     }
     private function encryptForBank(string $plain): string {
-        $response=$this->request('GET','api/authentication/encrypt',['text'=>$plain,'aesKey'=>config('baneco.aes_key')]);
+        $response=$this->request('GET','api/authentication/encrypt',['text'=>$plain,'aesKey'=>$this->setting('aes_key')]);
         if (!$response->successful()) throw new QrBankException('bank_authentication_failed');
         $value=json_decode($response->body(),true);
         if (!is_string($value)) $value=json_last_error()!==JSON_ERROR_NONE ? trim($response->body()) : null;
@@ -35,17 +46,20 @@ class BancoEconomicoAdapter implements QrBankAdapter {
     }
     private function token(bool $refresh=false): string {
         $this->ready();
-        $key='cabana:baneco:token:'.hash('sha256',(string)config('baneco.base_url').'|'.(string)config('baneco.username').'|'.(string)config('baneco.password').'|'.(string)config('baneco.aes_key'));
-        if ($refresh) Cache::forget($key);
+        $key='cabana:baneco:token:'.hash('sha256',(string)$this->setting('base_url').'|'.(string)$this->setting('username').'|'.(string)$this->setting('password').'|'.(string)$this->setting('aes_key'));
+        $previous=$refresh ? Cache::get($key) : null;
+        return Cache::lock($key.':lock',40)->block(5,function () use ($key,$refresh,$previous): string {
+        if ($refresh && Cache::get($key)===$previous) Cache::forget($key);
         $cached=Cache::get($key);
         if (is_string($cached)) { try { return Crypt::decryptString($cached); } catch (\Throwable) { Cache::forget($key); } }
-        $data=$this->decode($this->request('POST','api/authentication/authenticate',body:json_encode(['userName'=>config('baneco.username'),'password'=>$this->encryptForBank((string)config('baneco.password'))],JSON_THROW_ON_ERROR)));
+        $data=$this->decode($this->request('POST','api/authentication/authenticate',body:json_encode(['userName'=>$this->setting('username'),'password'=>$this->encryptForBank((string)$this->setting('password'))],JSON_THROW_ON_ERROR)));
         $token=$data['token'] ?? null;
         if (!is_string($token) || $token==='' || strlen($token)>16384) throw new QrBankException('bank_authentication_failed');
         $parts=explode('.',$token); $payload=isset($parts[1]) ? json_decode((string)base64_decode(strtr($parts[1],'-_','+/')),true) : null;
         $ttl=isset($payload['exp']) && is_numeric($payload['exp']) ? max(1,min(1800,(int)$payload['exp']-time()-60)) : 600;
         Cache::put($key,Crypt::encryptString($token),$ttl);
         return $token;
+        });
     }
     private function decode($response,bool $uncertain=false): array {
         if (!$response->successful()) throw new QrBankException('bank_http_'.$response->status(),$uncertain);
@@ -68,12 +82,12 @@ class BancoEconomicoAdapter implements QrBankAdapter {
     public function generate(QrPaymentAttempt $attempt): array {
         $this->ready();
         if (!$attempt->expires_at) throw new QrBankException('missing_expiry');
-        $account=$this->encryptForBank((string)config('baneco.account_credit'));
+        $account=$this->encryptForBank((string)$this->setting('account_credit'));
         $token=$this->token();
         $cents=(int)$attempt->total_cents; $amount=intdiv($cents,100).'.'.str_pad((string)($cents%100),2,'0',STR_PAD_LEFT);
         $body=['transactionId'=>$attempt->commercial_reference,'accountCredit'=>$account,'currency'=>$attempt->currency,'amount'=>'__AMOUNT__',
             'description'=>'Importadora Cabana','dueDate'=>$attempt->expires_at->copy()->timezone('America/La_Paz')->format('Y-m-d'),'singleUse'=>true,'modifyAmount'=>false];
-        if (config('baneco.branch_code')) $body['branchCode']=config('baneco.branch_code');
+        if ($this->setting('branch_code')) $body['branchCode']=$this->setting('branch_code');
         $json=str_replace('"__AMOUNT__"',$amount,json_encode($body,JSON_THROW_ON_ERROR));
         $data=$this->decode($this->request('POST','api/qrsimple/generateQR',body:$json,token:$token,uncertain:true),true);
         $id=$data['qrId'] ?? null; $image=$data['qrImage'] ?? null;
@@ -83,6 +97,35 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         $info=$bytes===false ? false : @getimagesizefromstring($bytes);
         if (!$info || !in_array($info['mime'],['image/png','image/jpeg'],true) || $info[0]>4096 || $info[1]>4096) throw new QrBankException('invalid_qr_image',true,$id);
         return ['bank_qr_id'=>$id,'qr_image'=>'data:'.$info['mime'].';base64,'.base64_encode($bytes)];
+    }
+    /** Operación aislada: un resultado incierto nunca demuestra cancelación. */
+    public function cancel(QrPaymentAttempt $attempt): void {
+        $this->ready();
+        if (!is_string($attempt->bank_qr_id) || !preg_match('/\A[A-Za-z0-9_-]{1,190}\z/D',$attempt->bank_qr_id)) throw new QrBankException('missing_qr_id');
+        $body=json_encode(['qrId'=>$attempt->bank_qr_id],JSON_THROW_ON_ERROR);
+        $this->decode($this->request('DELETE','api/qrsimple/cancelQR',body:$body,token:$this->token(),uncertain:true),true);
+    }
+    /** Evidencia para conciliación; no confirma ni finaliza ventas. */
+    public function paidOn(string $date): array {
+        $this->ready();
+        $parsed=\DateTimeImmutable::createFromFormat('!Ymd',$date);
+        if (!$parsed || $parsed->format('Ymd')!==$date) throw new QrBankException('invalid_paid_date');
+        $path='api/qrsimple/v2/paidQR/'.$date;
+        $response=$this->request('GET',$path,token:$this->token());
+        if ($response->status()===401) $response=$this->request('GET',$path,token:$this->token(true));
+        $data=$this->decode($response); $list=$data['paymentList'] ?? null;
+        if (!is_array($list) || !array_is_list($list)) throw new QrBankException('invalid_paid_list');
+        $out=[];
+        foreach ($list as $payment) {
+            if (!is_array($payment) || !is_string($payment['qrId'] ?? null) || !preg_match('/\A[A-Za-z0-9_-]{1,190}\z/D',$payment['qrId'])
+                || !is_string($payment['transactionId'] ?? null) || trim($payment['transactionId'])==='' || strlen($payment['transactionId'])>190
+                || !in_array($payment['currency'] ?? null,['BOB','USD'],true) || !is_string($payment['amount'] ?? null)
+                || !preg_match('/\A\d{1,15}(?:\.\d{1,2})?\z/D',$payment['amount']) || (int)str_replace('.','',$payment['amount'])===0
+                || !is_string($payment['paymentDate'] ?? null) || !in_array($payment['paymentDate'],[$parsed->format('Y-m-d'),$parsed->format('Y-m-d').'T00:00:00'],true)
+                || !is_string($payment['paymentTime'] ?? null) || !preg_match('/\A(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\z/D',$payment['paymentTime'])) throw new QrBankException('invalid_paid_list');
+            $out[]=array_intersect_key($payment,array_flip(['qrId','transactionId','currency','amount','paymentDate','paymentTime']));
+        }
+        return $out;
     }
     public function check(QrPaymentAttempt $attempt): array {
         $this->ready();

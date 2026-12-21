@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  apiRequest,
   cancelPreparedQrAttempt,
   checkQrAttempt,
   createCashSale,
@@ -66,6 +67,7 @@ import {
 import { clearCartDraft, readCartDraft, saveCartDraft } from '../utils/cartDraft';
 import { formatServerTime } from '../utils/datetime';
 import { clearPendingSale, savePendingSale } from '../utils/pendingSale';
+import { useQrPolling } from '../utils/useQrPolling';
 import {
   centsToDecimalInput,
   formatCentsToBolivianos,
@@ -140,6 +142,7 @@ interface PosScreenProps {
    * en suites de pruebas aisladas.
    */
   qrCheckoutEnabled?: boolean;
+  qrSimulated?: boolean;
 }
 
 function defaultPresentation(p: BranchCatalogProduct): ProductPresentation | null {
@@ -213,6 +216,7 @@ export function PosScreen({
   onChangeUncertainSale,
   recoveryError,
   qrCheckoutEnabled = false,
+  qrSimulated = false,
 }: PosScreenProps) {
   const isAdmin = user.role === 'admin';
 
@@ -307,6 +311,8 @@ export function PosScreen({
   // ==================== ESTADO DE COBRO QR (UI-09 — CONTRATO INTEGRACION_FRONTEND_QR.md) ====================
   const [activeQrAttempt, setActiveQrAttempt] = useState<ActiveQrAttemptState | null>(null);
   const [qrRecoveryError, setQrRecoveryError] = useState<string | null>(null);
+  const [qrRecoveryLoading, setQrRecoveryLoading] = useState(false);
+  const qrRecoveryBlocked = qrCheckoutEnabled && (qrRecoveryLoading || qrRecoveryError !== null);
   const [qrRecoveryRetrySeq, setQrRecoveryRetrySeq] = useState(0);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [qrGenerating, setQrGenerating] = useState(false);
@@ -538,9 +544,11 @@ export function PosScreen({
   useEffect(() => {
     if (!qrCheckoutEnabled || !currentSession) {
       setQrRecoveryError(null);
+      setQrRecoveryLoading(false);
       return;
     }
     let cancelled = false;
+    setQrRecoveryLoading(true);
     async function checkSessionPendingQr() {
       if (!currentSession) return;
       try {
@@ -586,6 +594,8 @@ export function PosScreen({
             'No se pudo comprobar si existe un cobro QR pendiente en esta sesión. Reintenta antes de emitir un nuevo QR.',
           );
         }
+      } finally {
+        if (!cancelled) setQrRecoveryLoading(false);
       }
     }
     void checkSessionPendingQr();
@@ -963,6 +973,7 @@ export function PosScreen({
               status: gen.status,
               issueCode: gen.issue_code,
               imageAvailable: gen.image_available,
+              expiresAt: gen.expires_at ?? null,
               communicationError: null,
             }
           : prev,
@@ -997,6 +1008,7 @@ export function PosScreen({
       setQrModalOpen(true);
       return;
     }
+    if (qrRecoveryLoading || qrRecoveryError) return;
     if (!currentSession) {
       setSaleError('Debes tener una sesión de caja abierta para iniciar un cobro QR.');
       return;
@@ -1051,6 +1063,9 @@ export function PosScreen({
       setQrModalOpen(true);
       await handleGenerateQrForAttempt(created.id);
     } catch (err) {
+      if (!(err instanceof ApiError) || err.isUncertainNetwork || err.status >= 500) {
+        setQrRecoveryError('No se confirmó la creación del intento. Consulta la sesión antes de emitir otro QR.');
+      }
       if (err instanceof ApiError) {
         setSaleError(err.message);
       } else {
@@ -1105,6 +1120,22 @@ export function PosScreen({
     }
   }
 
+  // Solo consulta mientras la cajera espera; ante error se pausa hasta reintento manual.
+  useQrPolling(
+    Boolean(qrCheckoutEnabled && qrModalOpen && !qrCancelling && activeQrAttempt?.status === 'pending' && !activeQrAttempt.communicationError),
+    () => { void handleCheckQrStatus(); },
+  );
+
+  async function handleCancelBankQr() {
+    if (!activeQrAttempt || activeQrAttempt.status !== 'pending' || qrCancelling || qrChecking) return;
+    const id=activeQrAttempt.publicId; setQrCancelling(true);
+    try {
+      const result=await apiRequest<{status: QrAttemptStatus; issue_code: string | null}>(`/api/qr-attempts/${encodeURIComponent(id)}/cancel-bank`,{method:'POST'});
+      setActiveQrAttempt((prev)=>prev && prev.publicId===id ? {...prev,status:result.status,issueCode:result.issue_code,communicationError:null} : prev);
+    } catch {
+      setActiveQrAttempt((prev)=>prev && prev.publicId===id ? {...prev,status:'unknown',communicationError:'La cancelación es incierta. Consulta el estado antes de cobrar de nuevo.'} : prev);
+    } finally { setQrCancelling(false); }
+  }
   async function handleCancelPreparedQr() {
     if (!activeQrAttempt || activeQrAttempt.status !== 'prepared' || qrCancelling) return;
     const targetId = activeQrAttempt.publicId;
@@ -1158,7 +1189,7 @@ export function PosScreen({
 
   // ==================== COBRO EN EFECTIVO CON IDEMPOTENCY-KEY ====================
   async function submitCashCheckout(useLockedSlot = false) {
-    if (!activeBranch || selling || hasActiveQrLock) return;
+    if (!activeBranch || selling || hasActiveQrLock || qrRecoveryBlocked) return;
     if (recoveryError) { setSaleError(recoveryError); return; }
 
     setSaleError(null);
@@ -1403,6 +1434,7 @@ export function PosScreen({
     selling ||
     saleUncertain ||
     hasActiveQrLock ||
+    qrRecoveryBlocked ||
     quoting ||
     !quote ||
     cart.length === 0 ||
@@ -2265,6 +2297,7 @@ export function PosScreen({
                         qrGenerating ||
                         (!hasActiveQrLock &&
                           (qrRecoveryError !== null ||
+                            qrRecoveryLoading ||
                             !currentSession ||
                             quoting ||
                             !quote ||
@@ -2509,7 +2542,7 @@ export function PosScreen({
                       placeholder="0,00"
                       value={receivedBs}
                       onChange={(e) => setReceivedBs(e.target.value)}
-                      disabled={selling || saleUncertain || hasActiveQrLock || !quote}
+                      disabled={selling || saleUncertain || hasActiveQrLock || qrRecoveryBlocked || !quote}
                       required
                       aria-invalid={receivedError ? true : undefined}
                       aria-describedby={receivedDescribedBy}
@@ -2649,7 +2682,9 @@ export function PosScreen({
           bankPaymentConfirmed={activeQrAttempt.bankPaymentConfirmed}
           bankReportedPaid={activeQrAttempt.bankReportedPaid}
           saleId={activeQrAttempt.saleId}
+          simulatedBank={qrSimulated}
           onCheckNow={() => void handleCheckQrStatus()}
+          onCancelBank={activeQrAttempt.status === 'pending' ? () => void handleCancelBankQr() : undefined}
           onGenerate={
             activeQrAttempt.status === 'prepared'
               ? () => void handleGenerateQrForAttempt(activeQrAttempt.publicId)

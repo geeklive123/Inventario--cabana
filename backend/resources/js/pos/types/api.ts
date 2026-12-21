@@ -12,6 +12,7 @@ export interface MeResponse {
   name: string;
   email: string;
   role: UserRole;
+  can_manage_bank_settings?: boolean;
 }
 
 export interface LoginResponse {
@@ -722,6 +723,7 @@ export interface QrAttemptGenerateResponse {
   status: QrAttemptStatus;
   issue_code: string | null;
   image_available: boolean;
+  expires_at: string | null;
 }
 
 export interface QrAttemptCheckResponse {
@@ -801,6 +803,7 @@ export type AppScreen =
   | 'admin-products'
   | 'admin-catalog-imports'
   | 'admin-qr-incidents'
+  | 'admin-bank-settings'
   | 'admin-users'
   | 'admin-assignments'
   | 'admin-branches'

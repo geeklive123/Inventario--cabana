@@ -2,6 +2,8 @@
 return [
     // La Fase 3.4 solo permite peticiones con HTTP simulado en APP_ENV=testing.
     'enabled' => env('BANECO_ENABLED',false),
+    // Solo habilita una futura autenticación aislada, nunca QR ni cobros.
+    'auth_probe_enabled' => env('CABANA_BANK_AUTH_PROBE_ENABLED',false),
     'pos_enabled' => env('QR_POS_ENABLED',false),
     'base_url' => env('BANECO_BASE_URL',''),
     'username' => env('BANECO_USERNAME',''),

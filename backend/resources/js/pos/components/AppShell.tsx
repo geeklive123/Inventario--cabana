@@ -21,6 +21,7 @@ import {
   PackageIcon,
   QrCodeIcon,
   RegisterIcon,
+  ShieldIcon,
   SidebarCollapseIcon,
   UsersIcon,
 } from './Icons';
@@ -103,6 +104,14 @@ const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'admin-qr-incidents': 'Cobros QR por revisar',
   'admin-users': 'Cuentas del personal',
   'admin-branches': 'Sucursales, cajas y asignaciones',
+  'admin-bank-settings': 'Credenciales y conexión del banco',
+};
+
+/** Solo quien tiene el permiso bancario ve la configuración de cobros QR. */
+const BANK_SETTINGS_ITEM: NavItem = {
+  screen: 'admin-bank-settings',
+  label: 'Pagos QR',
+  icon: <ShieldIcon />,
 };
 
 const ADMIN_ITEMS: NavItem[] = [
@@ -156,6 +165,9 @@ export function AppShell({
   const isAdmin = user.role === 'admin';
 
   const currentNav = navOwner(activeScreen, isAdmin);
+  const adminItems = user.can_manage_bank_settings
+    ? [...ADMIN_ITEMS, BANK_SETTINGS_ITEM]
+    : ADMIN_ITEMS;
 
   const quickItems: {
     screen: AppScreen;
@@ -188,7 +200,7 @@ export function AppShell({
 
   // Secciones de administración que no caben en la barra inferior.
   const moreItems = isAdmin
-    ? ADMIN_ITEMS.filter((item) => !quickItems.some((quick) => quick.screen === item.screen))
+    ? adminItems.filter((item) => !quickItems.some((quick) => quick.screen === item.screen))
     : [];
 
   useEffect(() => {
@@ -380,7 +392,7 @@ export function AppShell({
               ) : (
                 <div className="mj-nav-section-label">Administración</div>
               )}
-              <div className="mj-nav-list">{ADMIN_ITEMS.map(renderNavItem)}</div>
+              <div className="mj-nav-list">{adminItems.map(renderNavItem)}</div>
             </>
           ) : (
             <div className="mj-nav-list is-first">{CASHIER_ITEMS.map(renderNavItem)}</div>

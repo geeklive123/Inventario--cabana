@@ -75,9 +75,51 @@ class QrBankOperations {
             },3);
         }
     }
+    /** Consulta antes y después de anular; cualquier resultado incierto conserva la caja bloqueada. */
+    public function cancelBank(int $user,string $id): QrPaymentAttempt {
+        $this->enabled(); $candidate=$this->owner($user,$id);
+        $lock=Cache::lock('cabana:qr:check:'.$candidate->id,120);
+        abort_unless($lock->get(),409,'Existe una operación bancaria en curso.');
+        try {
+            $a=DB::transaction(function () use ($candidate,$user) {
+                $a=QrPaymentAttempt::whereKey($candidate->id)->lockForUpdate()->firstOrFail();
+                abort_unless($a->status==='pending' && $a->bank_qr_id,409,'El intento debe estar pendiente; consulte o concilie resultados inciertos.');
+                $from=$a->status; $a->status='unknown'; $a->issue_code='cancellation_in_progress'; $a->save();
+                $this->event($a,$user,'cancellation_started',$from,'cancellation_in_progress'); return $a;
+            },3);
+            try {
+                $before=$this->bank->check($a);
+                if (($before['status'] ?? null)==='pending') {
+                    $this->bank->cancel($a);
+                    $after=$this->bank->check($a);
+                } else $after=$before;
+                return DB::transaction(function () use ($a,$user,$after) {
+                    $current=QrPaymentAttempt::whereKey($a->id)->lockForUpdate()->firstOrFail();
+                    if ($current->status!=='unknown' || $current->issue_code!=='cancellation_in_progress') return $current;
+                    $status=$after['status'] ?? 'unknown';
+                    if ($status==='cancelled') {
+                        $current->status='cancelled'; $current->active_session_id=null; $current->issue_code=null;
+                    } elseif ($status==='paid' || $status==='mismatch') {
+                        $current->status='review'; $current->issue_code='payment_during_cancellation';
+                        $current->bank_evidence=['bank_reported_paid'=>true,'confirmed'=>$status==='paid','observation'=>$after,'reference_verified'=>false];
+                    } else $current->issue_code='cancellation_unconfirmed';
+                    $current->save(); $this->event($current,$user,'cancellation_checked','unknown',$current->issue_code); return $current;
+                },3);
+            } catch (\Throwable) {
+                return DB::transaction(function () use ($a,$user) {
+                    $current=QrPaymentAttempt::whereKey($a->id)->lockForUpdate()->firstOrFail();
+                    if ($current->status==='unknown' && $current->issue_code==='cancellation_in_progress') {
+                        $current->issue_code='cancellation_unconfirmed'; $current->save();
+                        $this->event($current,$user,'cancellation_uncertain','unknown','cancellation_unconfirmed');
+                    }
+                    return $current;
+                },3);
+            }
+        } finally { $lock->release(); }
+    }
     public function check(int $user,string $id): QrPaymentAttempt {
         $this->enabled(); $candidate=$this->owner($user,$id);
-        $lock=Cache::lock('cabana:qr:check:'.$candidate->id,30);
+        $lock=Cache::lock('cabana:qr:check:'.$candidate->id,120);
         if (!$lock->get()) return $candidate->refresh();
         try {
         $claimed=DB::transaction(function () use ($candidate,$user) {
@@ -112,10 +154,10 @@ class QrBankOperations {
             $a=QrPaymentAttempt::whereKey($candidate->id)->lockForUpdate()->firstOrFail(); $from=$a->status;
             if (!in_array($from,['pending','unknown'],true)) return $a;
             if ($result['status']==='paid') {
-                // Solo el verificador ficticio de pruebas puede confirmar la referencia por ahora.
+                // La referencia local permanece asociada al QR; el identificador de pago es independiente.
                 $a->bank_evidence=['confirmed'=>true,'bank_reported_paid'=>true,'bank_qr_id'=>$result['bank_qr_id'],'amount_cents'=>$result['amount_cents'],
                     'currency'=>$result['currency'],'bank_payment_id'=>$result['bank_payment_id'],'reference_verified'=>$correlated,
-                    'commercial_reference'=>$correlated ? $result['commercial_reference'] : null];
+                    'commercial_reference'=>$correlated ? $a->commercial_reference : null];
                 $a->status='review'; $a->issue_code=$correlated ? 'payment_verified_simulated' : ($late ? 'late_payment' : 'payment_confirmed_reference_unverified');
                 if ($result['bank_payment_id']) {
                     $duplicate=QrPaymentAttempt::where('bank_payment_scope','baneco')->where('bank_payment_id',$result['bank_payment_id'])->where('id','!=',$a->id)->exists();

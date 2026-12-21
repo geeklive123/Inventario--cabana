@@ -33,9 +33,11 @@ export interface QrPaymentModalProps {
   bankReportedPaid: boolean;
   saleId: number | null;
   isSimulationPreview?: boolean;
+  simulatedBank?: boolean;
   onCheckNow: () => void;
   onGenerate?: () => void;
   onCancelPrepared?: () => void;
+  onCancelBank?: () => void;
   onMinimizeLocked: () => void;
   onFinishCompleted: () => void;
   onViewSaleDetail?: (saleId: number) => void;
@@ -81,9 +83,11 @@ function QrPaymentDialog({
   bankReportedPaid,
   saleId,
   isSimulationPreview = false,
+  simulatedBank = false,
   onCheckNow,
   onGenerate,
   onCancelPrepared,
+  onCancelBank,
   onMinimizeLocked,
   onFinishCompleted,
   onViewSaleDetail,
@@ -108,6 +112,11 @@ function QrPaymentDialog({
       aria-label="Ventana de cobro con QR"
     >
       <div className="mj-modal mj-qr-modal" ref={boxRef} onClick={(e) => e.stopPropagation()}>
+        {simulatedBank && (
+          <div className="mj-qr-sim-ribbon">
+            PRUEBA LOCAL — QR SIMULADO. NO ESCANEAR NI REALIZAR PAGOS.
+          </div>
+        )}
         {isSimulationPreview && (
           <div className="mj-qr-sim-ribbon">
             VISTA DE PRUEBA UI-09 — DATOS SIMULADOS (NO EJECUTA COBROS REALES NI MODIFICA STOCK)
@@ -199,9 +208,9 @@ function QrPaymentDialog({
             <div className="mj-qr-state-head">
               <AlertIcon size={22} />
               <div>
-                <h3>Intento QR cancelado sin emisión bancaria</h3>
+                <h3>Intento QR cancelado</h3>
                 <p>
-                  El intento preparado fue cancelado antes de enviarse al proveedor. Puedes volver
+                  El servidor confirmó la cancelación del intento. Puedes volver
                   al carrito con seguridad.
                 </p>
               </div>
@@ -360,6 +369,8 @@ function QrPaymentDialog({
                       <div className="mj-spinner" />
                       <span>Generando QR bancario...</span>
                     </div>
+                  ) : simulatedBank ? (
+                    <div className="mj-qr-placeholder"><QrCodeIcon size={34} /><strong>QR FICTICIO · NO ESCANEAR</strong></div>
                   ) : showQrFrame && imageAvailable && imageUrl ? (
                     <>
                       <img
@@ -414,11 +425,11 @@ function QrPaymentDialog({
                     <div className="mj-qr-live-status is-waiting" role="status">
                       <span className="mj-qr-pulse-dot" aria-hidden="true" />
                       <div>
-                        <strong>Esperando pago del cliente</strong>
+                        <strong>{simulatedBank ? 'Esperando confirmación ficticia' : 'Esperando pago del cliente'}</strong>
                         <div>
-                          Pide al cliente escanear el QR por{' '}
+                          {simulatedBank ? 'Esta operación no admite pagos reales.' : <>Pide al cliente escanear el QR por{' '}
                           <strong>{formatCentsToBolivianos(totalCents)}</strong>. La venta se
-                          confirmará automáticamente al recibir validación bancaria.
+                          confirmará automáticamente al recibir validación bancaria.</>}
                         </div>
                       </div>
                     </div>
@@ -461,7 +472,10 @@ function QrPaymentDialog({
                 >
                   Minimizar (mantiene intento bloqueado)
                 </button>
-                <button
+                {status === 'pending' && onCancelBank && <button type="button" className="mj-btn mj-btn-secondary"
+                  onClick={onCancelBank} disabled={checking || generating || cancelling}>
+                  {cancelling ? 'Consultando cancelación...' : 'Cancelar QR en el banco'}
+                </button>}                <button
                   type="button"
                   className="mj-btn mj-btn-primary"
                   onClick={onCheckNow}

@@ -28,7 +28,7 @@ class PosController extends Controller {
         return response()->json(['user'=>['id'=>$request->user()->id,'name'=>$request->user()->name,'role'=>$request->user()->role]]);
     }
     public function logout(Request $request) { Auth::logout(); $request->session()->invalidate(); $request->session()->regenerateToken(); return response()->noContent(); }
-    public function me(Request $request) { return response()->json(['id'=>$request->user()->id,'name'=>$request->user()->name,'email'=>$request->user()->email,'role'=>$request->user()->role]); }
+    public function me(Request $request) { return response()->json(['id'=>$request->user()->id,'name'=>$request->user()->name,'email'=>$request->user()->email,'role'=>$request->user()->role,'can_manage_bank_settings'=>(bool)$request->user()->can_manage_bank_settings]); }
     private function branch(Request $request, int $branch): void {
         abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
     }

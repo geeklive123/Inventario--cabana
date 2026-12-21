@@ -33,3 +33,22 @@ Con un banco falso, comprobar que el POS abierto inicia consultas al backend sin
 Simular caídas antes y después de guardar el intento, después de reclamar emisión y antes/después de la respuesta, después de persistir confirmación bancaria y antes/durante/después del commit de venta, y antes de responder al navegador. Al volver a entrar desde otro dispositivo autorizado, recuperar por sesión y mostrar el estado real. Probar usuario inactivo, otra cajera, administrador autorizado y una sucursal no asignada. El worker o cron detenido no impide el sondeo interactivo; al reanudarse puede conciliar intentos antiguos sin duplicar venta. Si la respuesta inicial no da ID ni existe consulta por referencia, mantener revisión y no suponer que no se generó QR.
 
 Antes de implementación/operación: confirmar con el banco límites de sondeo, relación de referencia con ID QR y abono, estados, cancelación, expiración y homologación; acordar procedimientos de devolución/entrega por stock agotado y caja cerrada. Después probar migraciones aditivas, regresión de efectivo, permisos, reportes, auditoría y restauración. No se requiere impresora en esta fase.
+
+## Consolidación y Fase 3.7
+
+PHP: 86 pruebas, 997 aserciones, SQLite en memoria; React: 43 pruebas, incluyendo sondeo visible de 15 segundos, pausa y recuperación incierta; Python: 4 pruebas ficticias. Se verificó el rechazo de la migración piloto frente a MySQL sin conexión. El proveedor HTTP fue simulado; queda pendiente prueba de extremo a extremo navegador/Laravel con banco ficticio y concurrencia InnoDB dedicada. No se ejercitó un banco real ni impresión física en esta fase.
+
+## Avance parcial Fase 3.8
+
+La suite PHP aislada completó 89 pruebas: 88 aprobadas y 1 omitida, 1012 aserciones. Incluye verificación del lock de intento ya ocupado, funciones simuladas de cancelación y consulta por fecha, y una venta QR ficticia que encola una sola copia. No se probó la salida física QR ni una carrera multiproceso. Las 43 pruebas React pasaron con maxWorkers=2; una primera ejecución bajo carga agotó el tiempo de una prueba. Vite compiló. Las suites Python y la integración PHP dependiente de openpyxl quedaron pendientes por falta del paquete.
+
+Faltan pruebas reales de simultaneidad con seis cajas sobre caché y base dedicadas, carrera cancelación/pago, conciliación por fecha, pagos tardíos y navegador-Laravel integrado con proveedor ficticio. No se contactó al banco y las protecciones fuera de testing siguen vigentes.
+## Fase 3.9 — prueba basada en contrato oficial
+
+Con el manual 1.4.0, sección 7.4 y anexo 1, se añadió respuesta simulada con payment como arreglo y transactionId bancario distinto de la referencia comercial. Se comprueba una sola venta, un movimiento y un ticket, con stock descontado una vez. Las 32 pruebas focalizadas QR pasaron. La suite PHP completa: 89 aprobadas, 1 omitida, 1027 aserciones. Sin impresión física ni banco real. Pendientes las pruebas de navegador-Laravel, cancelación, conciliación y carreras concurrentes.
+Prueba adicional de branchCode: cinco caracteres admitidos y seis rechazados antes de enviar. Repetición completa: 91 pruebas, 90 aprobadas, 1 omitida y 1031 aserciones.
+
+## Comprobación de autenticación preparada
+
+PHPUnit ejecutó 112 pruebas con SQLite en memoria; las pruebas del panel cubren confirmación, éxito y fallo ficticios, token no expuesto, bloqueo de producción por defecto, rechazo del simulador y resultado obsoleto tras cambio de credenciales. No hubo tráfico bancario real. La suite React completa tuvo un fallo de espera en recuperación de efectivo (47/48); su archivo pasó al repetirse aisladamente. Los tres casos focalizados del panel pasaron antes de añadir el caso de ambiente no guardado, que se ejecutará nuevamente.
+La repetición posterior de los cuatro casos del panel, incluido el cambio de ambiente sin guardar, aprobó.

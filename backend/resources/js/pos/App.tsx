@@ -18,6 +18,7 @@ import { AdminBranchesScreen } from './screens/AdminBranchesScreen';
 import { AdminCatalogImportScreen } from './screens/AdminCatalogImportScreen';
 import { AdminProductsScreen } from './screens/AdminProductsScreen';
 import { AdminQrIncidentsScreen } from './screens/AdminQrIncidentsScreen';
+import { BankSettingsScreen } from './screens/BankSettingsScreen';
 import { AdminRegistersScreen } from './screens/AdminRegistersScreen';
 import { AdminUsersScreen } from './screens/AdminUsersScreen';
 import { BranchCatalogScreen } from './screens/BranchCatalogScreen';
@@ -39,6 +40,7 @@ const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
   'admin-catalog-imports',
   'admin-qr-incidents',
+  'admin-bank-settings',
   'admin-users',
   'admin-assignments',
   'admin-branches',
@@ -66,13 +68,17 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [user, setUser] = useState<MeResponse | null>(null);
   const [qrCheckoutEnabled, setQrCheckoutEnabled] = useState(false);
+  const [qrSimulated, setQrSimulated] = useState(false);
   useEffect(() => {
     let live = true;
     setQrCheckoutEnabled(false);
+    setQrSimulated(false);
     if (user)
       void getPosCapabilities()
         .then((capabilities) => {
-          if (live) setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
+          if (!live) return;
+          setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
+          setQrSimulated(capabilities.qr_simulated === true);
         })
         .catch(() => {
           if (live) setQrCheckoutEnabled(false);
@@ -370,6 +376,7 @@ export function App() {
       workstation={workstation}
       hasUncertainPosSale={uncertainPosSale !== null}
     >
+      {qrSimulated && <div role="status" className="mj-card">PRUEBA LOCAL: banco QR simulado. No genera cobros reales ni impresión física.</div>}
       {isForbiddenScreen ? (
         <div className="mj-card mj-empty-state">
           <h3>Esta sección es solo para administración</h3>
@@ -404,6 +411,7 @@ export function App() {
                 onChangeUncertainSale={setUncertainPosSale}
                 recoveryError={recoveryError}
                 qrCheckoutEnabled={qrCheckoutEnabled}
+                qrSimulated={qrSimulated}
               />
             ) : (
               <WorkstationScreen
@@ -454,6 +462,8 @@ export function App() {
           {activeScreen === 'admin-catalog-imports' && <AdminCatalogImportScreen user={user} />}
 
           {activeScreen === 'admin-qr-incidents' && <AdminQrIncidentsScreen user={user} />}
+
+          {activeScreen === 'admin-bank-settings' && <BankSettingsScreen simulatedBank={qrSimulated} />}
 
           {activeScreen === 'admin-reports' && (
             <ReportsPreviewScreen
