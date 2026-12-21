@@ -3,7 +3,9 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ProductCatalogTest extends TestCase {
@@ -83,5 +85,33 @@ class ProductCatalogTest extends TestCase {
         $this->postJson('/api/quotes',['branch_id'=>$branch,'items'=>[['sku'=>'001A','presentation'=>'unit','quantity'=>2],['sku'=>'B','presentation'=>'unit','quantity'=>1]]])->assertJsonPath('total_cents',3003);
         $this->postJson('/api/quotes',['branch_id'=>$branch,'items'=>[['sku'=>'001A','presentation'=>'box','quantity'=>1]]])->assertJsonPath('lines.0.units',6)->assertJsonPath('total_cents',4818);
         $this->postJson('/api/quotes',['branch_id'=>$branch,'items'=>[['sku'=>'001A','presentation'=>'dozen','quantity'=>1]]])->assertJsonPath('lines.0.units',12)->assertJsonPath('total_cents',9636);
+    }
+    public function test_admin_uploads_product_image_and_serves_authenticated_media_safely(): void {
+        Storage::fake('public');
+        $admin=User::factory()->create(['role'=>'admin']);
+        $cashier=User::factory()->create(['role'=>'cashier']);
+
+        $pngBytes=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=',true);
+        $validPng=UploadedFile::fake()->createWithContent('juguete-cabana.png',$pngBytes);
+        $badPhp=UploadedFile::fake()->create('script.php',4,'application/x-php');
+
+        $this->actingAs($cashier)->post('/api/admin/product-images',['image'=>$validPng],['Accept'=>'application/json'])->assertForbidden();
+
+        $this->actingAs($admin)->post('/api/admin/product-images',['image'=>$badPhp],['Accept'=>'application/json'])->assertUnprocessable();
+
+        $upload=$this->actingAs($admin)->post('/api/admin/product-images',['image'=>$validPng],['Accept'=>'application/json'])
+            ->assertCreated()->assertJsonStructure(['url','filename']);
+
+        $url=(string)$upload->json('url');
+        $filename=(string)$upload->json('filename');
+        $this->assertMatchesRegularExpression('/^[a-f0-9\-]+\.png$/',$filename);
+        Storage::disk('public')->assertExists('product-images/'.$filename);
+
+        $created=$this->postJson('/api/admin/products',$this->product(['sku'=>'FOTO-01','image_urls'=>[$url]]))
+            ->assertCreated()->assertJsonPath('image_urls.0',$url);
+        $this->assertNotEmpty($created->json('id'));
+
+        $this->actingAs($cashier)->get('/media/products/'.$filename)
+            ->assertOk()->assertHeader('Content-Type','image/png')->assertHeader('X-Content-Type-Options','nosniff');
     }
 }

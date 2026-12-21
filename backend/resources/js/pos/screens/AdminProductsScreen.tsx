@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createAdminProduct,
   getAdminProduct,
   listAdminProducts,
   updateAdminProduct,
+  uploadAdminProductImage,
 } from '../api/client';
 import { ApiError } from '../api/errors';
+import { BulkProductSheet } from '../components/BulkProductSheet';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   BranchIcon,
@@ -113,12 +115,15 @@ export function AdminProductsScreen({
   const [detailProduct, setDetailProduct] = useState<AdminProduct | null>(null);
 
   // Modal de creación / edición (reemplazo completo PUT)
+  const [viewMode, setViewMode] = useState<'catalog' | 'bulk-excel'>('catalog');
   const [formMode, setFormMode] = useState<'closed' | 'create' | 'edit'>('closed');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [uploadingModalPhoto, setUploadingModalPhoto] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const modalPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadProducts = useCallback(
     async (q: string, targetPage: number, targetPerPage: number) => {
@@ -264,6 +269,43 @@ export function AdminProductsScreen({
       ...prev,
       imageUrls: prev.imageUrls.filter((_, idx) => idx !== index),
     }));
+  }
+
+  async function handleModalPhotoFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    if (form.imageUrls.length >= 10) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        image_urls: ['Se admiten hasta 10 fotos por producto.'],
+      }));
+      return;
+    }
+
+    setUploadingModalPhoto(true);
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next.image_urls;
+      return next;
+    });
+    try {
+      const uploaded = await uploadAdminProductImage(file);
+      setForm((prev) => ({
+        ...prev,
+        imageUrls: [...prev.imageUrls, uploaded.url],
+      }));
+    } catch (err) {
+      const msg =
+        err instanceof ApiError ? err.message : 'No se pudo subir la foto desde tu computadora.';
+      setFieldErrors((prev) => ({
+        ...prev,
+        image_urls: [msg],
+      }));
+    } finally {
+      setUploadingModalPhoto(false);
+    }
   }
 
   async function handleFormSubmit(event: React.FormEvent) {
@@ -416,6 +458,19 @@ export function AdminProductsScreen({
     }
   }
 
+  if (viewMode === 'bulk-excel') {
+    return (
+      <BulkProductSheet
+        onBackToCatalog={(createdAny) => {
+          setViewMode('catalog');
+          if (createdAny) {
+            void loadProducts(appliedQuery, 1, perPage);
+          }
+        }}
+      />
+    );
+  }
+
   return (
     <div>
       <div className="mj-page-header">
@@ -445,6 +500,14 @@ export function AdminProductsScreen({
           >
             <RefreshIcon />
             <span>Actualizar</span>
+          </button>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary"
+            onClick={() => setViewMode('bulk-excel')}
+          >
+            <PackageIcon size={16} />
+            <span>Agregar varios (tipo Excel)</span>
           </button>
           <button type="button" className="mj-btn mj-btn-primary" onClick={openCreateModal}>
             <PlusIcon />
@@ -1051,17 +1114,40 @@ export function AdminProductsScreen({
                 )}
               </div>
 
-              {/* SECCIÓN 4: IMÁGENES DE REFERENCIA */}
+              {/* SECCIÓN 4: IMÁGENES DE REFERENCIA O SUBIDA DESDE PC */}
               <div className="mj-form-section">
                 <h3 className="mj-form-section-title">
-                  4. Referencias de imágenes ({form.imageUrls.length}/10)
+                  4. Fotos del producto ({form.imageUrls.length}/10)
                 </h3>
+                <input
+                  ref={modalPhotoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  style={{ display: 'none' }}
+                  aria-label="Subir foto desde computadora"
+                  onChange={(e) => void handleModalPhotoFileChange(e)}
+                />
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn-secondary"
+                    onClick={() => modalPhotoInputRef.current?.click()}
+                    disabled={saving || uploadingModalPhoto || form.imageUrls.length >= 10}
+                  >
+                    <ImageIcon size={16} />
+                    <span>
+                      {uploadingModalPhoto
+                        ? 'Subiendo foto...'
+                        : 'Subir foto desde tu computadora'}
+                    </span>
+                  </button>
+                </div>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <div style={{ flex: '1 1 260px' }}>
                     <input
                       type="url"
                       className={`mj-input ${fieldErrors.image_urls ? 'has-error' : ''}`}
-                      placeholder="https://ejemplo.com/foto-juguete.jpg"
+                      placeholder="O pega un enlace https://ejemplo.com/foto-juguete.jpg"
                       aria-label="Nueva URL de imagen"
                       value={form.newImageUrl}
                       onChange={(e) => setForm((f) => ({ ...f, newImageUrl: e.target.value }))}
@@ -1084,8 +1170,8 @@ export function AdminProductsScreen({
                   </button>
                 </div>
                 <span className="mj-field-hint" style={{ display: 'block', marginTop: 6 }}>
-                  Solo se almacenan hasta 10 direcciones HTTP/HTTPS de referencia (sin subida de
-                  archivos).
+                  Puedes subir hasta 10 fotos (.jpg, .png o .webp) directamente desde tu computadora
+                  o pegar un enlace web.
                 </span>
                 {fieldErrors.image_urls?.map((m, i) => (
                   <div key={i} className="mj-field-error" style={{ marginTop: 4 }}>
