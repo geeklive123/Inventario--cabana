@@ -33,7 +33,7 @@ class PrintAgentController extends Controller {
         abort_unless($sale,404);
         $lines=DB::table('sale_lines')->where('sale_id',$sale->id)->orderBy('id')
             ->select('sku','name','units','unit_price_cents','subtotal_cents','discount_cents','discount_percent','base_unit_price_cents')->get();
-        return response()->json(['sale'=>$sale,'lines'=>$lines]);
+        return response()->json(['sale'=>$sale,'lines'=>$lines,'kind'=>$item->kind]);
     }
     public function transition(Request $r,int $job,OnlinePrintQueue $queue) {
         $data=$r->validate(['claim'=>'required|string|size:64','state'=>'required|in:dispatching,spooled,uncertain']);

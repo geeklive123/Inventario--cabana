@@ -34,4 +34,21 @@ class PrintAgentApiTest extends TestCase {
         $this->getJson('/api/print-agent/connection',['Authorization'=>'Bearer '.$devices[0]['credential']])->assertUnauthorized();
         $this->assertDatabaseCount('sales',6); $this->assertDatabaseCount('online_print_jobs',6);
     }
+    public function test_reprint_is_authorized_audited_and_idempotent_without_new_sale(): void {
+        $admin=\App\Models\User::factory()->create(['role'=>'admin','password'=>\Illuminate\Support\Facades\Hash::make('password-ficticia')]);
+        $branch=DB::table('branches')->insertGetId(['name'=>'Sucursal']);
+        DB::table('branch_user')->insert(['user_id'=>$admin->id,'branch_id'=>$branch]);
+        $register=DB::table('registers')->insertGetId(['branch_id'=>$branch,'name'=>'Caja']);
+        $session=DB::table('register_sessions')->insertGetId(['register_id'=>$register,'user_id'=>$admin->id,'opening_cents'=>0,'opened_at'=>now()]);
+        $sale=DB::table('sales')->insertGetId(['register_session_id'=>$session,'payment_method'=>'cash','total_cents'=>100,'received_cents'=>100,'change_cents'=>0,'created_at'=>now(),'updated_at'=>now()]);
+        $original=DB::transaction(fn()=>(new OnlinePrintQueue())->enqueueSale($sale));
+        $body=['reason'=>'Papel revisado','current_password'=>'password-ficticia']; $headers=['Idempotency-Key'=>'reprint-test-0000001'];
+        $this->actingAs($admin)->json('POST','/api/admin/print-jobs/'.$original.'/reprints',$body,$headers)->assertStatus(409);
+        DB::table('online_print_jobs')->where('id',$original)->update(['status'=>'uncertain']);
+        $this->actingAs($admin)->json('POST','/api/admin/print-jobs/'.$original.'/reprints',$body,$headers)->assertCreated();
+        $this->json('POST','/api/admin/print-jobs/'.$original.'/reprints',$body,$headers)->assertCreated();
+        $this->json('POST','/api/admin/print-jobs/'.$original.'/reprints',['reason'=>'Otro motivo','current_password'=>'password-ficticia'],$headers)->assertStatus(409);
+        $this->assertDatabaseCount('sales',1); $this->assertDatabaseCount('online_print_jobs',2); $this->assertDatabaseCount('online_print_reprints',1);
+    }
+
 }

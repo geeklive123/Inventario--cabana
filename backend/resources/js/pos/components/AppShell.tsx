@@ -103,12 +103,14 @@ const ADMIN_OPERATION_ITEMS: NavItem[] = [
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'admin-catalog-imports': 'Importar y revisar el catálogo',
   'admin-qr-incidents': 'Cobros QR por revisar',
+  'admin-print': 'Dispositivos y trabajos de impresión',
   'admin-bank-settings': 'Conexión y activación de Banco Económico',
   'admin-users': 'Cuentas del personal',
   'admin-branches': 'Sucursales, cajas y asignaciones',
 };
 
 const ADMIN_ITEMS: NavItem[] = [
+  { screen: 'admin-print', label: 'Cabana Print', icon: <PackageIcon /> },
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
   {
     screen: 'admin-catalog-imports',

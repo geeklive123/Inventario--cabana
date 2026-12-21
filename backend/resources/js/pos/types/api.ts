@@ -858,6 +858,7 @@ export type AppScreen =
   | 'admin-products'
   | 'admin-catalog-imports'
   | 'admin-qr-incidents'
+  | 'admin-print'
   | 'admin-bank-settings'
   | 'admin-users'
   | 'admin-assignments'
