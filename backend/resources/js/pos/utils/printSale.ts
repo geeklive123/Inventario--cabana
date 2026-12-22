@@ -49,6 +49,10 @@ export function printSale(sale: SaleDetailResponse): void {
   row(root, 'TOTAL', formatCentsToBolivianos(sale.total_cents), 'cb-print-row cb-print-total');
   if (sale.payment_method === 'qr') {
     row(root, 'Pago', 'QR');
+  } else if (sale.payment_method === 'card') {
+    const cardPaid = sale.card_amount_cents ?? sale.received_cents ?? sale.total_cents;
+    row(root, 'Pago', 'Tarjeta');
+    row(root, 'Cobrado tarjeta', formatCentsToBolivianos(cardPaid));
   } else if (sale.payment_method === 'mixed') {
     const cashPart = sale.cash_amount_cents ?? sale.received_cents;
     if (cashPart !== null) row(root, 'Efectivo', formatCentsToBolivianos(cashPart));

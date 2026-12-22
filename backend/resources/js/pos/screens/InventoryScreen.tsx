@@ -1870,9 +1870,13 @@ export function InventoryScreen({
                                           <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
                                             {s.payment_method === 'cash'
                                               ? 'Efectivo'
-                                              : s.payment_method === 'qr'
-                                                ? 'QR'
-                                                : s.payment_method}
+                                              : s.payment_method === 'card'
+                                                ? 'Tarjeta'
+                                                : s.payment_method === 'qr'
+                                                  ? 'QR'
+                                                  : s.payment_method === 'mixed'
+                                                    ? 'Mixto'
+                                                    : s.payment_method}
                                           </div>
                                           </div>
                                         </td>

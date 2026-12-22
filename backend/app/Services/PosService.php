@@ -127,9 +127,10 @@ class PosService {
         }
         return ['lines'=>$lines,'subtotal_before_discount_cents'=>$totalBeforeDiscount,'discount_cents'=>$totalDiscount,'total_cents'=>$total];
     }
-    public function sell(int $user, int $session, array $items, int $received, ?int $expectedTotal=null): int {
+    public function sell(int $user, int $session, array $items, int $received, ?int $expectedTotal=null, string $method='cash'): int {
+        if (!in_array($method,['cash','card'],true)) $this->fail('Método de pago inválido.','payment_method');
         if ($received < 0 || $received > self::MAX_CENTS) $this->fail('Monto recibido inválido.');
-        return DB::transaction(function () use ($user,$session,$items,$received,$expectedTotal) {
+        return DB::transaction(function () use ($user,$session,$items,$received,$expectedTotal,$method) {
             $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) $this->fail('Sesión de caja no disponible.');
             if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->whereIn('status',['generating','pending','unknown','review'])->exists()) $this->fail('Hay un cobro QR sin resolver en esta caja. Administración puede revisarlo en Cobros QR.');
@@ -137,10 +138,16 @@ class PosService {
             $quote=$this->quote($r->branch_id,$items,true,true);
             // La excepción revierte la transacción: no se registra la venta ni se reserva la clave idempotente.
             if ($expectedTotal !== null && $expectedTotal !== $quote['total_cents']) throw new \App\Exceptions\PriceChangedException(self::stripInternalQuoteFields($quote));
+            $totals=$this->totals($s);
+            if ($method === 'card') {
+                if ($received < $quote['total_cents']) $this->fail('El monto cobrado con tarjeta es insuficiente. Debe coincidir con el total a cobrar.','received_cents');
+                if ($received > $quote['total_cents']) $this->fail('El monto cobrado con tarjeta debe coincidir exactamente con el total de la venta (no genera cambio en efectivo).','received_cents');
+                if ($quote['total_cents'] > self::MAX_JSON_INTEGER-$totals['card_sales_cents']) $this->fail('Total de caja excedido.');
+                return $this->recordSale($user,$session,(int)$r->branch_id,$quote['lines'],$quote['total_cents'],'card',$received);
+            }
             if ($received < $quote['total_cents']) $this->fail('El efectivo recibido es insuficiente.','received_cents');
             $margin=(int)config('pos.max_received_over_total_cents',200000);
             if ($received > $quote['total_cents']+$margin) $this->fail('El efectivo recibido no puede superar el total en más de Bs '.number_format($margin/100,0,',','.').'. Revisa el monto ingresado.','received_cents');
-            $totals=$this->totals($s);
             if ($quote['total_cents'] > self::MAX_CENTS-$totals['expected_cash_cents'] || $quote['total_cents'] > self::MAX_JSON_INTEGER-$totals['cash_sales_cents']) $this->fail('Total de caja excedido.');
             return $this->recordSale($user,$session,(int)$r->branch_id,$quote['lines'],$quote['total_cents'],'cash',$received);
         }, 3);
@@ -148,8 +155,9 @@ class PosService {
     /** El llamador mantiene la transacción y bloquea sesión y productos. */
     public function recordSale(int $user,int $session,int $branch,array $lines,int $total,string $method,?int $received=null,?int $attemptId=null): int {
             if (DB::transactionLevel()===0
-                || !in_array($method,['cash','qr','mixed'],true)
+                || !in_array($method,['cash','card','qr','mixed'],true)
                 || ($method==='cash' && ($received===null || $attemptId!==null))
+                || ($method==='card' && ($received===null || $received!==$total || $attemptId!==null))
                 || ($method==='qr' && ($received!==null || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrResolutionAllowed())))
                 || ($method==='mixed' && ($received===null || $received<1 || $received>=$total || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrResolutionAllowed())))) {
                 $this->fail('Operación de venta inválida.');
@@ -206,7 +214,7 @@ class PosService {
                     if (!$changed) $this->fail('Stock insuficiente para '.self::label($line['name']).' (SKU '.self::label($line['sku']).'): disponible '.(int)$stock->units.', solicitado '.(int)$line['units'].' unidades.');
                 } elseif ($stock->mode !== 'unlimited') $this->fail('Modalidad de inventario inválida.');
                 $before=$stock->mode === 'controlled' ? (int)$stock->units : null;
-                $movementReason=match($method) { 'cash'=>'Venta en efectivo', 'mixed'=>'Venta mixta (Efectivo + QR)', default=>'Venta QR' };
+                $movementReason=match($method) { 'cash'=>'Venta en efectivo', 'card'=>'Venta con tarjeta', 'mixed'=>'Venta mixta (Efectivo + QR)', default=>'Venta QR' };
                 $movements[]=['branch_id'=>$branch,'product_id'=>$line['product_id'],'user_id'=>$user,'type'=>'sale',
                     'reason'=>$movementReason,'mode_before'=>$stock->mode,'mode_after'=>$stock->mode,
                     'units_before'=>$before,'units_after'=>$before === null ? null : $before-$line['units'],
@@ -215,11 +223,12 @@ class PosService {
             if ($sumLines !== $total) $this->fail('El total de líneas no coincide con el total de la venta.');
             $cashAmountCents=match($method) { 'cash'=>$total, 'mixed'=>(int)$received, default=>0 };
             $qrAmountCents=match($method) { 'qr'=>$total, 'mixed'=>$total-(int)$received, default=>0 };
-            $changeCents=$method==='cash' ? ((int)$received-$total) : ($method==='mixed' ? 0 : null);
+            $cardAmountCents=$method==='card' ? $total : 0;
+            $changeCents=$method==='cash' ? ((int)$received-$total) : (in_array($method,['mixed','card'],true) ? 0 : null);
             $sale=DB::table('sales')->insertGetId([
                 'register_session_id'=>$session,'subtotal_before_discount_cents'=>$subtotalBeforeDiscount,
                 'discount_cents'=>$saleDiscountCents,'discount_user_id'=>$saleDiscountUserId,
-                'total_cents'=>$total,'cash_amount_cents'=>$cashAmountCents,'qr_amount_cents'=>$qrAmountCents,
+                'total_cents'=>$total,'cash_amount_cents'=>$cashAmountCents,'qr_amount_cents'=>$qrAmountCents,'card_amount_cents'=>$cardAmountCents,
                 'received_cents'=>$received,'change_cents'=>$changeCents,
                 'payment_method'=>$method,'qr_payment_attempt_id'=>$attemptId,'created_at'=>now(),'updated_at'=>now(),
             ]);
@@ -245,6 +254,24 @@ class PosService {
                     'presentation'=>$presentation,'presentation_quantity'=>$presentation === null ? null : $presentationQuantity]);
             }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }
+            if ($method === 'card') {
+                $registerName=DB::table('register_sessions as rs')->join('registers as r','r.id','=','rs.register_id')
+                    ->where('rs.id',$session)->value('r.name');
+                AuditLog::record(
+                    'sale.card_confirmed',
+                    ['type'=>'sale','id'=>(int)$sale,'label'=>'Venta #'.$sale],
+                    [],
+                    array_filter([
+                        'payment_method'=>'card',
+                        'total_cents'=>$total,
+                        'received_cents'=>(int)$received,
+                        'register'=>$registerName,
+                        'session_id'=>$session,
+                    ],fn($v)=>$v !== null),
+                    $branch,
+                    $user,
+                );
+            }
             // Solo lo que esta venta dejó en cero, no lo que ya estaba agotado.
             PushAlerts::outOfStock($branch,array_values(array_unique(array_map(fn($m)=>(int)$m['product_id'],
                 array_filter($movements,fn($m)=>$m['units_before'] !== null && $m['units_before'] > 0 && $m['units_after'] <= 0)))));
@@ -276,18 +303,21 @@ class PosService {
     public function totals(object $s): array {
         $agg=DB::table('sales')->where('register_session_id',$s->id)->selectRaw(
             "COALESCE(SUM(CASE WHEN payment_method='cash' THEN total_cents WHEN payment_method='mixed' THEN COALESCE(cash_amount_cents,0) ELSE 0 END),0) AS cash_cents, ".
+            "COALESCE(SUM(CASE WHEN payment_method='card' THEN COALESCE(card_amount_cents,total_cents) ELSE 0 END),0) AS card_cents, ".
             "COALESCE(SUM(CASE WHEN payment_method='qr' THEN total_cents WHEN payment_method='mixed' THEN COALESCE(qr_amount_cents,0) ELSE 0 END),0) AS qr_cents"
         )->first();
         $cash=$this->amount($agg->cash_cents ?? 0);
+        $card=$this->amount($agg->card_cents ?? 0);
         $qr=$this->amount($agg->qr_cents ?? 0);
         $in=$this->amount(DB::table('cash_movements')->where('register_session_id',$s->id)->where('type','in')->sum('amount_cents'));
         $out=$this->amount(DB::table('cash_movements')->where('register_session_id',$s->id)->where('type','out')->sum('amount_cents'));
         $opening=$this->amount($s->opening_cents);
-        if ($cash>self::MAX_JSON_INTEGER || $qr>self::MAX_JSON_INTEGER || $in>self::MAX_JSON_INTEGER || $out>self::MAX_JSON_INTEGER) $this->fail('Total de caja excedido.');
+        if ($cash>self::MAX_JSON_INTEGER || $card>self::MAX_JSON_INTEGER || $qr>self::MAX_JSON_INTEGER || $in>self::MAX_JSON_INTEGER || $out>self::MAX_JSON_INTEGER) $this->fail('Total de caja excedido.');
         if ($opening>PHP_INT_MAX-$cash || $opening+$cash>PHP_INT_MAX-$in) $this->fail('Total de caja excedido.');
+        // El efectivo esperado solo considera efectivo físico: apertura + ventas efectivo + ingresos - retiros (jamás tarjeta ni QR).
         $expected=$opening+$cash+$in-$out;
         if ($expected<0 || $expected>self::MAX_CENTS) $this->fail('Total de caja inconsistente o excedido.');
-        return ['cash_sales_cents'=>$cash,'qr_sales_cents'=>$qr,'cash_in_cents'=>$in,'cash_out_cents'=>$out,'expected_cash_cents'=>$expected];
+        return ['cash_sales_cents'=>$cash,'card_sales_cents'=>$card,'qr_sales_cents'=>$qr,'cash_in_cents'=>$in,'cash_out_cents'=>$out,'expected_cash_cents'=>$expected];
     }
     public function cashMovement(int $user, int $session, string $type, int $amount, string $reason): int {
         if (!in_array($type,['in','out'],true) || $amount<1 || $amount>self::MAX_CENTS || trim($reason)==='' || mb_strlen($reason)>255) $this->fail('Movimiento de efectivo inválido.');

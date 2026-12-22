@@ -48,11 +48,11 @@ class LocalPrintPilot {
         if (!in_array($copy,['cliente','caja'],true)) throw new \InvalidArgumentException('Copia inválida.');
         $s=DB::table('sales')->join('register_sessions','sales.register_session_id','=','register_sessions.id')
             ->join('users','register_sessions.user_id','=','users.id')->join('registers','register_sessions.register_id','=','registers.id')
-            ->where('sales.id',$sale)->whereIn('sales.payment_method',['cash','qr','mixed'])
+            ->where('sales.id',$sale)->whereIn('sales.payment_method',['cash','card','qr','mixed'])
             ->select('sales.*','users.name as cashier','registers.name as register_name')->first();
         if (!$s) throw new \RuntimeException('Venta inexistente o no admitida.');
         $clean=fn($x)=>preg_replace('/[\x00-\x1f\x7f]/u',' ',(string)$x);
-        $methodLabel=match($s->payment_method) { 'qr'=>'QR', 'mixed'=>'MIXTO (EFECTIVO + QR)', default=>'EFECTIVO' };
+        $methodLabel=match($s->payment_method) { 'qr'=>'QR', 'card'=>'TARJETA', 'mixed'=>'MIXTO (EFECTIVO + QR)', default=>'EFECTIVO' };
         $lines=['PRUEBA - DOCUMENTO NO FISCAL','Venta: '.$s->id,
             'Fecha: '.\Carbon\Carbon::parse($s->created_at,'UTC')->timezone('America/La_Paz')->format('Y-m-d H:i:s'),
             'Cajera: '.$clean($s->cashier),'Caja: '.$clean($s->register_name),'Metodo: '.$methodLabel,'--------------------------------'];
@@ -78,6 +78,9 @@ class LocalPrintPilot {
         if ($s->payment_method==='cash') {
             $lines[]='EFECTIVO: '.$this->money((int)$s->received_cents);
             $lines[]='CAMBIO: '.$this->money((int)$s->change_cents);
+        } elseif ($s->payment_method==='card') {
+            $cardPart=$s->card_amount_cents !== null ? (int)$s->card_amount_cents : (int)($s->received_cents ?? $s->total_cents);
+            $lines[]='TARJETA: '.$this->money($cardPart);
         } elseif ($s->payment_method==='mixed') {
             $cashPart=$s->cash_amount_cents !== null ? (int)$s->cash_amount_cents : (int)($s->received_cents ?? 0);
             $qrPart=$s->qr_amount_cents !== null ? (int)$s->qr_amount_cents : ((int)$s->total_cents-$cashPart);

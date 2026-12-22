@@ -54,6 +54,7 @@ const ACTIONS: Record<string, string> = {
   'register.created': 'creó la caja',
   'register.updated': 'renombró la caja',
   'register_session.force_closed': 'cerró desde administración la caja',
+  'sale.card_confirmed': 'confirmó el cobro con tarjeta de',
   'qr.dismissed': 'marcó como no cobrado un',
   'receipt.created': 'registró la',
   'transfer.created': 'registró el',
@@ -115,12 +116,23 @@ const META_LABELS: Record<string, string> = {
   to_branch: 'Hacia',
   update_cost: 'Actualizó costos',
   unit_usd_cents: 'Precio USD',
+  payment_method: 'Método de pago',
+  total_cents: 'Total venta',
+  received_cents: 'Monto cobrado',
   register: 'Caja',
   register_id: 'ID caja',
   session_id: 'Turno',
 };
 
-const MONEY_FIELDS = new Set(['cost_cents', 'retail_cents', 'wholesale_cents', 'counted_cents', 'difference_cents']);
+const MONEY_FIELDS = new Set([
+  'cost_cents',
+  'retail_cents',
+  'wholesale_cents',
+  'counted_cents',
+  'difference_cents',
+  'total_cents',
+  'received_cents',
+]);
 const USD_FIELDS = new Set(['cost_usd_cents', 'retail_usd_cents', 'wholesale_usd_cents', 'unit_usd_cents']);
 const PRICE_FIELDS = new Set([
   'cost_cents',
@@ -143,6 +155,17 @@ function formatValue(field: string, value: AuditChange['from']): string {
   if (field === 'wholesale_min_units') return `${value} u.`;
   if (field === 'image_count') return `${value} ${value === 1 ? 'foto' : 'fotos'}`;
   if (field === 'environment') return value === 'production' ? 'Producción' : value === 'certification' ? 'Certificación' : String(value);
+  if (field === 'payment_method') {
+    return value === 'card'
+      ? 'Tarjeta'
+      : value === 'cash'
+        ? 'Efectivo'
+        : value === 'qr'
+          ? 'QR'
+          : value === 'mixed'
+            ? 'Mixto'
+            : String(value);
+  }
   if (field === 'receipt_id' || field === 'session_id' || field === 'register_id') return `#${value}`;
   if (typeof value === 'boolean') return value ? 'Sí' : 'No';
   return String(value);
@@ -170,6 +193,7 @@ function subjectIcon(entry: AuditLogEntry) {
     case 'register':
       return <BranchIcon size={16} />;
     case 'register_session':
+    case 'sale':
       return <CashIcon size={16} />;
     case 'qr':
       return <QrCodeIcon size={16} />;

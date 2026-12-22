@@ -160,6 +160,7 @@ export function CloseRegisterModal({
         onClosed(
           {
             cash_sales_cents: d.cash_sales_cents,
+            card_sales_cents: d.card_sales_cents ?? 0,
             qr_sales_cents: d.qr_sales_cents,
             cash_in_cents: d.cash_in_cents,
             cash_out_cents: d.cash_out_cents,
@@ -233,6 +234,10 @@ export function CloseRegisterModal({
           <div>
             <dt>Ventas en efectivo</dt>
             <dd>{detail ? formatCentsToBolivianos(detail.cash_sales_cents) : '—'}</dd>
+          </div>
+          <div>
+            <dt>Ventas con tarjeta (terminal)</dt>
+            <dd>{detail ? formatCentsToBolivianos(detail.card_sales_cents ?? 0) : '—'}</dd>
           </div>
           <div>
             <dt>Ventas por QR (banco)</dt>

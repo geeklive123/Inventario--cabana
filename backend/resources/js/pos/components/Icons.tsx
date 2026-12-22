@@ -492,3 +492,12 @@ export function InstallAppIcon({ size = 20 }: IconProps) {
     </svg>
   );
 }
+
+export function CreditCardIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+      <path d="M2.5 9.5h19M6.5 14.5h4M14.5 14.5h3" />
+    </svg>
+  );
+}

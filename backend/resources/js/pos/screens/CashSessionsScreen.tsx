@@ -602,6 +602,12 @@ export function CashSessionsScreen({
                     </div>
                   </div>
                   <div className="mj-detail-box">
+                    <div className="mj-detail-box-label">Ventas con tarjeta (terminal)</div>
+                    <div className="mj-detail-box-value">
+                      {formatCentsToBolivianos(myCurrentSession.card_sales_cents ?? 0)}
+                    </div>
+                  </div>
+                  <div className="mj-detail-box">
                     <div className="mj-detail-box-label">Ventas por QR (banco)</div>
                     <div className="mj-detail-box-value">
                       {formatCentsToBolivianos(myCurrentSession.qr_sales_cents)}
@@ -987,6 +993,12 @@ export function CashSessionsScreen({
                         </div>
                       </div>
                       <div className="mj-detail-box">
+                        <div className="mj-detail-box-label">Ventas con tarjeta (terminal)</div>
+                        <div className="mj-detail-box-value">
+                          {formatCentsToBolivianos(inspectedSession.card_sales_cents ?? 0)}
+                        </div>
+                      </div>
+                      <div className="mj-detail-box">
                         <div className="mj-detail-box-label">Ventas por QR (banco)</div>
                         <div className="mj-detail-box-value">
                           {formatCentsToBolivianos(inspectedSession.qr_sales_cents)}
@@ -1094,7 +1106,9 @@ export function CashSessionsScreen({
                                             ? 'Mixto'
                                             : sale.payment_method === 'qr'
                                               ? 'QR'
-                                              : 'Efectivo'}
+                                              : sale.payment_method === 'card'
+                                                ? 'Tarjeta'
+                                                : 'Efectivo'}
                                         </span>
                                       </div>
                                       <div className="cb-muted-sm">{formatDateTime(sale.created_at)}</div>

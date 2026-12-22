@@ -29,6 +29,7 @@ import {
   CartIcon,
   CashIcon,
   CheckCircleIcon,
+  CreditCardIcon,
   ImageIcon,
   InventoryIcon,
   ReceiptIcon,
@@ -337,6 +338,7 @@ export function PosScreen({
   const wholesaleTimerRef = useRef<number | null>(null);
   const skuInputRef = useRef<HTMLInputElement | null>(null);
   const receivedInputRef = useRef<HTMLInputElement | null>(null);
+  const cardInputRef = useRef<HTMLInputElement | null>(null);
   const mixedCashInputRef = useRef<HTMLInputElement | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -367,9 +369,16 @@ export function PosScreen({
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const quoteSeqRef = useRef(0);
 
-  // Cobro en efectivo y modo mixto (Efectivo + QR)
-  const [checkoutMode, setCheckoutMode] = useState<'cash' | 'mixed'>('cash');
-  const [receivedBs, setReceivedBs] = useState<string>(() => uncertainSale?.receivedBs ?? '');
+  // Cobro en efectivo, tarjeta (terminal físico externo) y modo mixto (Efectivo + QR)
+  const [checkoutMode, setCheckoutMode] = useState<'cash' | 'card' | 'mixed'>(() =>
+    uncertainSale?.slot.payload.payment_method === 'card' ? 'card' : 'cash',
+  );
+  const [receivedBs, setReceivedBs] = useState<string>(() =>
+    uncertainSale?.slot.payload.payment_method === 'card' ? '' : (uncertainSale?.receivedBs ?? ''),
+  );
+  const [cardAmountBs, setCardAmountBs] = useState<string>(() =>
+    uncertainSale?.slot.payload.payment_method === 'card' ? (uncertainSale?.receivedBs ?? '') : '',
+  );
   const [mixedCashBs, setMixedCashBs] = useState<string>('');
   const [selling, setSelling] = useState(false);
   // Un código que se terminó de buscar mientras ya se cobraba no debe entrar al carrito.
@@ -398,7 +407,7 @@ export function PosScreen({
     | (CreateSaleResponse & {
         replayed: boolean;
         quotedTotalBeforeSale: number | null;
-        paymentMethod?: 'cash' | 'qr' | 'mixed';
+        paymentMethod?: 'cash' | 'card' | 'qr' | 'mixed';
         qrAmountCents?: number;
         payerSummary?: string | null;
       })
@@ -585,7 +594,11 @@ export function PosScreen({
         skuInputRef.current?.select();
       } else if (e.key === 'F4') {
         const targetInput =
-          checkoutMode === 'mixed' ? mixedCashInputRef.current : receivedInputRef.current;
+          checkoutMode === 'mixed'
+            ? mixedCashInputRef.current
+            : checkoutMode === 'card'
+              ? cardInputRef.current
+              : receivedInputRef.current;
         if (targetInput && !targetInput.disabled) {
           e.preventDefault();
           targetInput.focus();
@@ -595,6 +608,12 @@ export function PosScreen({
         if (quote && checkoutMode === 'cash') {
           e.preventDefault();
           setReceivedBs(centsToDecimalInput(quote.total_cents));
+          window.setTimeout(() => {
+            confirmBtnRef.current?.focus();
+          }, 0);
+        } else if (quote && checkoutMode === 'card') {
+          e.preventDefault();
+          setCardAmountBs(centsToDecimalInput(quote.total_cents));
           window.setTimeout(() => {
             confirmBtnRef.current?.focus();
           }, 0);
@@ -1225,6 +1244,21 @@ export function PosScreen({
       ? `El cambio no puede pasar de ${formatCentsToBolivianos(MAX_OVERPAY_CENTS)}. Revisa el monto recibido.`
       : null);
 
+  const cardParse = useMemo(() => parseMoneyInput(cardAmountBs, MAX_POS_MONEY_CENTS), [cardAmountBs]);
+  const parsedCardCents = cardParse.cents;
+
+  const cardAmountError: string | null = useMemo(() => {
+    if (cardParse.error) return cardParse.error;
+    if (parsedCardCents === null) return null;
+    if (parsedCardCents < 1) {
+      return 'El monto cobrado con tarjeta debe ser mayor a Bs. 0.00.';
+    }
+    if (quote && parsedCardCents > quote.total_cents) {
+      return 'El monto cobrado con tarjeta no puede superar el total a cobrar (no entrega cambio en efectivo).';
+    }
+    return null;
+  }, [cardParse.error, parsedCardCents, quote]);
+
   const mixedCashParse = useMemo(
     () => parseMoneyInput(mixedCashBs, MAX_POS_MONEY_CENTS),
     [mixedCashBs],
@@ -1549,6 +1583,7 @@ export function PosScreen({
     setQtyErrors({});
     setQuote(null);
     setReceivedBs('');
+    setCardAmountBs('');
     setMixedCashBs('');
     setCheckoutMode('cash');
     setSkuInput('');
@@ -1629,7 +1664,7 @@ export function PosScreen({
     return () => window.clearTimeout(timer);
   }, [inspectedSaleDetail, lastCompletedSale]);
 
-  // ==================== COBRO EN EFECTIVO CON IDEMPOTENCY-KEY ====================
+  // ==================== COBRO DIRECTO (EFECTIVO O TARJETA) CON IDEMPOTENCY-KEY ====================
   async function submitCashCheckout(useLockedSlot = false) {
     if (!activeBranch || selling || hasActiveQrLock || qrRecoveryBlocked) return;
     if (recoveryError) { setSaleError(recoveryError); return; }
@@ -1658,45 +1693,63 @@ export function PosScreen({
         return;
       }
 
-      if (receivedError || parsedReceivedCents === null) {
-        receivedInputRef.current?.focus();
-        return;
+      if (checkoutMode === 'card') {
+        if (cardAmountError || parsedCardCents === null || parsedCardCents !== quote.total_cents) {
+          cardInputRef.current?.focus();
+          return;
+        }
+        const payload: CreateSaleWithExpectedTotalPayload = {
+          session_id: currentSession.id,
+          payment_method: 'card',
+          received_cents: parsedCardCents,
+          expected_total_cents: quote.total_cents,
+          items: cart.map(toCartLineInput),
+        };
+        slot = resolveIdempotentSlot(saleSlotRef.current, 'pos-sale', payload, 'sale');
+        saleSlotRef.current = slot;
+      } else {
+        if (receivedError || parsedReceivedCents === null) {
+          receivedInputRef.current?.focus();
+          return;
+        }
+
+        if (parsedReceivedCents < quote.total_cents) {
+          receivedInputRef.current?.focus();
+          return;
+        }
+
+        const changeCents = parsedReceivedCents - quote.total_cents;
+        if (
+          changeCents > LARGE_CHANGE_CENTS &&
+          typeof window.confirm === 'function' &&
+          !window.confirm(
+            `Vas a entregar ${formatCentsToBolivianos(changeCents)} de cambio. ¿El cliente te dio ${formatCentsToBolivianos(parsedReceivedCents)}?`,
+          )
+        ) {
+          receivedInputRef.current?.focus();
+          receivedInputRef.current?.select();
+          return;
+        }
+
+        const payload: CreateSaleWithExpectedTotalPayload = {
+          session_id: currentSession.id,
+          payment_method: 'cash',
+          received_cents: parsedReceivedCents,
+          expected_total_cents: quote.total_cents,
+          items: cart.map(toCartLineInput),
+        };
+
+        slot = resolveIdempotentSlot(saleSlotRef.current, 'pos-sale', payload, 'sale');
+        saleSlotRef.current = slot;
       }
-
-      if (parsedReceivedCents < quote.total_cents) {
-        receivedInputRef.current?.focus();
-        return;
-      }
-
-      const changeCents = parsedReceivedCents - quote.total_cents;
-      if (
-        changeCents > LARGE_CHANGE_CENTS &&
-        typeof window.confirm === 'function' &&
-        !window.confirm(
-          `Vas a entregar ${formatCentsToBolivianos(changeCents)} de cambio. ¿El cliente te dio ${formatCentsToBolivianos(parsedReceivedCents)}?`,
-        )
-      ) {
-        receivedInputRef.current?.focus();
-        receivedInputRef.current?.select();
-        return;
-      }
-
-      const payload: CreateSaleWithExpectedTotalPayload = {
-        session_id: currentSession.id,
-        payment_method: 'cash',
-        received_cents: parsedReceivedCents,
-        expected_total_cents: quote.total_cents,
-        items: cart.map(toCartLineInput),
-      };
-
-      slot = resolveIdempotentSlot(saleSlotRef.current, 'pos-sale', payload, 'sale');
-      saleSlotRef.current = slot;
     }
 
+    const activeMethod = slot.payload.payment_method;
+    const activeEnteredBs = activeMethod === 'card' ? cardAmountBs : receivedBs;
     const quotedTotalSnapshot = quote?.total_cents ?? null;
     const pending: UncertainPosSaleState = uncertainSale ?? {
       branchId: activeBranch.id, slot: { ...slot, uncertainNetwork: true },
-      cartSnapshot: [...cart], quoteSnapshot: quote, receivedBs,
+      cartSnapshot: [...cart], quoteSnapshot: quote, receivedBs: activeEnteredBs,
       errorMessage: 'Todavía no sabemos si la venta se registró. Reintenta el cobro seguro: no se cobrará dos veces.',
     };
     try { savePendingSale(user.id, pending); }
@@ -1715,6 +1768,7 @@ export function PosScreen({
         ...saleRes,
         replayed,
         quotedTotalBeforeSale: quotedTotalSnapshot,
+        paymentMethod: saleRes.payment_method ?? activeMethod,
       });
       resetInputsForNextCustomer();
       await loadSessionForBranch(activeBranch);
@@ -1752,7 +1806,7 @@ export function PosScreen({
             slot: lockedSlot,
             cartSnapshot: [...cart],
             quoteSnapshot: quote,
-            receivedBs,
+            receivedBs: activeEnteredBs,
             errorMessage: err.message,
           });
           setSaleError(err.message);
@@ -1819,6 +1873,8 @@ export function PosScreen({
     setQtyErrors({});
     setQuote(null);
     setReceivedBs('');
+    setCardAmountBs('');
+    setCheckoutMode('cash');
     clearCartDraft(user.id);
     skuInputRef.current?.focus();
   }
@@ -1832,7 +1888,12 @@ export function PosScreen({
   function focusCheckout() {
     checkoutPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     window.setTimeout(() => {
-      const input = receivedInputRef.current;
+      const input =
+        checkoutMode === 'card'
+          ? cardInputRef.current
+          : checkoutMode === 'mixed'
+            ? mixedCashInputRef.current
+            : receivedInputRef.current;
       if (input && !input.disabled) input.focus({ preventScroll: true });
     }, 250);
   }
@@ -1891,6 +1952,27 @@ export function PosScreen({
     parsedReceivedCents === null ||
     receivedError !== null ||
     shortCents !== null;
+  const cardShortCents =
+    quote && parsedCardCents !== null && parsedCardCents < quote.total_cents
+      ? quote.total_cents - parsedCardCents
+      : null;
+  let cardChargeLabel: string;
+  if (selling) cardChargeLabel = 'Confirmando pago…';
+  else if (cart.length === 0) cardChargeLabel = 'Agrega productos para cobrar';
+  else if (!quote) cardChargeLabel = quoting ? 'Calculando total…' : 'Agrega productos para cobrar';
+  else if (parsedCardCents === null || cardAmountError)
+    cardChargeLabel = 'Ingresa el monto cobrado en terminal';
+  else if (cardShortCents !== null)
+    cardChargeLabel = `Faltan ${formatCentsToBolivianos(cardShortCents)}`;
+  else cardChargeLabel = `Confirmar pago con tarjeta ${formatCentsToBolivianos(quote.total_cents)}`;
+  const cardChargeDisabled =
+    checkoutBlocked ||
+    hasQtyErrors ||
+    parsedCardCents === null ||
+    cardAmountError !== null ||
+    !quote ||
+    parsedCardCents !== quote.total_cents;
+
   const receivedDescribedBy = receivedError ? 'pos-received-error' : 'pos-change-status';
 
   return (
@@ -2029,9 +2111,11 @@ export function PosScreen({
                       ? `Venta #${lastCompletedSale.sale_id} · Pago mixto confirmado`
                       : lastCompletedSale.paymentMethod === 'qr'
                         ? `Venta #${lastCompletedSale.sale_id} · Pago QR confirmado`
-                        : `Venta #${lastCompletedSale.sale_id} · Cambio ${formatCentsToBolivianos(
-                            lastCompletedSale.change_cents,
-                          )}`}
+                        : lastCompletedSale.paymentMethod === 'card'
+                          ? `Venta #${lastCompletedSale.sale_id} · Pago con tarjeta confirmado`
+                          : `Venta #${lastCompletedSale.sale_id} · Cambio ${formatCentsToBolivianos(
+                              lastCompletedSale.change_cents,
+                            )}`}
                   </div>
                   <div className="cb-sale-done-sub">
                     {lastCompletedSale.paymentMethod === 'mixed'
@@ -2053,11 +2137,15 @@ export function PosScreen({
                               ? ` · Pagador: ${lastCompletedSale.payerSummary}`
                               : ' · Comprobante enviado automáticamente a impresora'
                           }`
-                        : `Total ${formatCentsToBolivianos(
-                            lastCompletedSale.total_cents,
-                          )} · Recibido ${formatCentsToBolivianos(
-                            lastCompletedSale.received_cents,
-                          )}`}
+                        : lastCompletedSale.paymentMethod === 'card'
+                          ? `Total ${formatCentsToBolivianos(
+                              lastCompletedSale.total_cents,
+                            )} · Cobrado en terminal físico`
+                          : `Total ${formatCentsToBolivianos(
+                              lastCompletedSale.total_cents,
+                            )} · Recibido ${formatCentsToBolivianos(
+                              lastCompletedSale.received_cents,
+                            )}`}
                   </div>
                   {lastCompletedSale.replayed && (
                     <div className="cb-sale-done-sub">Venta confirmada sin cobrar dos veces.</div>
@@ -2700,12 +2788,12 @@ export function PosScreen({
                 )}
               </div>
 
-              {/* MÉTODO DE PAGO: Efectivo, Cobro con QR y Pago Mixto (Efectivo + QR) */}
+              {/* MÉTODO DE PAGO: Efectivo, Tarjeta, Cobro con QR y Pago Mixto (Efectivo + QR) */}
               <div style={{ marginBottom: 12 }}>
                 <div className="mj-label" style={{ marginBottom: 6 }}>
                   Método de pago
                 </div>
-                <div className="mj-pay-methods-grid is-three">
+                <div className="mj-pay-methods-grid is-four">
                   <button
                     type="button"
                     className={`mj-pay-method-btn ${
@@ -2725,6 +2813,26 @@ export function PosScreen({
                     </span>
                     <span className="mj-pay-method-title">Efectivo</span>
                     <span className="mj-pay-method-sub">Cobro inmediato en Bs.</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mj-pay-method-btn ${
+                      checkoutMode === 'card' && !hasActiveQrLock
+                        ? 'is-cash-active'
+                        : 'is-method-idle'
+                    }`}
+                    aria-pressed={checkoutMode === 'card' && !hasActiveQrLock}
+                    disabled={hasActiveQrLock || saleUncertain || selling}
+                    onClick={() => {
+                      setCheckoutMode('card');
+                      window.setTimeout(() => cardInputRef.current?.focus(), 0);
+                    }}
+                  >
+                    <span className="mj-pay-method-icon">
+                      <CreditCardIcon size={20} />
+                    </span>
+                    <span className="mj-pay-method-title">Tarjeta</span>
+                    <span className="mj-pay-method-sub">Terminal físico en Bs.</span>
                   </button>
                   {qrCheckoutEnabled ? (
                     <button
@@ -3103,6 +3211,101 @@ export function PosScreen({
                           : 'Ingresa el efectivo para calcular el saldo QR'}
                     </span>
                   </button>
+                </form>
+              ) : checkoutMode === 'card' && !saleUncertain ? (
+                <form className="mj-form-grid" onSubmit={handleCheckoutSubmit} noValidate>
+                  <FeedbackBanner
+                    kind="warning"
+                    message={priceChangedNotice}
+                    onDismiss={() => setPriceChangedNotice(null)}
+                  />
+                  <div className="mj-field">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <label className="mj-label" htmlFor="pos-card-amount-bs">
+                        Monto cobrado en terminal (Bs.)
+                      </label>
+                      <span className="mj-kbd-hint" aria-hidden="true">
+                        F4
+                      </span>
+                    </div>
+                    <input
+                      ref={cardInputRef}
+                      id="pos-card-amount-bs"
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      maxLength={20}
+                      className={`mj-input mj-pos-cash-input ${cardAmountError ? 'has-error' : ''}`}
+                      placeholder="0,00"
+                      value={cardAmountBs}
+                      onChange={(e) => setCardAmountBs(e.target.value)}
+                      disabled={selling || saleUncertain || hasActiveQrLock || qrRecoveryBlocked || !quote}
+                      required
+                      aria-invalid={cardAmountError ? true : undefined}
+                      aria-describedby={cardAmountError ? 'pos-card-amount-error' : 'pos-card-status'}
+                    />
+                    {cardAmountError && (
+                      <span id="pos-card-amount-error" className="mj-field-error" role="alert">
+                        {cardAmountError}
+                      </span>
+                    )}
+
+                    {quote && (
+                      <div className="mj-quick-cash-row" aria-label="Monto exacto tarjeta">
+                        <button
+                          type="button"
+                          className="mj-quick-cash-chip is-exact"
+                          disabled={selling || saleUncertain || hasActiveQrLock}
+                          onClick={() => {
+                            setCardAmountBs(centsToDecimalInput(quote.total_cents));
+                            window.setTimeout(() => confirmBtnRef.current?.focus(), 0);
+                          }}
+                        >
+                          Monto exacto ({formatCentsToBolivianos(quote.total_cents)})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    id="pos-card-status"
+                    aria-live="polite"
+                    className={`mj-pos-change-box ${
+                      parsedCardCents === null || cardAmountError
+                        ? ''
+                        : cardShortCents !== null
+                          ? 'is-short'
+                          : 'is-ready'
+                    }`}
+                  >
+                    <span className="mj-pos-change-label">
+                      {parsedCardCents !== null && !cardAmountError && cardShortCents !== null
+                        ? 'Faltan en terminal'
+                        : 'Terminal bancario físico'}
+                    </span>
+                    <span className="mj-pos-change-value">
+                      {parsedCardCents === null || cardAmountError
+                        ? 'Sin datos de tarjeta'
+                        : cardShortCents !== null
+                          ? formatCentsToBolivianos(cardShortCents)
+                          : 'Monto exacto'}
+                    </span>
+                  </div>
+
+                  <button
+                    ref={confirmBtnRef}
+                    type="submit"
+                    className="mj-btn mj-btn-primary mj-btn-block cb-charge-btn"
+                    disabled={cardChargeDisabled}
+                  >
+                    <CreditCardIcon size={19} />
+                    <span>{cardChargeLabel}</span>
+                  </button>
+                  {hasQtyErrors && !checkoutBlocked && (
+                    <span className="mj-field-hint">
+                      Termina de escribir la cantidad en el carrito para cobrar.
+                    </span>
+                  )}
                 </form>
               ) : (
                 <form className="mj-form-grid" onSubmit={handleCheckoutSubmit} noValidate>

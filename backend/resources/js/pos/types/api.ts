@@ -104,6 +104,7 @@ export interface OpenRegisterSessionResponse {
 
 export interface CloseRegisterSessionResponse {
   cash_sales_cents: number;
+  card_sales_cents?: number;
   qr_sales_cents: number;
   cash_in_cents: number;
   cash_out_cents: number;
@@ -400,15 +401,17 @@ export interface QuoteResponse {
 
 export interface CreateSalePayload {
   session_id: number;
-  payment_method: 'cash';
+  payment_method: 'cash' | 'card';
   received_cents: number;
   items: PosCartLineInput[];
 }
 
 export interface CreateSaleResponse {
   sale_id: number;
+  payment_method?: 'cash' | 'card';
   total_cents: number;
   discount_cents?: number;
+  card_amount_cents?: number | null;
   received_cents: number;
   change_cents: number;
 }
@@ -428,6 +431,7 @@ export interface RegisterSessionDetail {
   opened_at: string;
   closed_at: string | null;
   cash_sales_cents: number;
+  card_sales_cents?: number;
   qr_sales_cents: number;
   cash_in_cents: number;
   cash_out_cents: number;
@@ -481,6 +485,7 @@ export interface SessionSaleRecord {
   total_cents: number;
   cash_amount_cents?: number | null;
   qr_amount_cents?: number | null;
+  card_amount_cents?: number | null;
   received_cents: number | null;
   change_cents: number | null;
   payment_method: string;
@@ -510,6 +515,7 @@ export interface SaleDetailResponse {
   total_cents: number;
   cash_amount_cents?: number | null;
   qr_amount_cents?: number | null;
+  card_amount_cents?: number | null;
   received_cents: number | null;
   change_cents: number | null;
   payment_method: string;
@@ -533,6 +539,7 @@ export interface BranchSalesReportRow {
   sales_count: number;
   discount_cents?: number;
   cash_cents?: number;
+  card_cents?: number;
   qr_cents?: number;
   total_cents: number;
 }
@@ -546,6 +553,7 @@ export interface BranchSalesReportResponse {
     sales_count: number;
     discount_cents?: number;
     cash_cents?: number;
+    card_cents?: number;
     qr_cents?: number;
     total_cents: number;
   };
@@ -575,7 +583,14 @@ export interface BranchProductsReportResponse {
   details: PaginatedResponse<BranchProductsReportRow>;
 }
 
-export type CashReportEventType = 'opening' | 'cash_sale' | 'qr_sale' | 'in' | 'out' | 'closing';
+export type CashReportEventType =
+  | 'opening'
+  | 'cash_sale'
+  | 'card_sale'
+  | 'qr_sale'
+  | 'in'
+  | 'out'
+  | 'closing';
 
 export interface CashReportBucketSummary {
   count: number;
@@ -614,6 +629,7 @@ export interface BranchCashReportResponse {
   summary: {
     opening: CashReportBucketSummary;
     cash_sale: CashReportBucketSummary;
+    card_sale?: CashReportBucketSummary;
     qr_sale?: CashReportBucketSummary;
     in: CashReportBucketSummary;
     out: CashReportBucketSummary;

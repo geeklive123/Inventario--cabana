@@ -111,16 +111,29 @@ class PosController extends Controller {
             'Tu rol no tiene activado el punto de venta. Se activa en «Usuarios y roles».');
         return $idempotency->execute($request,'open',$payload,201,fn()=>['session_id'=>$pos->open($request->user()->id,$payload['register_id'],$payload['opening_cents'])]);
     }
+    /** Campos sensibles de tarjeta que jamás deben aceptarse ni almacenarse en el sistema. */
+    private const FORBIDDEN_CARD_FIELDS = [
+        'card_number', 'pan', 'cvv', 'cvc', 'cvv2', 'pin', 'expiry', 'expiration',
+        'exp_month', 'exp_year', 'card_holder', 'holder_name', 'cardholder', 'last4',
+        'last_four', 'track_data', 'magnetic_stripe', 'voucher_number', 'authorization_code', 'auth_code',
+    ];
     public function sell(Request $request, PosService $pos, PosIdempotency $idempotency) {
-        $data=$request->validate(['session_id'=>'required|integer','payment_method'=>'required|in:cash','received_cents'=>['required',$this->exactMoney()],
+        $forbidden=[];
+        foreach (self::FORBIDDEN_CARD_FIELDS as $field) {
+            if (array_key_exists($field,$request->all())) {
+                $forbidden[$field]='No se admite ni almacena información de tarjetas. Ingresa únicamente el monto cobrado en bolivianos.';
+            }
+        }
+        if ($forbidden !== []) throw ValidationException::withMessages($forbidden);
+        $data=$request->validate(['session_id'=>'required|integer','payment_method'=>'required|in:cash,card','received_cents'=>['required',$this->exactMoney()],
             'expected_total_cents'=>['sometimes','nullable',$this->exactMoney()]]+self::itemRules());
         $payload=['session_id'=>(int)$data['session_id'],'items'=>$data['items'],'payment_method'=>$data['payment_method'],'received_cents'=>$data['received_cents']];
         // Solo forma parte de la huella si viene, para no alterar claves de clientes anteriores.
         if (($data['expected_total_cents'] ?? null) !== null) $payload['expected_total_cents']=$data['expected_total_cents'];
         $response=$idempotency->execute($request,'sale',$payload,201,function () use ($request,$pos,$payload) {
-            $id=$pos->sell($request->user()->id,$payload['session_id'],$payload['items'],$payload['received_cents'],$payload['expected_total_cents'] ?? null);
+            $id=$pos->sell($request->user()->id,$payload['session_id'],$payload['items'],$payload['received_cents'],$payload['expected_total_cents'] ?? null,$payload['payment_method']);
             $sale=DB::table('sales')->where('id',$id)->first();
-            return ['sale_id'=>$id,'total_cents'=>(int)$sale->total_cents,'discount_cents'=>(int)($sale->discount_cents ?? 0),'received_cents'=>(int)$sale->received_cents,'change_cents'=>(int)$sale->change_cents];
+            return ['sale_id'=>$id,'payment_method'=>$sale->payment_method,'total_cents'=>(int)$sale->total_cents,'discount_cents'=>(int)($sale->discount_cents ?? 0),'card_amount_cents'=>$sale->card_amount_cents === null ? null : (int)$sale->card_amount_cents,'received_cents'=>(int)$sale->received_cents,'change_cents'=>(int)$sale->change_cents];
         });
         if ($response->headers->get('Idempotent-Replay') === 'false') {
             try { app(\App\Services\LocalPrintPilot::class)->process((int)$response->getData(true)['sale_id']); }

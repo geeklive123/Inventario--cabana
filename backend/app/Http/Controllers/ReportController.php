@@ -93,24 +93,25 @@ class ReportController extends Controller
         return $this->snapshot(function () use ($request,$branch,$p) {
             $base=$this->salesQuery($branch,$p);
             $cashExpr="CASE WHEN sales.payment_method='cash' THEN sales.total_cents WHEN sales.payment_method='mixed' THEN COALESCE(sales.cash_amount_cents,0) ELSE 0 END";
+            $cardExpr="CASE WHEN sales.payment_method='card' THEN COALESCE(sales.card_amount_cents,sales.total_cents) ELSE 0 END";
             $qrExpr="CASE WHEN sales.payment_method='qr' THEN sales.total_cents WHEN sales.payment_method='mixed' THEN COALESCE(sales.qr_amount_cents,0) ELSE 0 END";
-            $total=(clone $base)->selectRaw("COUNT(*) AS sales_count, COALESCE(SUM(sales.total_cents),0) AS total_cents, COALESCE(SUM(sales.discount_cents),0) AS discount_cents, COALESCE(SUM($cashExpr),0) AS cash_cents, COALESCE(SUM($qrExpr),0) AS qr_cents")->first();
+            $total=(clone $base)->selectRaw("COUNT(*) AS sales_count, COALESCE(SUM(sales.total_cents),0) AS total_cents, COALESCE(SUM(sales.discount_cents),0) AS discount_cents, COALESCE(SUM($cashExpr),0) AS cash_cents, COALESCE(SUM($cardExpr),0) AS card_cents, COALESCE(SUM($qrExpr),0) AS qr_cents")->first();
             $driver=DB::getDriverName();
             if ($driver === 'sqlite') { $dateExpr="date(sales.created_at, ?)"; $offset=$p['offset_seconds'].' seconds'; }
             elseif (in_array($driver,['mysql','mariadb'],true)) { $dateExpr='DATE(DATE_ADD(sales.created_at, INTERVAL ? SECOND))'; $offset=$p['offset_seconds']; }
             else throw ValidationException::withMessages(['report'=>'Motor de reportes no compatible.']);
             // Subconsulta proyectando sale_date con un solo enlace de parámetro: compatible con ONLY_FULL_GROUP_BY estricto en MySQL 8 y con SQLite.
             $rowsSub=(clone $base)->selectRaw(
-                "$dateExpr AS sale_date, r.id AS register_id, r.name AS register_name, u.id AS cashier_id, u.name AS cashier_name, COALESCE(sales.discount_cents,0) AS discount_cents, ($cashExpr) AS cash_cents, ($qrExpr) AS qr_cents, sales.total_cents AS total_cents",
+                "$dateExpr AS sale_date, r.id AS register_id, r.name AS register_name, u.id AS cashier_id, u.name AS cashier_name, COALESCE(sales.discount_cents,0) AS discount_cents, ($cashExpr) AS cash_cents, ($cardExpr) AS card_cents, ($qrExpr) AS qr_cents, sales.total_cents AS total_cents",
                 [$offset]
             );
             $query=DB::query()->fromSub($rowsSub,'sr')
-                ->selectRaw('sr.sale_date, sr.register_id, sr.register_name, sr.cashier_id, sr.cashier_name, COUNT(*) AS sales_count, COALESCE(SUM(sr.discount_cents),0) AS discount_cents, COALESCE(SUM(sr.cash_cents),0) AS cash_cents, COALESCE(SUM(sr.qr_cents),0) AS qr_cents, SUM(sr.total_cents) AS total_cents')
+                ->selectRaw('sr.sale_date, sr.register_id, sr.register_name, sr.cashier_id, sr.cashier_name, COUNT(*) AS sales_count, COALESCE(SUM(sr.discount_cents),0) AS discount_cents, COALESCE(SUM(sr.cash_cents),0) AS cash_cents, COALESCE(SUM(sr.card_cents),0) AS card_cents, COALESCE(SUM(sr.qr_cents),0) AS qr_cents, SUM(sr.total_cents) AS total_cents')
                 ->groupBy('sr.sale_date','sr.register_id','sr.register_name','sr.cashier_id','sr.cashier_name')
                 ->orderBy('sr.sale_date')->orderBy('sr.register_id')->orderBy('sr.cashier_id');
             return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
-                'summary'=>['sales_count'=>$this->integer($total->sales_count),'total_cents'=>$this->integer($total->total_cents),'discount_cents'=>$this->integer($total->discount_cents),'cash_cents'=>$this->integer($total->cash_cents),'qr_cents'=>$this->integer($total->qr_cents)],
-                'details'=>$this->page($query,$request,$p,['register_id','cashier_id','sales_count','discount_cents','cash_cents','qr_cents','total_cents'])]);
+                'summary'=>['sales_count'=>$this->integer($total->sales_count),'total_cents'=>$this->integer($total->total_cents),'discount_cents'=>$this->integer($total->discount_cents),'cash_cents'=>$this->integer($total->cash_cents),'card_cents'=>$this->integer($total->card_cents),'qr_cents'=>$this->integer($total->qr_cents)],
+                'details'=>$this->page($query,$request,$p,['register_id','cashier_id','sales_count','discount_cents','cash_cents','card_cents','qr_cents','total_cents'])]);
         });
     }
 
@@ -161,6 +162,8 @@ class ReportController extends Controller
         $opening=$sessions()->selectRaw("rs.id AS event_id, 'opening' AS event_type, rs.opened_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, rs.opening_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
         $sale=$sessions()->join('sales as s','s.register_session_id','=','rs.id')->where('s.payment_method','cash')
             ->selectRaw("s.id AS event_id, 'cash_sale' AS event_type, s.created_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, s.total_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
+        $card=$sessions()->join('sales as s','s.register_session_id','=','rs.id')->where('s.payment_method','card')
+            ->selectRaw("s.id AS event_id, 'card_sale' AS event_type, s.created_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, COALESCE(s.card_amount_cents,s.total_cents) AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
         $qr=$sessions()->join('sales as s','s.register_session_id','=','rs.id')->where('s.payment_method','qr')
             ->selectRaw("s.id AS event_id, 'qr_sale' AS event_type, s.created_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, s.total_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
         $mixedCash=$sessions()->join('sales as s','s.register_session_id','=','rs.id')->where('s.payment_method','mixed')
@@ -171,20 +174,20 @@ class ReportController extends Controller
             ->selectRaw("m.id AS event_id, m.type AS event_type, m.created_at AS occurred_at, $common, actor.id AS actor_id, actor.name AS actor_name, m.amount_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, m.reason AS reason");
         $close=$sessions()->whereNotNull('rs.closed_at')
             ->selectRaw("rs.id AS event_id, 'closing' AS event_type, rs.closed_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, rs.counted_cents AS amount_cents, rs.expected_cents AS expected_cents, rs.difference_cents AS difference_cents, NULL AS reason");
-        return $opening->unionAll($sale)->unionAll($qr)->unionAll($mixedCash)->unionAll($mixedQr)->unionAll($movement)->unionAll($close);
+        return $opening->unionAll($sale)->unionAll($card)->unionAll($qr)->unionAll($mixedCash)->unionAll($mixedQr)->unionAll($movement)->unionAll($close);
     }
 
     public function cash(Request $request, int $branch)
     {
         $this->access($request,$branch,true);
         $p=$this->params($request,['register_id'=>'sometimes|integer|min:1','cashier_id'=>'sometimes|integer|min:1',
-            'type'=>'sometimes|in:opening,cash_sale,qr_sale,in,out,closing']);
+            'type'=>'sometimes|in:opening,cash_sale,card_sale,qr_sale,in,out,closing']);
         return $this->snapshot(function () use ($request,$branch,$p) {
             $base=DB::query()->fromSub($this->cashEvents($branch),'events')->where('occurred_at','>=',$p['start'])->where('occurred_at','<',$p['end']);
             if (isset($p['register_id'])) $base->where('register_id',$p['register_id']);
             if (isset($p['cashier_id'])) $base->where('cashier_id',$p['cashier_id']);
             $summary=[];
-            foreach (['opening','cash_sale','qr_sale','in','out','closing'] as $type) $summary[$type]=['count'=>0,'known_amount_cents'=>0,'unknown_amount_count'=>0];
+            foreach (['opening','cash_sale','card_sale','qr_sale','in','out','closing'] as $type) $summary[$type]=['count'=>0,'known_amount_cents'=>0,'unknown_amount_count'=>0];
             $rows=(clone $base)->selectRaw('event_type, COUNT(*) AS event_count, COALESCE(SUM(amount_cents),0) AS amount, SUM(CASE WHEN amount_cents IS NULL THEN 1 ELSE 0 END) AS unknown_count')->groupBy('event_type')->get();
             foreach ($rows as $row) if (isset($summary[$row->event_type])) $summary[$row->event_type]=['count'=>$this->integer($row->event_count),'known_amount_cents'=>$this->integer($row->amount),'unknown_amount_count'=>$this->integer($row->unknown_count)];
             $closing=(clone $base)->where('event_type','closing')->selectRaw('COALESCE(SUM(difference_cents),0) AS known_difference, SUM(CASE WHEN difference_cents IS NULL THEN 1 ELSE 0 END) AS unknown_difference, SUM(CASE WHEN expected_cents IS NULL THEN 1 ELSE 0 END) AS unknown_expected')->first();

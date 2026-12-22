@@ -15,7 +15,7 @@ class AuditLogController extends Controller {
         'users'=>['user.', 'role.'],
         'access'=>['auth.'],
         'branches'=>['branch.', 'register.'],
-        'cash'=>['register_session.', 'qr.'],
+        'cash'=>['register_session.', 'qr.', 'sale.'],
         'receipts'=>['receipt.', 'transfer.'],
         'bank'=>['bank.'],
     ];

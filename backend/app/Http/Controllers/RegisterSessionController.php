@@ -77,8 +77,8 @@ class RegisterSessionController extends Controller {
     public function sales(Request $request, PosService $pos, int $session) {
         $pos->sessionForRead($request->user()->id,$session); $data=$this->pagination($request);
         $page=DB::table('sales')->where('register_session_id',$session)->orderByDesc('id')
-            ->paginate((int)($data['per_page'] ?? 25),['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','received_cents','change_cents','payment_method','created_at'],'page',(int)($data['page'] ?? 1));
-        $page->appends($request->query()); $this->integers($page,['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','received_cents','change_cents']);
+            ->paginate((int)($data['per_page'] ?? 25),['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','card_amount_cents','received_cents','change_cents','payment_method','created_at'],'page',(int)($data['page'] ?? 1));
+        $page->appends($request->query()); $this->integers($page,['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','card_amount_cents','received_cents','change_cents']);
         $isAdmin=$request->user()->role === 'admin';
         $lines=$this->lines($page->getCollection()->pluck('id')->all(),$isAdmin)->groupBy('sale_id');
         $page->setCollection($page->getCollection()->map(function ($row) use ($lines) {
@@ -126,6 +126,7 @@ class RegisterSessionController extends Controller {
             'total_cents'=>(int)$row->total_cents,
             'cash_amount_cents'=>$row->cash_amount_cents === null ? null : (int)$row->cash_amount_cents,
             'qr_amount_cents'=>$row->qr_amount_cents === null ? null : (int)$row->qr_amount_cents,
+            'card_amount_cents'=>$row->card_amount_cents === null ? null : (int)$row->card_amount_cents,
             'received_cents'=>$row->received_cents === null ? null : (int)$row->received_cents,
             'change_cents'=>$row->change_cents === null ? null : (int)$row->change_cents,'payment_method'=>$row->payment_method,'created_at'=>$row->created_at,
             'branch_name'=>$place->branch ?? null,'register_name'=>$place->register ?? null,'cashier_name'=>$place->cashier ?? null,'lines'=>$lines]);

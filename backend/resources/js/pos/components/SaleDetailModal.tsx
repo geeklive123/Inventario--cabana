@@ -31,6 +31,7 @@ export function describePresentation(line: LineWithPresentation): string | null 
 
 function paymentLabel(method: string): string {
   if (method === 'cash') return 'Efectivo';
+  if (method === 'card') return 'Tarjeta';
   if (method === 'qr') return 'QR';
   if (method === 'mixed') return 'Mixto (Efectivo + QR)';
   return method;
@@ -111,6 +112,24 @@ function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose
                 <div className="mj-detail-box-label">Porción por QR</div>
                 <div className="mj-detail-box-value" style={{ fontSize: 18 }}>
                   {formatNullableCents(sale.qr_amount_cents ?? null, 'No disponible')}
+                </div>
+              </div>
+            </>
+          ) : sale.payment_method === 'card' ? (
+            <>
+              <div className="mj-detail-box">
+                <div className="mj-detail-box-label">Cobrado con tarjeta</div>
+                <div className="mj-detail-box-value" style={{ fontSize: 18 }}>
+                  {formatNullableCents(
+                    sale.card_amount_cents ?? sale.received_cents ?? sale.total_cents,
+                    'No disponible',
+                  )}
+                </div>
+              </div>
+              <div className="mj-detail-box">
+                <div className="mj-detail-box-label">Modalidad</div>
+                <div className="mj-detail-box-value" style={{ fontSize: 14.5 }}>
+                  Terminal físico externo · Sin cambio en efectivo
                 </div>
               </div>
             </>

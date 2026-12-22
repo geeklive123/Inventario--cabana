@@ -11,7 +11,7 @@ export function readPendingSale(userId: number): UncertainPosSaleState | null {
     const sale = saved.sale;
     if (saved.version !== 1 || saved.userId !== userId || !sale || !Number.isSafeInteger(sale.branchId)
       || sale.branchId < 1 || !sale.slot || !isValidIdempotencyKey(sale.slot.key)
-      || !sale.slot.payload || sale.slot.payload.payment_method !== 'cash'
+      || !sale.slot.payload || !['cash', 'card'].includes(sale.slot.payload.payment_method)
       || !Number.isSafeInteger(sale.slot.payload.session_id) || sale.slot.payload.session_id < 1
       || !Number.isSafeInteger(sale.slot.payload.received_cents) || sale.slot.payload.received_cents < 0
       || !Array.isArray(sale.slot.payload.items) || sale.slot.payload.items.length === 0

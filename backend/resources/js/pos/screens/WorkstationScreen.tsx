@@ -433,6 +433,14 @@ export function WorkstationScreen({
               <dd>{formatCentsToBolivianos(lastCloseSummary.cash_sales_cents)}</dd>
             </div>
             <div>
+              <dt>Ventas con tarjeta</dt>
+              <dd>{formatCentsToBolivianos(lastCloseSummary.card_sales_cents ?? 0)}</dd>
+            </div>
+            <div>
+              <dt>Ventas por QR</dt>
+              <dd>{formatCentsToBolivianos(lastCloseSummary.qr_sales_cents)}</dd>
+            </div>
+            <div>
               <dt>Ingresos</dt>
               <dd>{formatCentsToBolivianos(lastCloseSummary.cash_in_cents)}</dd>
             </div>

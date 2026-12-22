@@ -94,6 +94,7 @@ interface ReportsPreviewScreenProps {
 const CASH_EVENT_LABELS: Record<CashReportEventType, string> = {
   opening: 'Apertura de caja',
   cash_sale: 'Venta en efectivo',
+  card_sale: 'Venta con tarjeta',
   qr_sale: 'Venta por QR',
   in: 'Ingreso de efectivo',
   out: 'Egreso de efectivo',
@@ -125,6 +126,7 @@ const MOVEMENT_BADGE: Record<InventoryMovementType, string> = {
 const CASH_EVENT_BADGE: Record<CashReportEventType, string> = {
   opening: 'mj-badge-info',
   cash_sale: 'mj-badge-success',
+  card_sale: 'mj-badge-info',
   qr_sale: 'mj-badge-info',
   in: 'mj-badge-success',
   out: 'mj-badge-warning',
@@ -1131,6 +1133,7 @@ export function ReportsPreviewScreen({
                         <option value="">Todos los eventos</option>
                         <option value="opening">Aperturas</option>
                         <option value="cash_sale">Ventas en efectivo</option>
+                        <option value="card_sale">Ventas con tarjeta</option>
                         <option value="qr_sale">Ventas por QR</option>
                         <option value="in">Ingresos</option>
                         <option value="out">Egresos</option>
@@ -1322,6 +1325,20 @@ export function ReportsPreviewScreen({
                             </div>
                             <div className="mj-stat-note">
                               Incluye porción efectivo de pagos mixtos
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {typeof salesReport.summary.card_cents === 'number' && (
+                        <div className="mj-stat-card">
+                          <div>
+                            <div className="mj-stat-label">Recaudado con tarjeta</div>
+                            <div className="mj-stat-value" style={{ fontSize: 23 }}>
+                              {money(salesReport.summary.card_cents)}
+                            </div>
+                            <div className="mj-stat-note">
+                              Terminal bancario físico externo
                             </div>
                           </div>
                         </div>
@@ -1536,6 +1553,9 @@ export function ReportsPreviewScreen({
                         [
                           ['opening', 'Aperturas de caja', cashReport.summary.opening],
                           ['cash_sale', 'Ventas en efectivo', cashReport.summary.cash_sale],
+                          ...(cashReport.summary.card_sale
+                            ? ([['card_sale', 'Ventas con tarjeta (terminal)', cashReport.summary.card_sale]] as const)
+                            : []),
                           ...(cashReport.summary.qr_sale
                             ? ([['qr_sale', 'Ventas por QR (banco)', cashReport.summary.qr_sale]] as const)
                             : []),
