@@ -2515,7 +2515,7 @@ export function PosScreen({
                                           <span>
                                             {row.applyDiscount && !isWholesale
                                               ? 'Quitar −10%'
-                                              : '−10%'}
+                                              : 'Aplicar −10%'}
                                           </span>
                                         </button>
                                       </div>

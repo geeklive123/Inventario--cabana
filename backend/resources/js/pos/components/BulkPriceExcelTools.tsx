@@ -347,7 +347,7 @@ export function BulkPriceExcelTools({
               <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
                 <li>Actualiza únicamente por <strong>SKU exacto</strong> (respeta ceros iniciales y espacios). Nunca crea productos nuevos ni altera nombres, fotos o existencias.</li>
                 <li>Las celdas de precios vacías <strong>conservan el precio existente</strong>. Para eliminar un precio escribe <code>BORRAR</code> o marca «Eliminar precio» en la vista previa.</li>
-                <li>Todos los valores en Bs son recalculados por Laravel con los tipos de cambio vigentes.</li>
+                <li>Los precios en Bs se calculan con los tipos de cambio vigentes.</li>
               </ul>
             </div>
 

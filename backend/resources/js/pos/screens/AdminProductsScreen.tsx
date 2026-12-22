@@ -24,7 +24,6 @@ import {
   PlusIcon,
   RefreshIcon,
   SearchIcon,
-  TagIcon,
   TrashIcon,
 } from '../components/Icons';
 import { InventoryStockBadge, ProductPresentationsBadges } from '../components/ProductBadges';
@@ -259,7 +258,6 @@ function ProductThumb({ url, onError }: { url: string | null; onError: () => voi
 export function AdminProductsScreen({
   initialEditProductId,
   onConsumeInitialEdit,
-  onNavigate,
   user,
   workstation = null,
   initialOpenProductId = null,
@@ -860,22 +858,6 @@ export function AdminProductsScreen({
         </div>
 
         <div className="mj-page-actions">
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('admin-exchange-rates')}
-          >
-            <TagIcon size={16} />
-            <span>Tipos de cambio</span>
-          </button>
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('admin-bulk-prices')}
-          >
-            <TableIcon />
-            <span>Edición masiva de precios</span>
-          </button>
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
