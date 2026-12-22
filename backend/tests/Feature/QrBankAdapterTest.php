@@ -210,6 +210,7 @@ class QrBankAdapterTest extends TestCase {
         $this->assertSame(0,$this->generateCount);
     }
     public function test_official_payment_array_correlates_by_qr_id_and_creates_one_sale(): void {
+        config(['cabana_print.online_enabled'=>true]);
         $f=$this->setupBank(); $this->officialArray=true;
         $pilot=new class extends \App\Services\LocalPrintPilot {
             public function enabled(): bool { return true; }
@@ -217,7 +218,7 @@ class QrBankAdapterTest extends TestCase {
         };
         app()->instance(\App\Services\LocalPrintPilot::class,$pilot);
         $this->postJson('/api/qr-attempts/'.$f['id'].'/generate')->assertOk()->assertJsonPath('status','pending');
-        $this->assertDatabaseCount('sales',0); $this->assertDatabaseCount('local_print_jobs',0);
+        $this->assertDatabaseCount('sales',0); $this->assertDatabaseCount('local_print_jobs',0); $this->assertDatabaseCount('online_print_jobs',0);
         $this->bankStatus='1';
         $sale=$this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertOk()->assertJsonPath('status','completed')->json('sale_id');
         $this->postJson('/api/qr-attempts/'.$f['id'].'/check')->assertJsonPath('sale_id',$sale);
@@ -225,7 +226,7 @@ class QrBankAdapterTest extends TestCase {
         $this->assertNotSame($attempt->commercial_reference,$attempt->bank_payment_id);
         $this->assertSame('bank-transaction-distinct',$attempt->bank_payment_id);
         $this->assertTrue($attempt->bank_evidence['reference_verified']);
-        $this->assertDatabaseCount('sales',1); $this->assertDatabaseCount('inventory_movements',1); $this->assertDatabaseCount('local_print_jobs',1);
+        $this->assertDatabaseCount('sales',1); $this->assertDatabaseCount('inventory_movements',1); $this->assertDatabaseCount('local_print_jobs',1); $this->assertDatabaseCount('online_print_jobs',1);
         $this->assertDatabaseHas('stocks',['product_id'=>$f['product'],'units'=>2]);
     }
     public function test_generation_pending_and_confirmed_preserve_payment_without_creating_sale(): void {

@@ -750,6 +750,7 @@ export type AppScreen =
   | 'admin-bulk-prices'
   | 'admin-catalog-imports'
   | 'admin-qr-incidents'
+  | 'admin-print'
   | 'admin-bank-settings'
   | 'admin-users'
   | 'admin-assignments'

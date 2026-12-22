@@ -18,6 +18,7 @@ import { AdminBulkPricesScreen } from './screens/AdminBulkPricesScreen';
 import { AdminExchangeRatesScreen } from './screens/AdminExchangeRatesScreen';
 import { AdminProductsScreen } from './screens/AdminProductsScreen';
 import { AdminReceiptsScreen } from './screens/AdminReceiptsScreen';
+import { AdminPrintScreen } from './screens/AdminPrintScreen';
 import { QrPaymentsScreen } from './screens/QrPaymentsScreen';
 import { AdminRegistersScreen } from './screens/AdminRegistersScreen';
 import { AdminUsersScreen } from './screens/AdminUsersScreen';
@@ -51,6 +52,7 @@ const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-stock-count',
   'admin-transfers',
   'admin-qr-incidents',
+  'admin-print',
   'admin-bank-settings',
   'admin-users',
   'admin-assignments',
@@ -586,6 +588,8 @@ export function App() {
           {activeScreen === 'admin-stock-count' && <StockCountScreen />}
 
           {activeScreen === 'admin-transfers' && <StockTransfersScreen />}
+
+          {activeScreen === 'admin-print' && <AdminPrintScreen />}
 
           {(activeScreen === 'admin-qr-incidents' || activeScreen === 'admin-bank-settings') && (
             <QrPaymentsScreen

@@ -77,6 +77,11 @@ Route::middleware(['auth', EnsureActiveUser::class, 'throttle:escrituras'])->pre
     Route::get('/branches/{branch}/stocks/{product}/sales', [InventoryController::class, 'sales']);
     Route::get('/branches/{branch}/stocks/{product}/mode-changes', [InventoryController::class, 'modeHistory']);
     Route::middleware(RequireAdmin::class)->prefix('admin')->group(function () {
+        Route::get('/print-jobs', [\App\Http\Controllers\PrintDeviceAdminController::class, 'jobs']);
+        Route::post('/print-jobs/{job}/reprints', [\App\Http\Controllers\PrintDeviceAdminController::class, 'reprint'])->whereNumber('job')->middleware('throttle:5,1,impresion|');
+        Route::get('/print-devices', [\App\Http\Controllers\PrintDeviceAdminController::class, 'index']);
+        Route::post('/print-devices', [\App\Http\Controllers\PrintDeviceAdminController::class, 'store'])->middleware('throttle:5,1,impresion|');
+        Route::post('/print-devices/{device}/{action}', [\App\Http\Controllers\PrintDeviceAdminController::class, 'change'])->whereNumber('device')->whereIn('action',['rotate','revoke'])->middleware('throttle:5,1,impresion|');
         Route::get('/bank-settings', [\App\Http\Controllers\BankSettingController::class, 'show']);
         Route::put('/bank-settings', [\App\Http\Controllers\BankSettingController::class, 'save'])->middleware('throttle:5,1,banco|');
         Route::post('/bank-settings/test', [\App\Http\Controllers\BankSettingController::class, 'testConnection'])->middleware('throttle:5,1,banco|');

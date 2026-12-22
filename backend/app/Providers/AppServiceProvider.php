@@ -58,6 +58,14 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('escrituras', fn (Request $request) => $request->isMethodSafe() ? Limit::none()
             : Limit::perMinute((int) config('pos.writes_per_minute', 300))->by('u|'.$request->user()?->id));
 
+        // Cada caja comparte IP de tienda; limitar por credencial sin guardar su valor.
+        // La cota de IP también frena intentos con credenciales cambiantes.
+        RateLimiter::for('print-agent', function (Request $request) {
+            $token=$request->bearerToken() ?? '';
+            return [Limit::perMinute(90)->by('device|'.hash('sha256',$token)),
+                Limit::perMinute(600)->by('ip|'.$request->ip())];
+        });
+
         RateLimiter::for('login', function (Request $request) {
             $failedKey = self::loginKey($request);
             $tooMany = fn (Request $request, array $headers) => response()->json([

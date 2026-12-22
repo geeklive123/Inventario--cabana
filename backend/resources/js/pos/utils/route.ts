@@ -17,6 +17,7 @@ const PATHS: Partial<Record<AppScreen, string>> = {
   'admin-transfers': 'traslados',
   'admin-reports': 'reportes',
   'admin-qr-incidents': 'cobros-qr',
+  'admin-print': 'impresion',
   'admin-bank-settings': 'banco',
   'admin-users': 'usuarios',
   'admin-branches': 'sucursales',

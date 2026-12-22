@@ -118,6 +118,7 @@ const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'admin-stock-count': 'Contar lo que hay y corregir el stock',
   'admin-transfers': 'Enviar mercadería a otra sucursal',
   'admin-qr-incidents': 'Cobros por revisar y conexión del banco',
+  'admin-print': 'Dispositivos y trabajos de impresión',
   'admin-users': 'Cuentas del personal',
   'admin-branches': 'Sucursales, cajas y asignaciones',
   'admin-audit-log': 'Quién cambió qué y cuándo',
@@ -126,6 +127,7 @@ const MORE_HINTS: Partial<Record<AppScreen, string>> = {
 const ADMIN_ITEMS: NavItem[] = [
   { screen: 'admin-bulk-prices', label: 'Edición masiva de precios', icon: <InventoryIcon /> },
   { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
+  { screen: 'admin-print', label: 'Cabana Print', icon: <RegisterIcon /> },
   {
     screen: 'admin-qr-incidents',
     label: 'Cobros QR',
