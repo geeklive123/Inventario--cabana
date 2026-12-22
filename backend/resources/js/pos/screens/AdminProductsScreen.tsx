@@ -269,6 +269,7 @@ export function AdminProductsScreen({
   onOpenProductChange,
 }: AdminProductsScreenProps) {
   // Sucursal activa del menú: su stock se muestra junto a cada producto.
+  const isWarehouse = user?.role === 'warehouse';
   const branchScope = useAdminBranch();
   const branchId = branchScope?.branchId ?? null;
   const branchName = branchScope?.branch?.name ?? null;
@@ -816,6 +817,7 @@ export function AdminProductsScreen({
   if (viewMode === 'bulk-excel') {
     return (
       <BulkProductSheet
+        catalogOnly={isWarehouse}
         onBackToCatalog={(createdAny) => {
           setViewMode('catalog');
           if (createdAny) {
@@ -880,7 +882,7 @@ export function AdminProductsScreen({
         </div>
       </div>
 
-      <ProductTabs active="admin-products" onNavigate={onNavigate} />
+      {!isWarehouse && <ProductTabs active="admin-products" onNavigate={onNavigate} />}
 
       <FeedbackBanner kind="error" message={pageError} onDismiss={() => setPageError(null)} />
       <FeedbackBanner kind="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />

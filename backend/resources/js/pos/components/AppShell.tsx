@@ -90,6 +90,11 @@ const INVENTORY_CATALOG_ITEMS: NavItem[] = [
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
 ];
 
+/** Menú de almacén: solo crear y editar productos. */
+const WAREHOUSE_ITEMS: NavItem[] = [
+  { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
+];
+
 /** Administración supervisa: no vende ni tiene turno de caja propio. */
 const ADMIN_OPERATION_ITEMS: NavItem[] = [
   { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
@@ -150,12 +155,16 @@ export function AppShell({
 
   const isAdmin = user.role === 'admin';
   const isInventory = user.role === 'inventory';
+  const isWarehouse = user.role === 'warehouse';
+  const isCashier = !isAdmin && !isInventory && !isWarehouse;
   const usesBranchScope = isAdmin || isInventory;
   const roleLabel = isAdmin
     ? 'Administrador'
     : isInventory
       ? 'Encargada de inventario'
-      : 'Cajera';
+      : isWarehouse
+        ? 'Almacén'
+        : 'Cajera';
 
   // La cajera siempre ve sus pagos QR; con el cobro deshabilitado la pantalla es solo de consulta.
   const cashierNavItems: NavItem[] = [
@@ -174,7 +183,7 @@ export function AppShell({
       ]
     : ADMIN_OPERATION_ITEMS;
 
-  const currentNav = navOwner(activeScreen, usesBranchScope);
+  const currentNav = navOwner(activeScreen, !isCashier);
 
   const quickItems: {
     screen: AppScreen;
@@ -198,7 +207,7 @@ export function AppShell({
       ? [
           { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
         ]
-      : cashierNavItems.map(({ screen, label, icon }) => ({
+      : (isWarehouse ? WAREHOUSE_ITEMS : cashierNavItems).map(({ screen, label, icon }) => ({
           screen,
           label,
           icon,
@@ -335,7 +344,7 @@ export function AppShell({
         </div>
 
         {/* Solo la cajera tiene caja propia: administración e inventario trabajan por sucursal. */}
-        {!usesBranchScope &&
+        {isCashier &&
           (compact ? (
             <button
               type="button"
@@ -382,7 +391,7 @@ export function AppShell({
             </button>
           ))}
 
-        {hasUncertainPosSale && (
+        {hasUncertainPosSale && !isWarehouse && (
           <button
             type="button"
             className="mj-sidebar-alert-btn"
@@ -414,7 +423,7 @@ export function AppShell({
               <div className="mj-nav-list">{INVENTORY_CATALOG_ITEMS.map(renderNavItem)}</div>
             </>
           ) : (
-            <div className="mj-nav-list is-first">{cashierNavItems.map(renderNavItem)}</div>
+            <div className="mj-nav-list is-first">{(isWarehouse ? WAREHOUSE_ITEMS : cashierNavItems).map(renderNavItem)}</div>
           )}
         </nav>
 
@@ -434,7 +443,7 @@ export function AppShell({
             className="mj-user-summary"
             data-tip={`${user.name} · ${roleLabel}`}
           >
-            <div className={`mj-avatar ${!usesBranchScope ? 'is-cashier' : ''}`} aria-hidden={!compact}>
+            <div className={`mj-avatar ${isCashier ? 'is-cashier' : ''}`} aria-hidden={!compact}>
               {getInitials(user.name)}
             </div>
             {compact ? (
@@ -494,7 +503,7 @@ export function AppShell({
       <div className="mj-main-wrapper">
         <header className={`mj-mobile-topbar ${accountOpen ? 'is-account-open' : ''}`}>
           <BrandLogo />
-          {!usesBranchScope && (
+          {isCashier && (
             <button
               type="button"
               className="mj-topbar-status"
@@ -510,7 +519,7 @@ export function AppShell({
           <div className="mj-account">
             <button
               type="button"
-              className={`mj-account-btn ${!usesBranchScope ? 'is-cashier' : ''}`}
+              className={`mj-account-btn ${isCashier ? 'is-cashier' : ''}`}
               onClick={() => setAccountOpen((v) => !v)}
               aria-expanded={accountOpen}
               aria-haspopup="dialog"
@@ -527,7 +536,7 @@ export function AppShell({
                 />
                 <div className="mj-account-pop" role="dialog" aria-label="Tu cuenta">
                   <div className="mj-account-head">
-                    <div className={`mj-avatar ${!usesBranchScope ? 'is-cashier' : ''}`} aria-hidden="true">
+                    <div className={`mj-avatar ${isCashier ? 'is-cashier' : ''}`} aria-hidden="true">
                       {getInitials(user.name)}
                     </div>
                     <div className="mj-account-meta">

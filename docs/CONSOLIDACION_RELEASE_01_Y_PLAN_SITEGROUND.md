@@ -29,7 +29,7 @@ Se integró `feature/cabana-print-online` hasta el commit **`72843b6`** conserva
 
 ---
 
-## 2. Permisos por rol: Cajeras, Encargadas de inventario y Administración
+## 2. Permisos por rol: Cajeras, Almacén, Encargadas de inventario y Administración
 
 1. **Rol `inventory` («Encargada de inventario»)** — habilitado sin alterar esquema de `users` (`role` es `VARCHAR`):
    - **Permitido (`RequireCatalogAccess`)**:
@@ -44,7 +44,11 @@ Se integró `feature/cabana-print-online` hasta el commit **`72843b6`** conserva
      - Dispositivos y reimpresiones de **Cabana Print** (`/api/admin/print-devices*`, `/api/admin/print-jobs*`).
      - Incidencias y conciliaciones de **Cobros QR** (`/api/admin/branches/*/qr-incidents`, `/api/admin/qr-incidents/*`, `/api/admin/branches/*/qr-reconciliations`).
      - Reportes financieros de ventas/caja, bitácora general de accesos/usuarios y apertura u operación de sesiones de caja POS.
-2. **Aislamiento de cajeras y supervisión administrativa**:
+2. **Rol `warehouse` («Almacén»)** — solo crea y edita productos, sin cambios de esquema:
+   - **Permitido**: listar, crear y editar productos (datos, precios, fotografías y estado activo), incluido **Agregar varios** solo en catálogo; lectura de categorías y tipos de cambio para el formulario; su propia sesión y contraseña.
+   - **Bloqueado (`403`)**: todo lo demás, incluidos stock, recepciones, conteo, traslados, edición masiva de precios, ventas, caja, reportes, usuarios y banco. `RestrictWarehouseAccess` es una lista de rutas permitidas: una ruta nueva queda cerrada para este rol hasta agregarla allí.
+   - No necesita sucursal asignada.
+3. **Aislamiento de cajeras y supervisión administrativa**:
    - Cada cajera (`role = 'cashier'`) solo puede consultar sus propias sesiones de caja y sus propios intentos/pagos QR (`403` ante cualquier sesión o QR de otra cajera).
    - El administrador (`role = 'admin'`) supervisa las 6 cajas desde **Panel**, **Reportes** y **Cobros QR → Cobros autorizados por turno** (con nombre del cliente pagador, banco origen, monto, número de transacción y cajero del turno); la pestaña **Configuración del banco** permanece restringida exclusivamente a cuentas con `can_manage_bank_settings = true`.
 

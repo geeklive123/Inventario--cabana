@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'cashier' | 'inventory';
+export type UserRole = 'admin' | 'cashier' | 'inventory' | 'warehouse';
 
 export interface AuthUser {
   id: number;
