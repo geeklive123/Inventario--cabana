@@ -55,13 +55,17 @@ function RoleBadge({ role }: { role: UserRole }) {
       ? 'mj-badge-info'
       : role === 'inventory'
         ? 'mj-badge-warning'
-        : 'mj-badge-neutral';
+        : role === 'warehouse'
+          ? 'mj-badge-success'
+          : 'mj-badge-neutral';
   const label =
     role === 'admin'
       ? 'Administrador'
       : role === 'inventory'
         ? 'Encargada de inventario'
-        : 'Cajera';
+        : role === 'warehouse'
+          ? 'Almacén'
+          : 'Cajera';
   return <span className={`mj-badge ${badgeClass}`}>{label}</span>;
 }
 
@@ -273,6 +277,7 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
             <option value="all">Todos los roles</option>
             <option value="admin">Administradores</option>
             <option value="inventory">Encargadas de inventario</option>
+            <option value="warehouse">Almacén</option>
             <option value="cashier">Cajeras</option>
           </select>
 
@@ -330,7 +335,9 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
                     </td>
                     <td data-label="Sucursales">
                       {u.branch_ids.length === 0 ? (
-                        <span className="mj-badge mj-badge-warning">Sin sucursal: no puede trabajar</span>
+                        <span className="mj-badge mj-badge-warning">
+                          {u.role === 'warehouse' ? 'Sin sucursal: no puede cargar stock' : 'Sin sucursal: no puede trabajar'}
+                        </span>
                       ) : (
                         <div className="mj-chip-list">
                           {u.branch_ids.map((bId) => (
@@ -584,6 +591,7 @@ function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDia
             >
               <option value="cashier">Cajera</option>
               <option value="inventory">Encargada de inventario</option>
+              <option value="warehouse">Almacén (productos y stock inicial)</option>
               <option value="admin">Administrador</option>
             </select>
             <FieldErrors messages={fieldErrors.role} />
@@ -706,10 +714,10 @@ interface EditUserDialogProps {
 function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: EditUserDialogProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
   const [branchIds, setBranchIds] = useState<number[]>(user.branch_ids);
-  const branchesChanged = !sameIds(branchIds, user.branch_ids);
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [role, setRole] = useState<UserRole>(user.role);
+  const branchesChanged = !sameIds(branchIds, user.branch_ids);
   const [active, setActive] = useState(user.active);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -747,7 +755,7 @@ function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: Edi
 
     if (branchesChanged && branchIds.length === 0) {
       const ok = window.confirm(
-        `¿Quitarle todas las sucursales a ${trimmedName}? No podrá vender ni ver datos hasta que le asignes una.`,
+        `¿Quitarle todas las sucursales a ${trimmedName}? No podrá trabajar en ninguna hasta que le asignes una.`,
       );
       if (!ok) return;
     }
@@ -848,6 +856,7 @@ function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: Edi
             >
               <option value="cashier">Cajera</option>
               <option value="inventory">Encargada de inventario</option>
+              <option value="warehouse">Almacén (productos y stock inicial)</option>
               <option value="admin">Administrador</option>
             </select>
             <FieldErrors messages={fieldErrors.role} />

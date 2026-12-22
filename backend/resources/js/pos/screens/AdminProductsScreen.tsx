@@ -17,6 +17,7 @@ import { CameraIcon, EditIcon, LinkIcon, TableIcon, WarningIcon } from '../compo
 import { AuditTimeline } from '../components/AuditTimeline';
 import { BsPriceInput } from '../components/BsPriceInput';
 import { BulkProductSheet } from '../components/BulkProductSheet';
+import { InitialStockPanel } from '../components/InitialStockPanel';
 import { ProductTabs } from '../components/ProductTabs';
 import { CategoryField } from '../components/CategoryField';
 import { FeedbackBanner } from '../components/FeedbackBanner';
@@ -260,6 +261,7 @@ export function AdminProductsScreen({
   onOpenProductChange,
 }: AdminProductsScreenProps) {
   // Sucursal activa del menú: su stock se muestra junto a cada producto.
+  const isWarehouse = user?.role === 'warehouse';
   const branchScope = useAdminBranch();
   const branchId = branchScope?.branchId ?? null;
   const branchName = branchScope?.branch?.name ?? null;
@@ -299,6 +301,8 @@ export function AdminProductsScreen({
   const [viewMode, setViewMode] = useState<'catalog' | 'bulk-excel'>('catalog');
   const [formMode, setFormMode] = useState<'closed' | 'create' | 'edit'>('closed');
   const [editingId, setEditingId] = useState<number | null>(null);
+  // Costo y precios guardados, para mostrarlos a quien no puede cambiarlos.
+  const [editingProduct, setEditingProduct] = useState<AdminProduct | null>(null);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [initialForm, setInitialForm] = useState<ProductFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -447,6 +451,7 @@ export function AdminProductsScreen({
       const fresh = await getAdminProduct(productId);
       const state = productToFormState(fresh);
       setEditingId(fresh.id);
+      setEditingProduct(fresh);
       setForm(state);
       setInitialForm(state);
       setFormError(null);
@@ -498,6 +503,7 @@ export function AdminProductsScreen({
 
   function openCreateModal() {
     setEditingId(null);
+    setEditingProduct(null);
     setForm(EMPTY_FORM);
     setInitialForm(EMPTY_FORM);
     setFormError(null);
@@ -615,10 +621,12 @@ export function AdminProductsScreen({
       localErrors.description = ['La descripción es demasiado larga.'];
     }
 
-    if (prices.unitError) localErrors.retail_usd_cents = [prices.unitError];
-    for (const key of PRICE_KEYS) {
-      const { error } = prices[key];
-      if (error) localErrors[`${key}_fixed_cents`] = [error];
+    if (!isWarehouse) {
+      if (prices.unitError) localErrors.retail_usd_cents = [prices.unitError];
+      for (const key of PRICE_KEYS) {
+        const { error } = prices[key];
+        if (error) localErrors[`${key}_fixed_cents`] = [error];
+      }
     }
 
     if (form.active && !form.sellUnit && !form.sellDozen && !form.sellBox) {
@@ -655,7 +663,7 @@ export function AdminProductsScreen({
     }
 
     const wholesaleMinUnits = Number(form.wholesaleMinUnits.trim());
-    if (!/^\d+$/.test(form.wholesaleMinUnits.trim()) || wholesaleMinUnits < 1 || wholesaleMinUnits > 100000) {
+    if (!isWarehouse && (!/^\d+$/.test(form.wholesaleMinUnits.trim()) || wholesaleMinUnits < 1 || wholesaleMinUnits > 100000)) {
       localErrors.wholesale_min_units = ['Escribe desde cuántas unidades se cobra mayorista (1 o más).'];
     }
 
@@ -666,7 +674,7 @@ export function AdminProductsScreen({
     }
     setFieldErrors({});
 
-    if (belowCost) {
+    if (!isWarehouse && belowCost) {
       const ok = window.confirm(
         `Hay un precio de venta menor que el de compra (${formatCentsToBolivianos(prices.cost.bsCents ?? 0)}). Se venderá con pérdida. ¿Guardar de todos modos?`,
       );
@@ -678,17 +686,13 @@ export function AdminProductsScreen({
 
     const optional = (value: string) => (value.trim() ? value.trim() : null);
 
-    const payload: AdminProductPayload = {
+    const catalogData = {
       sku,
       factory_code: optional(form.factoryCode),
       name: trimmedName,
       description: optional(form.description),
       category: optional(form.category),
       brand: optional(form.brand) ?? (formMode === 'create' ? DEFAULT_BRAND : null),
-      pricing_mode: 'usd',
-      pricing_version: formMode === 'edit' ? form.pricingVersion : undefined,
-      ...toPricePayload(prices),
-      wholesale_min_units: wholesaleMinUnits,
       image_urls: finalImageUrls,
       sell_unit: form.sellUnit,
       sell_dozen: form.sellDozen,
@@ -696,6 +700,16 @@ export function AdminProductsScreen({
       units_per_box: form.sellBox ? unitsPerBox : null,
       active: form.active,
     };
+    // Almacén no envía costo ni precios: el servidor conserva los que tenga el producto.
+    const payload: AdminProductPayload = isWarehouse
+      ? catalogData
+      : {
+          ...catalogData,
+          pricing_mode: 'usd',
+          pricing_version: formMode === 'edit' ? form.pricingVersion : undefined,
+          ...toPricePayload(prices),
+          wholesale_min_units: wholesaleMinUnits,
+        };
 
     setSaving(true);
     try {
@@ -710,6 +724,8 @@ export function AdminProductsScreen({
           onOpenProductChange?.(created.id);
           setSuccessMsg(`Producto «${created.name}» creado. Configura su stock en cada sucursal.`);
         } else {
+          // Almacén sigue en el detalle: ahí carga el stock inicial.
+          if (isWarehouse) setDetailProduct(created);
           setSuccessMsg(`Producto «${created.name}» creado.`);
         }
       } else if (formMode === 'edit' && editingId !== null) {
@@ -742,6 +758,7 @@ export function AdminProductsScreen({
   if (viewMode === 'bulk-excel') {
     return (
       <BulkProductSheet
+        quantityOnly={isWarehouse}
         onBackToCatalog={(createdAny) => {
           setViewMode('catalog');
           if (createdAny) {
@@ -781,7 +798,9 @@ export function AdminProductsScreen({
           <p className="mj-page-subtitle">
             {branchName
               ? `Catálogo, precios USD/Bs y stock en ${branchName}. Abre un producto para ver su stock y kárdex.`
-              : 'Crea y edita productos, precios USD/Bs, fotos y formas de venta.'}
+              : isWarehouse
+                ? 'Crea y edita productos con sus fotos y formas de venta, y carga su stock inicial.'
+                : 'Crea y edita productos, precios USD/Bs, fotos y formas de venta.'}
           </p>
         </div>
 
@@ -806,7 +825,7 @@ export function AdminProductsScreen({
         </div>
       </div>
 
-      <ProductTabs active="admin-products" onNavigate={onNavigate} />
+      {!isWarehouse && <ProductTabs active="admin-products" onNavigate={onNavigate} />}
 
       <FeedbackBanner kind="error" message={pageError} onDismiss={() => setPageError(null)} />
       <FeedbackBanner kind="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />
@@ -1148,7 +1167,10 @@ export function AdminProductsScreen({
         isAdminView={true}
         onClose={() => setDetailProduct(null)}
         onEditProduct={(id) => void openEditById(id)}
-      />
+        stockSection={isWarehouse && detailProduct ? <InitialStockPanel productId={detailProduct.id} /> : undefined}
+      >
+        {isWarehouse && detailProduct && <ProductChangeHistory product={detailProduct} />}
+      </ProductDetailModal>
 
       {formMode !== 'closed' && (
         <AdminDialog
@@ -1292,6 +1314,32 @@ export function AdminProductsScreen({
               </div>
             </div>
 
+            {isWarehouse ? (
+              <section className="mj-form-section" aria-labelledby="prod-prices-readonly">
+                <h3 id="prod-prices-readonly" className="mj-form-section-title">
+                  Costo y precios
+                </h3>
+                {editingProduct && (
+                  <dl className="mj-workspace-facts">
+                    {(
+                      [
+                        ['Costo de compra', editingProduct.cost_cents],
+                        ['Precio público', editingProduct.retail_cents],
+                        [`Precio mayorista (desde ${editingProduct.wholesale_min_units ?? 3} u.)`, editingProduct.wholesale_cents],
+                      ] as const
+                    ).map(([label, cents]) => (
+                      <div key={label} className="mj-workspace-fact">
+                        <dt>{label}</dt>
+                        <dd>{formatNullableCents(cents, 'Sin configurar')}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                <span className="mj-field-hint" style={{ display: 'block', marginTop: 8 }}>
+                  El costo y los precios los asigna administración o inventario.
+                </span>
+              </section>
+            ) : (
             <div className="mj-form-section">
               <h3 className="mj-form-section-title">Precio</h3>
               <div className="mj-form-row-3">
@@ -1401,6 +1449,7 @@ export function AdminProductsScreen({
                 </div>
               )}
             </div>
+            )}
 
             <div className="mj-form-section">
               <h3 className="mj-form-section-title">Formas de venta</h3>

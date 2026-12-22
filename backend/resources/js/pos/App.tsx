@@ -305,7 +305,7 @@ export function App() {
     const landing =
       loggedUser.role === 'cashier'
         ? await resolveCashierLanding()
-        : loggedUser.role === 'inventory'
+        : loggedUser.role === 'inventory' || loggedUser.role === 'warehouse'
           ? { screen: 'admin-products' as AppScreen, ws: null }
           : { screen: 'dashboard' as AppScreen, ws: null };
     setUser(loggedUser);
@@ -466,7 +466,8 @@ export function App() {
   const isForbiddenScreen =
     (user.role === 'cashier' &&
       (STRICT_ADMIN_ONLY_SCREENS.has(activeScreen) || CATALOG_AND_ADMIN_SCREENS.has(activeScreen))) ||
-    (user.role === 'inventory' && !INVENTORY_ALLOWED_SCREENS.has(activeScreen));
+    (user.role === 'inventory' && !INVENTORY_ALLOWED_SCREENS.has(activeScreen)) ||
+    (user.role === 'warehouse' && activeScreen !== 'admin-products');
 
   const shell = (
     <AppShell
@@ -486,14 +487,16 @@ export function App() {
           <p>
             {user.role === 'inventory'
               ? 'Tu cuenta de inventario solo tiene acceso a catálogo, precios USD y mercadería.'
-              : 'Tu cuenta de cajera no tiene acceso aquí. Vuelve a tu caja para seguir trabajando.'}
+              : user.role === 'warehouse'
+                ? 'Tu cuenta de almacén solo puede crear y editar productos y cargar su stock inicial.'
+                : 'Tu cuenta de cajera no tiene acceso aquí. Vuelve a tu caja para seguir trabajando.'}
           </p>
           <button
             type="button"
             className="mj-btn mj-btn-primary"
-            onClick={() => handleNavigate(user.role === 'inventory' ? 'admin-products' : 'pos')}
+            onClick={() => handleNavigate(user.role === 'cashier' ? 'pos' : 'admin-products')}
           >
-            {user.role === 'inventory' ? 'Ir a Productos' : 'Ir a vender'}
+            {user.role === 'cashier' ? 'Ir a vender' : 'Ir a Productos'}
           </button>
         </div>
       ) : (
@@ -651,6 +654,7 @@ export function App() {
   );
 
   // Administración y encargadas de inventario trabajan sobre una sucursal activa elegida en el menú.
+  // Almacén no usa sucursal: sin ella, Productos no muestra stock ni kárdex.
   return user.role === 'admin' || user.role === 'inventory' ? (
     <AdminBranchProvider key={user.id} userId={user.id}>
       {shell}

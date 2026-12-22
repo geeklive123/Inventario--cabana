@@ -12,6 +12,7 @@ use App\Http\Controllers\QrIncidentController;
 use App\Http\Middleware\EnsureActiveUser;
 use App\Http\Middleware\RequireAdmin;
 use App\Http\Middleware\RequireCatalogAccess;
+use App\Http\Middleware\RestrictWarehouseAccess;
 
 // IDs numéricos en todas las rutas (los intentos QR usan un identificador público UUID): un valor no válido responde 404, no 500.
 Route::patterns(['id'=>'[A-Za-z0-9\-]{1,64}','session'=>'[0-9]{1,18}','sale'=>'[0-9]{1,18}','branch'=>'[0-9]{1,18}','product'=>'[0-9]{1,18}',
@@ -32,7 +33,7 @@ Route::get('/api/sqlite-temporal-health', function () {
 });
 Route::post('/api/login', [PosController::class, 'login'])->middleware('throttle:login');
 Route::middleware(['auth', EnsureActiveUser::class])->get('/media/products/{filename}', [ProductController::class, 'serveImage'])->where('filename', '[a-f0-9\-]+\.(jpg|jpeg|png|webp)');
-Route::middleware(['auth', EnsureActiveUser::class, 'throttle:escrituras'])->prefix('api')->group(function () {
+Route::middleware(['auth', EnsureActiveUser::class, RestrictWarehouseAccess::class, 'throttle:escrituras'])->prefix('api')->group(function () {
     Route::post('/logout', [PosController::class, 'logout']);
     Route::get('/me', [PosController::class, 'me']);
     Route::put('/me/password', [AdminController::class, 'changeOwnPassword'])->middleware('throttle:10,1,clave|');

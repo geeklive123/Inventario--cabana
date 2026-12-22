@@ -44,8 +44,10 @@ class InventoryController extends Controller {
         return response()->json($page);
     }
     public function configure(Request $request, InventoryService $inventory, int $branch, int $product) {
-        $inventory->authorize($request->user()->id,$branch,true);
-        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger()], 'reason'=>['required','string','max:255',TextInput::plain(),TextInput::meaningful(3)]]);
+        $inventory->authorizeInitial($request->user()->id,$branch);
+        // Almacén no puede corregir después: se le aplica el mismo tope que a los movimientos.
+        $limit=$request->user()->role === 'warehouse' ? [self::saneUnits()] : [];
+        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger(),...$limit], 'reason'=>['required','string','max:255',TextInput::plain(),TextInput::meaningful(3)]]);
         $inventory->configure($request->user()->id,$branch,$product,$data['mode'],$data['physical_units'] ?? null,$data['reason']);
         return response()->json($inventory->read($request->user()->id,$branch,$product),201);
     }

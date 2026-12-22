@@ -123,7 +123,9 @@ function formatValue(field: string, value: AuditChange['from']): string {
   if (USD_FIELDS.has(field) && typeof value === 'number') return formatUsdCents(value);
   if (MONEY_FIELDS.has(field) && typeof value === 'number') return formatCentsToBolivianos(value);
   if (field === 'active') return value ? 'Activo' : 'Inactivo';
-  if (field === 'role') return value === 'admin' ? 'Administración' : value === 'cashier' ? 'Cajera' : String(value);
+  if (field === 'role') {
+    return value === 'admin' ? 'Administración' : value === 'cashier' ? 'Cajera' : value === 'warehouse' ? 'Almacén' : String(value);
+  }
   if (field === 'wholesale_min_units') return `${value} u.`;
   if (field === 'image_count') return `${value} ${value === 1 ? 'foto' : 'fotos'}`;
   if (field === 'environment') return value === 'production' ? 'Producción' : value === 'certification' ? 'Certificación' : String(value);
