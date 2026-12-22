@@ -194,6 +194,33 @@ describe('Rol Almacén', () => {
     expect(posts[1]).toContain('/api/admin/users/9/branches');
   });
 
+  it('con una sola sucursal la asigna sin mostrar casillas al crear la cuenta', async () => {
+    const posts: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === '/api/csrf') return json({ csrf_token: 't' });
+        if (init?.method && init.method !== 'GET') {
+          posts.push(`${init.method} ${url} ${String(init.body)}`);
+          return json({ id: 9, name: 'Ana', email: 'ana@example.test', role: 'cashier', active: true, branch_ids: [4] }, 201);
+        }
+        if (url === '/api/admin/branches') return json([{ id: 4, name: 'Central' }]);
+        return json([]);
+      }),
+    );
+    render(<AdminUsersScreen currentUser={{ id: 1, name: 'Admin', email: 'a@example.test', role: 'admin' }} />);
+    fireEvent.click((await screen.findAllByRole('button', { name: /Nuevo usuario/ }))[0]);
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Sucursales' })).not.toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('Nombre completo'), { target: { value: 'Ana' } });
+    fireEvent.change(screen.getByLabelText('Correo electrónico'), { target: { value: 'ana@example.test' } });
+    fireEvent.change(document.querySelector('[data-field="password"]')!, { target: { value: 'ClaveSeguraCajera2026!' } });
+    fireEvent.submit(document.querySelector('form.mj-form-grid')!);
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toContain('/api/admin/users/9/branches');
+    expect(posts[1]).toContain('[4]');
+  });
+
   it('agrega varios productos sin precios y con su cantidad de stock', async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Agregar varios' }));

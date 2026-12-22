@@ -1140,27 +1140,29 @@ export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: Bulk
       {/* BARRA SENCILLA DE OPCIONES GENERALES (OPCIÓN 2 APROBADA) */}
       <div className="mj-bulk-config-bar">
         <div className="mj-bulk-config-left">
-          <div className="mj-bulk-config-item">
-            <label className="mj-bulk-config-label" htmlFor="bulk-branch-select">
-              Sucursal
-            </label>
-            <select
-              id="bulk-branch-select"
-              className="mj-bulk-select"
-              value={selectedBranchId === null ? 'none' : String(selectedBranchId)}
-              onChange={(e) =>
-                setSelectedBranchId(e.target.value === 'none' ? null : Number(e.target.value))
-              }
-              disabled={savingBatch}
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={String(b.id)}>
-                  {b.name}
-                </option>
-              ))}
-              <option value="none">Solo catálogo, sin stock</option>
-            </select>
-          </div>
+          {branches.length > 1 && (
+            <div className="mj-bulk-config-item">
+              <label className="mj-bulk-config-label" htmlFor="bulk-branch-select">
+                Sucursal
+              </label>
+              <select
+                id="bulk-branch-select"
+                className="mj-bulk-select"
+                value={selectedBranchId === null ? 'none' : String(selectedBranchId)}
+                onChange={(e) =>
+                  setSelectedBranchId(e.target.value === 'none' ? null : Number(e.target.value))
+                }
+                disabled={savingBatch}
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={String(b.id)}>
+                    {b.name}
+                  </option>
+                ))}
+                <option value="none">Solo catálogo, sin stock</option>
+              </select>
+            </div>
+          )}
 
           <div className="mj-bulk-config-item">
             <span className="mj-bulk-config-label">Filas</span>
@@ -1179,6 +1181,23 @@ export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: Bulk
               ))}
             </div>
           </div>
+
+          {/* Con una sola sucursal no hay nada que elegir: solo si se carga stock o no. */}
+          {branches.length === 1 && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={selectedBranchId !== null}
+              className="mj-bulk-switch-btn"
+              onClick={() => setSelectedBranchId((prev) => (prev === null ? branches[0].id : null))}
+              disabled={savingBatch}
+            >
+              <span className={`mj-bulk-switch-track ${selectedBranchId !== null ? 'is-on-blue' : ''}`}>
+                <span className="mj-bulk-switch-thumb" />
+              </span>
+              <span>Cargar stock inicial</span>
+            </button>
+          )}
 
           {selectedBranchId !== null && !quantityOnly && (
             <button

@@ -16,10 +16,13 @@ const JOB_STATUS: Record<string, [string, string]> = {
 
 export function AdminPrintScreen() {
  const [branches,B]=useState<Branch[]>([]),[registers,R]=useState<AdminRegister[]>([]),[devices,D]=useState<Device[]>([]),[jobs,J]=useState<Job[]>([]);
- const [branch,SB]=useState(''),[register,SR]=useState(''),[name,N]=useState(''),[password,P]=useState(''),[reason,RE]=useState(''),[credential,C]=useState(''),[message,M]=useState('');
+ const [pickedBranch,SB]=useState(''),[pickedRegister,SR]=useState(''),[name,N]=useState(''),[password,P]=useState(''),[reason,RE]=useState(''),[credential,C]=useState(''),[message,M]=useState('');
+ // Con una sola sucursal o una sola caja no hay nada que elegir: se usa esa.
+ const branch=branches.length===1?String(branches[0].id):pickedBranch;
+ const register=registers.length===1?String(registers[0].id):pickedRegister;
  async function refresh(){ const [d,j]=await Promise.all([apiRequest<Device[]>('/api/admin/print-devices'),apiRequest<Job[]>('/api/admin/print-jobs')]); D(d);J(j); }
  useEffect(()=>{listAdminBranches().then(B).catch(()=>M('No se pudieron cargar sucursales.'));refresh().catch(()=>M('No se pudieron cargar dispositivos.'));},[]);
- useEffect(()=>{if(branch) listAdminRegisters(Number(branch)).then(R).catch(()=>M('No se pudieron cargar cajas.'));else R([]);},[branch]);
+ useEffect(()=>{R([]);if(!branch) return;let live=true;listAdminRegisters(Number(branch)).then(list=>{if(live) R(list);}).catch(()=>{if(live) M('No se pudieron cargar cajas.');});return()=>{live=false;};},[branch]);
  async function provision(){try{const x=await apiRequest<{credential:string}>('/api/admin/print-devices',{method:'POST',body:{register_id:Number(register),name,current_password:password}});C(x.credential);P('');M('Credencial de una sola visualización.');await refresh();}catch{M('No se pudo vincular el dispositivo.');}}
  async function action(id:number,action:'revoke'|'rotate'){if(!confirm('¿Confirmar esta acción?')) return;try{const x=await apiRequest<{credential?:string}>(`/api/admin/print-devices/${id}/${action}`,{method:'POST',body:{current_password:password}});C(x.credential??'');P('');M('Operación completada.');await refresh();}catch{M('No se pudo completar.');}}
  async function reprint(job:Job){if(!confirm(`¿Reimprimir venta ${job.sale_id}?`))return;const slot=`cabana-print-${job.id}`;let key=localStorage.getItem(slot);if(!key){key=crypto.randomUUID();localStorage.setItem(slot,key);}try{await apiRequest(`/api/admin/print-jobs/${job.id}/reprints`,{method:'POST',idempotencyKey:key,body:{current_password:password,reason}});localStorage.removeItem(slot);P('');RE('');M('Reimpresión registrada.');await refresh();}catch{M('Resultado no confirmado. Reintente con el mismo motivo.');}}
@@ -56,13 +59,13 @@ export function AdminPrintScreen() {
       <div className="mj-card">
         <h2 className="mj-card-title">Vincular un equipo</h2>
         <form className="mj-print-form" onSubmit={e=>{e.preventDefault(); if(name&&register&&password) void provision();}} noValidate>
-          <div className="mj-field">
+          {branches.length>1&&<div className="mj-field">
             <label className="mj-label" htmlFor="print-branch">Sucursal</label>
             <select id="print-branch" className="mj-select" value={branch} onChange={e=>{SB(e.target.value);SR('');}}>
               <option value="">Seleccione</option>
               {branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
-          </div>
+          </div>}
           <div className="mj-field">
             <label className="mj-label" htmlFor="print-register">Caja</label>
             <select id="print-register" className="mj-select" value={register} onChange={e=>SR(e.target.value)}>

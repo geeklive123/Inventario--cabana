@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BulkProductSheet } from '../components/BulkProductSheet';
 import { hasNavigationGuards, setNavigationGuard } from '../utils/navigationGuard';
@@ -48,7 +48,7 @@ describe('QA — hoja de varios productos', () => {
   it('omite la fila de títulos pegada y marca stock inválido en vez de dejarlo ilimitado', async () => {
     stubApi();
     render(<BulkProductSheet onBackToCatalog={() => {}} />);
-    await waitFor(() => expect(screen.getByRole('option', { name: 'Sucursal Central' })).toBeInTheDocument());
+    await screen.findByRole('switch', { name: 'Cargar stock inicial' });
 
     paste(
       screen.getByLabelText('Código SKU fila 1'),
@@ -70,6 +70,17 @@ describe('QA — hoja de varios productos', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText('Precio requerido')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Guardar productos/i })).toBeDisabled();
+  });
+
+  it('con una sola sucursal no muestra desplegable y permite registrar sin stock', async () => {
+    stubApi();
+    render(<BulkProductSheet onBackToCatalog={() => {}} />);
+    const stock = await screen.findByRole('switch', { name: 'Cargar stock inicial' });
+    expect(screen.queryByLabelText('Sucursal')).not.toBeInTheDocument();
+    expect(stock).toBeChecked();
+    fireEvent.click(stock);
+    expect(stock).not.toBeChecked();
+    expect(screen.queryByRole('switch', { name: 'Stock ilimitado por defecto' })).not.toBeInTheDocument();
   });
 
   it('no muestra errores al primer tecleo, sí al salir de la fila', async () => {

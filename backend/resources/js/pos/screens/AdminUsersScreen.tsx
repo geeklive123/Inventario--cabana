@@ -448,8 +448,9 @@ interface CreateUserDialogProps {
 
 function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDialogProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
-  // Con una sola sucursal, viene marcada.
-  const [branchIds, setBranchIds] = useState<number[]>(branches.length === 1 ? [branches[0].id] : []);
+  const [pickedBranchIds, setBranchIds] = useState<number[]>([]);
+  // Con una sola sucursal no hay nada que elegir: se asigna esa.
+  const branchIds = branches.length === 1 ? [branches[0].id] : pickedBranchIds;
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('cashier');
@@ -610,16 +611,18 @@ function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDia
           hint="Mínimo 12 caracteres. Entrégala en persona; no se guarda en el navegador."
         />
 
-        <BranchPicker
-          branches={branches}
-          value={branchIds}
-          onChange={(ids) => {
-            setBranchIds(ids);
-            setFieldErrors((prev) => ({ ...prev, branch_ids: [] }));
-          }}
-          disabled={saving}
-          errors={fieldErrors.branch_ids?.length ? fieldErrors.branch_ids : undefined}
-        />
+        {branches.length !== 1 && (
+          <BranchPicker
+            branches={branches}
+            value={branchIds}
+            onChange={(ids) => {
+              setBranchIds(ids);
+              setFieldErrors((prev) => ({ ...prev, branch_ids: [] }));
+            }}
+            disabled={saving}
+            errors={fieldErrors.branch_ids?.length ? fieldErrors.branch_ids : undefined}
+          />
+        )}
 
         <div className="mj-modal-footer is-sticky">
           <button
