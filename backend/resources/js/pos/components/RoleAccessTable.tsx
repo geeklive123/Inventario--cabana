@@ -2,27 +2,40 @@ import { useEffect, useState } from 'react';
 import {
   createCustomRole,
   deleteCustomRole,
+  getPosQuickPriceSetting,
   listRoleSections,
   renameCustomRole,
   resetBaseRoles,
+  updatePosQuickPriceSetting,
   updateRoleSection,
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { AdminDialog, PencilIcon } from './AdminDialog';
 import { FeedbackBanner } from './FeedbackBanner';
 import { PlusIcon, RefreshIcon } from './Icons';
-import type { RoleColumn, RoleMatrix, UserRole } from '../types/api';
+import type {
+  PosQuickPriceGlobalSettingResponse,
+  RoleColumn,
+  RoleMatrix,
+  UserRole,
+} from '../types/api';
+import { formatServerDateTime } from '../utils/datetime';
 
 const errorText = (err: unknown) => (err instanceof ApiError ? err.message : 'No se pudo guardar. Intenta de nuevo.');
 
 interface RoleAccessTableProps {
   /** Cambió algún rol: su nombre, sus permisos o la lista. */
   onChanged?: (matrix: RoleMatrix) => void;
+  /** Cambió el interruptor global de capacidades POS. */
+  onGlobalSettingChanged?: () => void;
 }
 
 /** Vistas del sistema en filas y roles en columnas. Cada interruptor se guarda al tocarlo. */
-export function RoleAccessTable({ onChanged }: RoleAccessTableProps) {
+export function RoleAccessTable({ onChanged, onGlobalSettingChanged }: RoleAccessTableProps) {
   const [matrix, setMatrix] = useState<RoleMatrix | null>(null);
+  const [globalQuickPrice, setGlobalQuickPrice] =
+    useState<PosQuickPriceGlobalSettingResponse | null>(null);
+  const [savingGlobal, setSavingGlobal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -32,7 +45,34 @@ export function RoleAccessTable({ onChanged }: RoleAccessTableProps) {
     listRoleSections()
       .then(setMatrix)
       .catch((err) => setError(err instanceof ApiError ? err.message : 'No se pudieron cargar los roles.'));
+    getPosQuickPriceSetting()
+      .then(setGlobalQuickPrice)
+      .catch(() => {
+        // Si un entorno simulado no expone este ajuste, se omite la tarjeta global sin bloquear la matriz de roles.
+      });
   }, []);
+
+  async function handleToggleGlobalQuickPrice() {
+    if (!globalQuickPrice || savingGlobal) return;
+    const nextEnabled = !globalQuickPrice.enabled;
+    setSavingGlobal(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const updated = await updatePosQuickPriceSetting(nextEnabled);
+      setGlobalQuickPrice(updated);
+      setSuccess(
+        nextEnabled
+          ? 'Interruptor global activado: los roles con permiso «Asignar precios pendientes desde POS» ya pueden cargar precios en USD desde caja.'
+          : 'Interruptor global desactivado: ninguna caja podrá asignar precios desde POS.',
+      );
+      onGlobalSettingChanged?.();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSavingGlobal(false);
+    }
+  }
 
   function apply(next: RoleMatrix, message: string) {
     setMatrix(next);
@@ -67,6 +107,62 @@ export function RoleAccessTable({ onChanged }: RoleAccessTableProps) {
     <>
       <FeedbackBanner kind="error" message={error} onDismiss={() => setError(null)} />
       <FeedbackBanner kind="success" message={success} onDismiss={() => setSuccess(null)} />
+
+      {globalQuickPrice !== null && (
+        <div className="mj-card" style={{ marginBottom: 14 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 16,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ minWidth: 240, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 15 }}>
+                  Interruptor global: Asignación rápida de precios USD desde POS
+                </strong>
+                <span
+                  className={`mj-badge ${
+                    globalQuickPrice.enabled ? 'mj-badge-success' : 'mj-badge-neutral'
+                  }`}
+                >
+                  {globalQuickPrice.enabled ? 'Activado globalmente' : 'Desactivado por defecto'}
+                </span>
+              </div>
+              <p className="mj-field-hint" style={{ margin: '4px 0 0' }}>
+                Control general independiente de los permisos por rol. Para que una cajera asigne precios pendientes en USD, deben estar activos tanto este interruptor global como el permiso del rol en la tabla inferior. Al desactivarlo, el servidor bloquea nuevas asignaciones de inmediato.
+              </p>
+              {globalQuickPrice.updated_at && (
+                <p className="mj-field-hint" style={{ margin: '4px 0 0', fontSize: 11.5 }}>
+                  Último cambio: {formatServerDateTime(globalQuickPrice.updated_at)}
+                  {globalQuickPrice.updated_by_user_name
+                    ? ` · por ${globalQuickPrice.updated_by_user_name}`
+                    : ''}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={globalQuickPrice.enabled}
+              aria-label="Interruptor global de asignación rápida de precios USD desde POS"
+              className="mj-roles-switch"
+              disabled={savingGlobal}
+              onClick={() => void handleToggleGlobalQuickPrice()}
+            >
+              <span
+                className={`mj-bulk-switch-track ${globalQuickPrice.enabled ? 'is-on-blue' : ''}`}
+                aria-hidden="true"
+              >
+                <span className="mj-bulk-switch-thumb" />
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="mj-card">
         <div className="mj-roles-bar">

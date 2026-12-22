@@ -42,6 +42,7 @@ Route::middleware(['auth', EnsureActiveUser::class, RestrictWarehouseAccess::cla
         'qr_checkout_enabled' => app(\App\Services\QrRuntimeGate::class)->isPosQrEnabled(),
         'qr_reconciliation_enabled' => app(\App\Services\QrRuntimeGate::class)->isPosQrResolutionEnabled(),
         'qr_simulated' => app()->environment('testing') && getenv('CABANA_QR_BROWSER_DEMO') === '1',
+        'pos_quick_price_enabled' => app(\App\Services\PosQuickPriceGate::class)->isEnabled(),
     ]));
     Route::get('/branches', [PosController::class, 'branches']);
     Route::get('/registers', [PosController::class, 'registers']);
@@ -135,6 +136,8 @@ Route::middleware(['auth', EnsureActiveUser::class, RestrictWarehouseAccess::cla
         Route::post('/push', [\App\Http\Controllers\PushSubscriptionController::class, 'store'])->middleware('throttle:30,1,avisos|');
         Route::post('/push/remove', [\App\Http\Controllers\PushSubscriptionController::class, 'destroy']);
         Route::post('/push/test', [\App\Http\Controllers\PushSubscriptionController::class, 'test'])->middleware('throttle:5,1,avisos-prueba|');
+        Route::get('/pos-quick-price-setting', [\App\Http\Controllers\PosQuickPriceController::class, 'showSetting'])->middleware(RequireSection::class.':users');
+        Route::put('/pos-quick-price-setting', [\App\Http\Controllers\PosQuickPriceController::class, 'updateSetting'])->middleware(RequireSection::class.':users');
         Route::get('/role-sections', [\App\Http\Controllers\RoleSectionController::class, 'index'])->middleware(RequireSection::class.':users');
         Route::put('/role-sections', [\App\Http\Controllers\RoleSectionController::class, 'update'])->middleware(RequireSection::class.':users');
         Route::post('/role-sections/reset', [\App\Http\Controllers\RoleSectionController::class, 'reset'])->middleware(RequireSection::class.':users');

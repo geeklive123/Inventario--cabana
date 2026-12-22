@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use App\Services\AuditLog;
 use App\Services\ExchangeRateService;
+use App\Services\PosQuickPriceGate;
 use App\Services\PosService;
 use App\Services\RoleSections;
 use App\Services\UsdPricingService;
@@ -42,10 +43,28 @@ class PosQuickPriceController extends Controller
         private readonly ExchangeRateService $exchangeRates = new ExchangeRateService(),
         private readonly UsdPricingService $pricing = new UsdPricingService(),
         private readonly RoleSections $roleSections = new RoleSections(),
+        private readonly PosQuickPriceGate $gate = new PosQuickPriceGate(),
     ) {}
+
+    public function showSetting()
+    {
+        return response()->json($this->gate->status());
+    }
+
+    public function updateSetting(Request $request)
+    {
+        $data = $request->validate([
+            'enabled' => 'required|boolean:strict',
+        ]);
+
+        return response()->json(
+            $this->gate->setEnabled((bool) $data['enabled'], (int) $request->user()->id),
+        );
+    }
 
     public function preview(Request $request)
     {
+        $this->ensureGloballyEnabled();
         $this->rejectForbiddenFields($request);
 
         $rawUsd = $request->query('unit_usd_cents', $request->query('unit_usd'));
@@ -78,6 +97,7 @@ class PosQuickPriceController extends Controller
 
     public function assign(Request $request, int $product)
     {
+        $this->ensureGloballyEnabled();
         $this->rejectForbiddenFields($request);
 
         $validated = $request->validate([
@@ -118,6 +138,7 @@ class PosQuickPriceController extends Controller
             $registerName,
             $canSeeCost,
         ) {
+            $this->ensureGloballyEnabled();
             $rates = $this->exchangeRates->getScaledMap(true);
             $minMargin = $this->exchangeRates->getMinWholesaleMarginCents(true);
 
@@ -230,6 +251,15 @@ class PosQuickPriceController extends Controller
         return response()->json([
             'product' => $outcome['product'],
         ]);
+    }
+
+    private function ensureGloballyEnabled(): void
+    {
+        abort_unless(
+            $this->gate->isEnabled(),
+            403,
+            'La asignación rápida de precios desde POS está desactivada globalmente por administración.',
+        );
     }
 
     private function rejectForbiddenFields(Request $request): void

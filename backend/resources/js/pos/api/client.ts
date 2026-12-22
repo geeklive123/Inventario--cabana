@@ -86,6 +86,7 @@ import type {
   PosQuickPricePreviewResponse,
   AssignPosQuickPricePayload,
   AssignPosQuickPriceResponse,
+  PosQuickPriceGlobalSettingResponse,
 } from '../types/api';
 import { ApiError, buildApiError, type LaravelErrorPayload } from './errors';
 import { reportNetworkFailure } from '../utils/serverStatus';
@@ -1100,6 +1101,7 @@ export function getPosCapabilities(): Promise<{
   qr_checkout_enabled: boolean;
   qr_reconciliation_enabled?: boolean;
   qr_simulated?: boolean;
+  pos_quick_price_enabled?: boolean;
 }> {
   return apiRequest('/api/pos-capabilities');
 }
@@ -1508,5 +1510,18 @@ export function assignPosQuickPrice(
   return apiRequest<AssignPosQuickPriceResponse>(`/api/pos/products/${productId}/quick-price`, {
     method: 'POST',
     body: payload,
+  });
+}
+
+export function getPosQuickPriceSetting(): Promise<PosQuickPriceGlobalSettingResponse> {
+  return apiRequest<PosQuickPriceGlobalSettingResponse>('/api/admin/pos-quick-price-setting');
+}
+
+export function updatePosQuickPriceSetting(
+  enabled: boolean,
+): Promise<PosQuickPriceGlobalSettingResponse> {
+  return apiRequest<PosQuickPriceGlobalSettingResponse>('/api/admin/pos-quick-price-setting', {
+    method: 'PUT',
+    body: { enabled },
   });
 }

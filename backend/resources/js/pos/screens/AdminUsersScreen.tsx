@@ -21,6 +21,7 @@ import { getUtf8ByteLength } from '../utils/money';
 
 interface AdminUsersScreenProps {
   onRoleSectionsChanged?: () => void;
+  onCapabilitiesChanged?: () => void;
   currentUser: MeResponse;
   /** Ya no se usa: las sucursales se eligen en el mismo formulario del usuario. */
   onAssignBranchesForUser?: (userId: number) => void;
@@ -163,7 +164,11 @@ function focusFirstError(form: HTMLFormElement | null, fields: string[]) {
   }
 }
 
-export function AdminUsersScreen({ currentUser, onRoleSectionsChanged }: AdminUsersScreenProps) {
+export function AdminUsersScreen({
+  currentUser,
+  onRoleSectionsChanged,
+  onCapabilitiesChanged,
+}: AdminUsersScreenProps) {
   const [tab, setTab] = useRemembered<'accounts' | 'roles'>('users.tab', 'accounts');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -293,6 +298,7 @@ export function AdminUsersScreen({ currentUser, onRoleSectionsChanged }: AdminUs
             if (!matrix.roles.some((r) => r.key === roleFilter)) setRoleFilter('all');
             onRoleSectionsChanged?.();
           }}
+          onGlobalSettingChanged={onCapabilitiesChanged}
         />
       )}
 

@@ -97,11 +97,13 @@ export function App() {
   const [qrCheckoutEnabled, setQrCheckoutEnabled] = useState(false);
   const [qrReconciliationEnabled, setQrReconciliationEnabled] = useState(false);
   const [qrSimulated, setQrSimulated] = useState(false);
+  const [posQuickPriceGlobalEnabled, setPosQuickPriceGlobalEnabled] = useState(false);
   const refreshPosCapabilities = useCallback(() => {
     if (!user) {
       setQrCheckoutEnabled(false);
       setQrReconciliationEnabled(false);
       setQrSimulated(false);
+      setPosQuickPriceGlobalEnabled(false);
       return;
     }
     void getPosCapabilities()
@@ -109,10 +111,12 @@ export function App() {
         setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
         setQrReconciliationEnabled(capabilities.qr_reconciliation_enabled === true);
         setQrSimulated(capabilities.qr_simulated === true);
+        setPosQuickPriceGlobalEnabled(capabilities.pos_quick_price_enabled === true);
       })
       .catch(() => {
         setQrCheckoutEnabled(false);
         setQrReconciliationEnabled(false);
+        setPosQuickPriceGlobalEnabled(false);
       });
   }, [user]);
   useEffect(() => {
@@ -120,6 +124,7 @@ export function App() {
     setQrCheckoutEnabled(false);
     setQrReconciliationEnabled(false);
     setQrSimulated(false);
+    setPosQuickPriceGlobalEnabled(false);
     if (user) {
       void getPosCapabilities()
         .then((capabilities) => {
@@ -127,12 +132,14 @@ export function App() {
             setQrCheckoutEnabled(capabilities.qr_checkout_enabled === true);
             setQrReconciliationEnabled(capabilities.qr_reconciliation_enabled === true);
             setQrSimulated(capabilities.qr_simulated === true);
+            setPosQuickPriceGlobalEnabled(capabilities.pos_quick_price_enabled === true);
           }
         })
         .catch(() => {
           if (live) {
             setQrCheckoutEnabled(false);
             setQrReconciliationEnabled(false);
+            setPosQuickPriceGlobalEnabled(false);
           }
         });
     }
@@ -664,6 +671,7 @@ export function App() {
                 qrCheckoutEnabled={qrCheckoutEnabled}
                 qrReconciliationEnabled={qrReconciliationEnabled}
                 qrSimulated={qrSimulated}
+                posQuickPriceGlobalEnabled={posQuickPriceGlobalEnabled}
               />
             ) : (
               <WorkstationScreen
@@ -766,7 +774,11 @@ export function App() {
           )}
 
           {activeScreen === 'admin-users' && (
-            <AdminUsersScreen currentUser={user} onRoleSectionsChanged={refreshUser} />
+            <AdminUsersScreen
+              currentUser={user}
+              onRoleSectionsChanged={refreshUser}
+              onCapabilitiesChanged={refreshPosCapabilities}
+            />
           )}
 
           {activeScreen === 'admin-audit-log' && (

@@ -11,7 +11,7 @@ class AuditLogController extends Controller {
 
     /** Grupos del filtro "Tipo" → prefijos de acción. */
     private const CATEGORIES=[
-        'products'=>['product.'],
+        'products'=>['product.', 'pos.quick_price_'],
         'users'=>['user.', 'role.'],
         'access'=>['auth.'],
         'branches'=>['branch.', 'register.'],

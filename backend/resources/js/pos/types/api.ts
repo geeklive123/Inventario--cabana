@@ -1263,3 +1263,10 @@ export interface AssignPosQuickPricePayload {
 export interface AssignPosQuickPriceResponse {
   product: BranchCatalogProduct;
 }
+
+export interface PosQuickPriceGlobalSettingResponse {
+  enabled: boolean;
+  updated_at: string | null;
+  updated_by_user_id: number | null;
+  updated_by_user_name: string | null;
+}

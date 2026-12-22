@@ -168,6 +168,8 @@ interface PosScreenProps {
   qrCheckoutEnabled?: boolean;
   qrReconciliationEnabled?: boolean;
   qrSimulated?: boolean;
+  /** Interruptor global independiente del permiso por rol (desactivado por defecto). */
+  posQuickPriceGlobalEnabled?: boolean;
 }
 
 function defaultPresentation(p: BranchCatalogProduct): ProductPresentation | null {
@@ -292,6 +294,7 @@ export function PosScreen({
   qrCheckoutEnabled = false,
   qrReconciliationEnabled = false,
   qrSimulated = false,
+  posQuickPriceGlobalEnabled = false,
 }: PosScreenProps) {
   const canResolvePendingQr = qrCheckoutEnabled || qrReconciliationEnabled;
   const isAdmin = user.role === 'admin';
@@ -440,7 +443,8 @@ export function PosScreen({
 
   cartLockedRef.current = saleUncertain || selling || hasActiveQrLock;
   const activeSections = useContext(SectionsContext) ?? sectionsOf(user);
-  const canAssignPendingPrice = activeSections.includes('pos-quick-price');
+  const canAssignPendingPrice =
+    posQuickPriceGlobalEnabled && activeSections.includes('pos-quick-price');
   const [quickPriceTarget, setQuickPriceTarget] = useState<{
     product: BranchCatalogProduct;
     quantityToAdd: number;

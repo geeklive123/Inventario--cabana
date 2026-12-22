@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Services\ExchangeRateService;
+use App\Services\PosQuickPriceGate;
 use App\Services\RoleSections;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -66,33 +67,43 @@ class PosQuickPriceTest extends TestCase
         return $productId;
     }
 
-    public function test_admin_can_toggle_pos_quick_price_permission_and_unauthorized_roles_are_blocked(): void
+    public function test_independent_global_switch_and_role_permission_are_both_off_by_default_and_enforced_immediately(): void
     {
-        $admin = User::factory()->create(['role' => 'admin']);
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Central']);
         $cashier = User::factory()->create(['role' => 'cashier']);
         $warehouse = User::factory()->create(['role' => 'warehouse']);
         [$branchId] = $this->setupBranchAndRegister($admin, $cashier, $warehouse);
         $productId = $this->createUnpricedProduct($branchId);
         (new ExchangeRateService())->ensureInitialized();
 
-        // Por defecto, la cajera NO tiene habilitado el permiso pos-quick-price.
+        // 1) Por defecto: interruptor global DESACTIVADO y permiso por rol de cajera DESACTIVADO.
+        $this->actingAs($admin)
+            ->getJson('/api/admin/pos-quick-price-setting')
+            ->assertOk()
+            ->assertJsonPath('enabled', false);
+
         $this->actingAs($cashier);
+        $this->assertFalse($this->getJson('/api/pos-capabilities')->json('pos_quick_price_enabled'));
         $this->assertNotContains('pos-quick-price', $this->getJson('/api/me')->json('sections'));
+        $this->getJson('/api/admin/pos-quick-price-setting')->assertForbidden();
+        $this->putJson('/api/admin/pos-quick-price-setting', ['enabled' => true])->assertForbidden();
         $this->getJson('/api/pos/quick-price-preview?unit_usd_cents=900')->assertForbidden();
         $this->postJson("/api/pos/products/{$productId}/quick-price", [
             'branch_id' => $branchId,
             'unit_usd_cents' => 900,
         ])->assertForbidden();
 
-        // Almacén nunca puede usar rutas POS.
+        // Almacén nunca puede consultar ni cambiar el interruptor global ni usar rutas POS.
         $this->actingAs($warehouse);
+        $this->getJson('/api/admin/pos-quick-price-setting')->assertForbidden();
+        $this->putJson('/api/admin/pos-quick-price-setting', ['enabled' => true])->assertForbidden();
         $this->getJson('/api/pos/quick-price-preview?unit_usd_cents=900')->assertForbidden();
         $this->postJson("/api/pos/products/{$productId}/quick-price", [
             'branch_id' => $branchId,
             'unit_usd_cents' => 900,
         ])->assertForbidden();
 
-        // El administrador activa "Asignar precios pendientes desde POS" para Cajera.
+        // 2) Permiso por rol ACTIVO + Interruptor global DESACTIVADO -> sigue bloqueado en backend (403).
         $this->actingAs($admin)
             ->putJson('/api/admin/role-sections', [
                 'role' => 'cashier',
@@ -101,17 +112,15 @@ class PosQuickPriceTest extends TestCase
             ])
             ->assertOk();
 
-        // Ahora la cajera ve el permiso activo y puede previsualizar sin recibir costos de compra.
         $this->actingAs($cashier);
         $this->assertContains('pos-quick-price', $this->getJson('/api/me')->json('sections'));
-        $this->getJson('/api/pos/quick-price-preview?unit_usd_cents=900')
-            ->assertOk()
-            ->assertJsonPath('retail_cents', 12300)
-            ->assertJsonPath('wholesale_cents', 11200)
-            ->assertJsonMissingPath('cost_cents')
-            ->assertJsonMissingPath('purchase_rate_decimal');
+        $this->getJson('/api/pos/quick-price-preview?unit_usd_cents=900')->assertForbidden();
+        $this->postJson("/api/pos/products/{$productId}/quick-price", [
+            'branch_id' => $branchId,
+            'unit_usd_cents' => 900,
+        ])->assertForbidden();
 
-        // El administrador desactiva la función y queda bloqueada inmediatamente.
+        // 3) Interruptor global ACTIVO + Permiso por rol DESACTIVADO -> también bloqueado (403).
         $this->actingAs($admin)
             ->putJson('/api/admin/role-sections', [
                 'role' => 'cashier',
@@ -119,8 +128,48 @@ class PosQuickPriceTest extends TestCase
                 'enabled' => false,
             ])
             ->assertOk();
+        $this->actingAs($admin)
+            ->putJson('/api/admin/pos-quick-price-setting', ['enabled' => true])
+            ->assertOk()
+            ->assertJsonPath('enabled', true)
+            ->assertJsonPath('updated_by_user_name', 'Admin Central');
 
         $this->actingAs($cashier);
+        $this->assertTrue($this->getJson('/api/pos-capabilities')->json('pos_quick_price_enabled'));
+        $this->getJson('/api/pos/quick-price-preview?unit_usd_cents=900')->assertForbidden();
+        $this->postJson("/api/pos/products/{$productId}/quick-price", [
+            'branch_id' => $branchId,
+            'unit_usd_cents' => 900,
+        ])->assertForbidden();
+
+        // 4) Interruptor global ACTIVO + Permiso por rol ACTIVO -> permitido sin exponer costos de compra.
+        $this->actingAs($admin)
+            ->putJson('/api/admin/role-sections', [
+                'role' => 'cashier',
+                'section' => 'pos-quick-price',
+                'enabled' => true,
+            ])
+            ->assertOk();
+
+        $this->actingAs($cashier);
+        $this->getJson('/api/pos/quick-price-preview?unit_usd_cents=900')
+            ->assertOk()
+            ->assertJsonPath('retail_cents', 12300)
+            ->assertJsonPath('wholesale_cents', 11200)
+            ->assertJsonMissingPath('cost_cents')
+            ->assertJsonMissingPath('purchase_rate_decimal');
+
+        // 5) Al apagar el interruptor global, la desactivación se valida INMEDIATAMENTE en backend aunque el rol siga con permiso.
+        $this->actingAs($admin)
+            ->putJson('/api/admin/pos-quick-price-setting', ['enabled' => false])
+            ->assertOk()
+            ->assertJsonPath('enabled', false);
+
+        $this->assertDatabaseHas('audit_logs', ['action' => 'pos.quick_price_enabled']);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'pos.quick_price_disabled']);
+
+        $this->actingAs($cashier);
+        $this->assertFalse($this->getJson('/api/pos-capabilities')->json('pos_quick_price_enabled'));
         $this->postJson("/api/pos/products/{$productId}/quick-price", [
             'branch_id' => $branchId,
             'unit_usd_cents' => 900,
@@ -136,6 +185,7 @@ class PosQuickPriceTest extends TestCase
 
         $fx = new ExchangeRateService();
         $fx->ensureInitialized();
+        app(PosQuickPriceGate::class)->setEnabled(true, $admin->id);
         app(RoleSections::class)->set('cashier', 'pos-quick-price', true);
 
         $this->actingAs($cashier);
@@ -154,7 +204,7 @@ class PosQuickPriceTest extends TestCase
             ->assertJsonMissingPath('cost_cents');
 
         // Asignar USD 9.00 (900 centavos): Compra 12.20 -> Bs 109.80, Mayorista 12.40 -> Bs 112.00, Público 13.60 -> Bs 123.00.
-        $assignRes = $this->postJson("/api/pos/products/{$productId}/quick-price", [
+        $this->postJson("/api/pos/products/{$productId}/quick-price", [
             'branch_id' => $branchId,
             'session_id' => $sessionId,
             'unit_usd_cents' => 900,
@@ -210,7 +260,8 @@ class PosQuickPriceTest extends TestCase
         // Si a una cajera se le habilitara Bitácora, tampoco se expone cost_cents ni cost_usd_cents en audit_logs.
         app(RoleSections::class)->set('cashier', 'audit-log', true);
         $cashierAuditRows = $this->getJson('/api/admin/audit-logs?category=products')->assertOk()->json('data');
-        $firstChangesFields = array_column($cashierAuditRows[0]['changes'] ?? [], 'field');
+        $productRow = collect($cashierAuditRows)->firstWhere('action', 'product.pos_price_assigned');
+        $firstChangesFields = array_column($productRow['changes'] ?? [], 'field');
         $this->assertNotContains('cost_cents', $firstChangesFields);
         $this->assertNotContains('cost_usd_cents', $firstChangesFields);
 
@@ -253,9 +304,8 @@ class PosQuickPriceTest extends TestCase
 
         $fx = new ExchangeRateService();
         $fx->ensureInitialized();
-        // Compra 12.35, Mayorista 12.40, Público 13.60 y margen mínimo mayorista Bs 2.00 (200 centavos):
-        // Con USD 10.00 -> Costo = Bs 123.50 (12350), Mayorista por TC = Bs 124.00, pero Costo + Margen = 125.50 -> Mayorista = Bs 126.00 (12600).
         $fx->applyChanges($admin->id, ['purchase' => 123500, 'wholesale' => 124000, 'retail' => 136000], null, null, 200);
+        app(PosQuickPriceGate::class)->setEnabled(true, $admin->id);
         app(RoleSections::class)->set('cashier', 'pos-quick-price', true);
 
         $this->actingAs($cashier);
@@ -296,17 +346,28 @@ class PosQuickPriceTest extends TestCase
 
     public function test_prevents_concurrent_overwrites_between_two_cashiers_and_protects_partial_configurations(): void
     {
+        $admin = User::factory()->create(['role' => 'admin']);
         $cashier1 = User::factory()->create(['role' => 'cashier', 'name' => 'Cajera Uno']);
         $cashier2 = User::factory()->create(['role' => 'cashier', 'name' => 'Cajera Dos']);
-        [$branchId] = $this->setupBranchAndRegister($cashier1, $cashier2);
+        [$branchId] = $this->setupBranchAndRegister($admin, $cashier1, $cashier2);
 
         $sharedProductId = $this->createUnpricedProduct($branchId, ['sku' => 'CONC-01']);
         $partialProductId = $this->createUnpricedProduct($branchId, [
             'sku' => 'PARCIAL-01',
-            'cost_cents' => 5000, // Costo cargado por administración, precios de venta aún vacíos
+            'cost_cents' => 5000,
+        ]);
+        $alreadyPricedId = $this->createUnpricedProduct($branchId, [
+            'sku' => 'PRECIO-01',
+            'cost_usd_cents' => 800,
+            'retail_usd_cents' => 800,
+            'wholesale_usd_cents' => 800,
+            'cost_cents' => 9760,
+            'wholesale_cents' => 10000,
+            'retail_cents' => 10900,
         ]);
 
         (new ExchangeRateService())->ensureInitialized();
+        app(PosQuickPriceGate::class)->setEnabled(true, $admin->id);
         app(RoleSections::class)->set('cashier', 'pos-quick-price', true);
 
         // Cajera 1 guarda USD 9.00 primero.
@@ -318,8 +379,7 @@ class PosQuickPriceTest extends TestCase
             ->assertOk()
             ->assertJsonPath('product.retail_cents', 12300);
 
-        // Cajera 2 (que había escaneado el mismo producto al mismo tiempo) intenta guardar USD 15.00:
-        // recibe 409 ALREADY_PRICED con los precios vigentes (sin cost_cents) y NO sobrescribe el precio de Cajera 1.
+        // Cajera 2 intenta guardar USD 15.00 simultáneamente -> 409 ALREADY_PRICED, sin sobrescribir.
         $this->actingAs($cashier2)
             ->postJson("/api/pos/products/{$sharedProductId}/quick-price", [
                 'branch_id' => $branchId,
@@ -334,6 +394,16 @@ class PosQuickPriceTest extends TestCase
         $this->assertSame(900, (int) DB::table('products')->where('id', $sharedProductId)->value('retail_usd_cents'));
         $this->assertSame(12300, (int) DB::table('products')->where('id', $sharedProductId)->value('retail_cents'));
         $this->assertSame(1, DB::table('product_price_audits')->where('product_id', $sharedProductId)->count());
+
+        // Producto ya existente con precios completos tampoco puede modificarse desde POS.
+        $this->actingAs($cashier1)
+            ->postJson("/api/pos/products/{$alreadyPricedId}/quick-price", [
+                'branch_id' => $branchId,
+                'unit_usd_cents' => 1100,
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'ALREADY_PRICED');
+        $this->assertSame(10900, (int) DB::table('products')->where('id', $alreadyPricedId)->value('retail_cents'));
 
         // Configuración parcial (solo costo configurado): bloquea con 409 PARTIAL_PRICE_LOCKED sin sobrescribir.
         $this->actingAs($cashier1)

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RoleAccessTable } from '../components/RoleAccessTable';
 import { PosScreen } from '../screens/PosScreen';
 import type { BranchCatalogProduct, MeResponse, SelectedWorkstation } from '../types/api';
 
@@ -57,13 +58,13 @@ describe('HU — Asignación rápida de precio USD desde POS', () => {
     sessionStorage.clear();
   });
 
-  it('sin el permiso pos-quick-price rechaza el producto sin precio y no abre el modal', async () => {
-    const cashierWithoutPermission: MeResponse = {
+  it('bloquea la asignación rápida si falta el permiso por rol o si el interruptor global está desactivado por defecto', async () => {
+    const cashierWithRoleOnly: MeResponse = {
       id: 4,
-      name: 'Cajera Sin Permiso',
+      name: 'Cajera Con Rol Pero Global Apagado',
       email: 'cajera@example.test',
       role: 'cashier',
-      sections: ['pos', 'shift', 'qr-payments', 'catalog'],
+      sections: ['pos', 'pos-quick-price', 'shift', 'qr-payments', 'catalog'],
     };
 
     const unpriced = buildUnpricedProduct();
@@ -92,9 +93,10 @@ describe('HU — Asignación rápida de precio USD desde POS', () => {
       }),
     );
 
+    // Por defecto posQuickPriceGlobalEnabled es false: aunque el rol tenga pos-quick-price, NO abre el modal.
     render(
       <PosScreen
-        user={cashierWithoutPermission}
+        user={cashierWithRoleOnly}
         workstation={workstation}
         onSelectWorkstation={vi.fn()}
         onNavigate={vi.fn()}
@@ -113,7 +115,80 @@ describe('HU — Asignación rápida de precio USD desde POS', () => {
     expect(screen.queryByRole('dialog', { name: /Asignar precio rápido \(USD\)/i })).not.toBeInTheDocument();
   });
 
-  it('con pos-quick-price abre el modal con foto/SKU/nombre, calcula sin exponer costo, guarda con Enter y agrega al carrito', async () => {
+  it('permite al administrador activar y desactivar el interruptor global independiente del permiso por rol', async () => {
+    let globalEnabled = false;
+    const onGlobalChanged = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url === '/api/csrf') return json({ csrf_token: 'csrf-test' });
+        if (url === '/api/admin/role-sections') {
+          return json({
+            views: [
+              {
+                key: 'pos-quick-price',
+                label: 'Asignar precios pendientes desde POS',
+                description: 'Cargar el precio en USD de un producto sin precio al escanearlo o elegirlo en caja.',
+              },
+            ],
+            roles: [
+              {
+                key: 'cashier',
+                id: null,
+                name: 'Cajera',
+                base: 'cashier',
+                base_name: 'Cajera',
+                users_count: 6,
+                changed: false,
+                cells: {
+                  'pos-quick-price': { enabled: false, locked: false, note: null },
+                },
+              },
+            ],
+          });
+        }
+        if (url === '/api/admin/pos-quick-price-setting') {
+          if (method === 'PUT') {
+            const body = JSON.parse(String(init?.body));
+            globalEnabled = Boolean(body.enabled);
+          }
+          return json({
+            enabled: globalEnabled,
+            updated_at: globalEnabled ? '2026-12-22 13:50:00' : null,
+            updated_by_user_id: globalEnabled ? 1 : null,
+            updated_by_user_name: globalEnabled ? 'Admin Central' : null,
+          });
+        }
+        return json({}, 404);
+      }),
+    );
+
+    render(<RoleAccessTable onGlobalSettingChanged={onGlobalChanged} />);
+
+    const globalSwitch = await screen.findByRole('switch', {
+      name: /Interruptor global de asignación rápida de precios USD desde POS/i,
+    });
+    expect(globalSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText('Desactivado por defecto')).toBeInTheDocument();
+
+    fireEvent.click(globalSwitch);
+    await waitFor(() => {
+      expect(globalSwitch).toHaveAttribute('aria-checked', 'true');
+    });
+    expect(screen.getByText('Activado globalmente')).toBeInTheDocument();
+    expect(onGlobalChanged).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(globalSwitch);
+    await waitFor(() => {
+      expect(globalSwitch).toHaveAttribute('aria-checked', 'false');
+    });
+    expect(onGlobalChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('con interruptor global activo y pos-quick-price abre el modal con foto/SKU/nombre, calcula sin exponer costo, guarda con Enter y agrega al carrito', async () => {
     const cashierWithPermission: MeResponse = {
       id: 5,
       name: 'Cajera Autorizada',
@@ -206,6 +281,7 @@ describe('HU — Asignación rápida de precio USD desde POS', () => {
         onNavigate={vi.fn()}
         uncertainSale={null}
         onChangeUncertainSale={vi.fn()}
+        posQuickPriceGlobalEnabled
       />,
     );
 
@@ -247,7 +323,6 @@ describe('HU — Asignación rápida de precio USD desde POS', () => {
       },
     ]);
 
-    // El producto entra automáticamente al carrito y queda cotizado para cobrar.
     expect(await screen.findByText(/Precio guardado para «Pista Eléctrica Cabana»/i)).toBeInTheDocument();
     expect(await screen.findAllByText('Bs. 123.00')).not.toHaveLength(0);
   });
@@ -348,6 +423,7 @@ describe('HU — Asignación rápida de precio USD desde POS', () => {
         onNavigate={vi.fn()}
         uncertainSale={null}
         onChangeUncertainSale={vi.fn()}
+        posQuickPriceGlobalEnabled
       />,
     );
 
@@ -472,18 +548,17 @@ describe('HU — Asignación rápida de precio USD desde POS', () => {
         onNavigate={vi.fn()}
         uncertainSale={null}
         onChangeUncertainSale={vi.fn()}
+        posQuickPriceGlobalEnabled
       />,
     );
 
     const skuInput = await screen.findByLabelText(/Escanea o busca por nombre/i);
 
-    // 1) Producto con precios ya configurados: flujo normal directo al carrito sin abrir modal.
     fireEvent.change(skuInput, { target: { value: '00929' } });
     fireEvent.submit(skuInput.closest('form')!);
     expect(await screen.findByText('Auto Con Precio')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: /Asignar precio rápido \(USD\)/i })).not.toBeInTheDocument();
 
-    // 2) Producto con configuración parcial (incomplete): no abre modal ni sobrescribe.
     fireEvent.change(skuInput, { target: { value: '00930' } });
     fireEvent.submit(skuInput.closest('form')!);
     expect(
@@ -491,7 +566,6 @@ describe('HU — Asignación rápida de precio USD desde POS', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: /Asignar precio rápido \(USD\)/i })).not.toBeInTheDocument();
 
-    // 3) Selección de producto sin precio desde resultados de búsqueda por nombre.
     fireEvent.change(skuInput, { target: { value: 'Muñeca' } });
     const optionBadge = await screen.findByText('Sin precio · Asignar USD');
     fireEvent.click(optionBadge.closest('[role="option"]')!);
