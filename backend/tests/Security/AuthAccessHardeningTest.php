@@ -36,4 +36,25 @@ class AuthAccessHardeningTest extends TestCase {
             ->assertHeader('Content-Security-Policy');
         $this->assertStringContainsString("frame-ancestors 'none'",$this->get('/')->headers->get('Content-Security-Policy'));
     }
+
+    /** utf8mb4_unicode_ci iguala «á» con «a»: aquí se imita con LOWER de SQLite, porque las pruebas no usan MySQL. */
+    public function test_accented_email_variants_do_not_reach_another_account(): void {
+        $pdo=DB::connection()->getPdo();
+        $pdo->sqliteCreateFunction('LOWER',
+            fn($v)=>$v === null ? null : strtr(mb_strtolower((string)$v,'UTF-8'),['á'=>'a','à'=>'a','ä'=>'a']),1);
+        try {
+            User::factory()->create(['email'=>'Admin@tienda.test','role'=>'admin','password'=>'clave-correcta-1']);
+            foreach (['ádmin','àdmin','ädmin'] as $local) {
+                $this->postJson('/api/login',['email'=>$local.'@tienda.test','password'=>'clave-correcta-1'])
+                    ->assertUnprocessable()->assertJsonPath('errors.email.0','Credenciales inválidas.');
+                $this->assertGuest();
+            }
+            // Las mayúsculas, propias o de una fila antigua, siguen sin importar.
+            $this->postJson('/api/login',['email'=>'ADMIN@tienda.test','password'=>'clave-correcta-1'])->assertOk();
+            $this->assertAuthenticated();
+        } finally {
+            // RefreshDatabase reutiliza esta conexión: se repone el LOWER de SQLite, que solo cambia letras ASCII.
+            $pdo->sqliteCreateFunction('LOWER',fn($v)=>$v === null ? null : strtolower((string)$v),1);
+        }
+    }
 }
