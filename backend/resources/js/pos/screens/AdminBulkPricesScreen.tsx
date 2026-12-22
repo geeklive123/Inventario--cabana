@@ -45,6 +45,7 @@ import {
 interface AdminBulkPricesScreenProps {
   onNavigate: (screen: AppScreen) => void;
   excelToolsSlot?: React.ReactNode;
+  canManageExchangeRates?: boolean;
 }
 
 type EditableUsdField = 'costUsd' | 'retailUsd' | 'wholesaleUsd';
@@ -225,6 +226,7 @@ function computeRowState(
 export function AdminBulkPricesScreen({
   onNavigate,
   excelToolsSlot,
+  canManageExchangeRates = true,
 }: AdminBulkPricesScreenProps) {
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -844,14 +846,16 @@ export function AdminBulkPricesScreen({
           >
             <span>Historial de cambios</span>
           </button>
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('admin-exchange-rates')}
-          >
-            <TagIcon size={16} />
-            <span>Tipos de cambio</span>
-          </button>
+          {canManageExchangeRates && (
+            <button
+              type="button"
+              className="mj-btn mj-btn-secondary mj-btn-sm"
+              onClick={() => onNavigate('admin-exchange-rates')}
+            >
+              <TagIcon size={16} />
+              <span>Tipos de cambio</span>
+            </button>
+          )}
           <button
             type="button"
             className="mj-btn mj-btn-secondary mj-btn-sm"

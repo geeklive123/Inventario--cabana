@@ -41,16 +41,11 @@ import { readPendingSale } from './utils/pendingSale';
 import { AdminBranchProvider } from './hooks/adminBranch';
 import { confirmNavigation } from './utils/navigationGuard';
 import { hashToRoute, routeToHash } from './utils/route';
-import { normalizeScreen } from './utils/screens';
+import { INVENTORY_ALLOWED_SCREENS, normalizeScreen } from './utils/screens';
 
-const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
-  'admin-products',
+const STRICT_ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-exchange-rates',
-  'admin-bulk-prices',
   'admin-catalog-imports',
-  'admin-receipts',
-  'admin-stock-count',
-  'admin-transfers',
   'admin-qr-incidents',
   'admin-print',
   'admin-bank-settings',
@@ -59,6 +54,14 @@ const ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-branches',
   'admin-registers',
   'admin-audit-log',
+]);
+
+const CATALOG_AND_ADMIN_SCREENS: ReadonlySet<AppScreen> = new Set([
+  'admin-products',
+  'admin-bulk-prices',
+  'admin-receipts',
+  'admin-stock-count',
+  'admin-transfers',
 ]);
 
 function readPendingSaleSafe(userId: number): boolean {
@@ -306,7 +309,9 @@ export function App() {
     const landing =
       loggedUser.role === 'cashier'
         ? await resolveCashierLanding()
-        : { screen: 'dashboard' as AppScreen, ws: null };
+        : loggedUser.role === 'inventory'
+          ? { screen: 'admin-products' as AppScreen, ws: null }
+          : { screen: 'dashboard' as AppScreen, ws: null };
     setUser(loggedUser);
     setWorkstation(landing.ws);
     restoreSale(loggedUser.id);
@@ -376,7 +381,7 @@ export function App() {
   }
 
   function handleOpenProductInventory(branchId: number, product: BranchCatalogProduct) {
-    if (user?.role === 'admin') {
+    if (user?.role === 'admin' || user?.role === 'inventory') {
       // Productos e Inventario son una sola vista: se abre la ficha del producto.
       setOpenProductId(product.id);
       setActiveScreen('admin-products');
@@ -462,7 +467,10 @@ export function App() {
     );
   }
 
-  const isForbiddenScreen = user.role !== 'admin' && ADMIN_ONLY_SCREENS.has(activeScreen);
+  const isForbiddenScreen =
+    (user.role === 'cashier' &&
+      (STRICT_ADMIN_ONLY_SCREENS.has(activeScreen) || CATALOG_AND_ADMIN_SCREENS.has(activeScreen))) ||
+    (user.role === 'inventory' && !INVENTORY_ALLOWED_SCREENS.has(activeScreen));
 
   const shell = (
     <AppShell
@@ -479,13 +487,17 @@ export function App() {
       {isForbiddenScreen ? (
         <div className="mj-card mj-empty-state">
           <h3>Esta sección es solo para administración</h3>
-          <p>Tu cuenta de cajera no tiene acceso aquí. Vuelve a tu caja para seguir trabajando.</p>
+          <p>
+            {user.role === 'inventory'
+              ? 'Tu cuenta de inventario solo tiene acceso a catálogo, precios USD y mercadería.'
+              : 'Tu cuenta de cajera no tiene acceso aquí. Vuelve a tu caja para seguir trabajando.'}
+          </p>
           <button
             type="button"
             className="mj-btn mj-btn-primary"
-            onClick={() => handleNavigate('pos')}
+            onClick={() => handleNavigate(user.role === 'inventory' ? 'admin-products' : 'pos')}
           >
-            Ir a vender
+            {user.role === 'inventory' ? 'Ir a Productos' : 'Ir a vender'}
           </button>
         </div>
       ) : (
@@ -580,7 +592,10 @@ export function App() {
           )}
 
           {activeScreen === 'admin-bulk-prices' && (
-            <AdminBulkPricesScreen onNavigate={handleNavigate} />
+            <AdminBulkPricesScreen
+              onNavigate={handleNavigate}
+              canManageExchangeRates={user.role === 'admin'}
+            />
           )}
 
           {activeScreen === 'admin-receipts' && <AdminReceiptsScreen />}
@@ -597,6 +612,9 @@ export function App() {
               user={user}
               initialTab={activeScreen === 'admin-bank-settings' ? 'bank' : 'review'}
               simulatedBank={qrSimulated}
+              qrCheckoutEnabled={qrCheckoutEnabled}
+              qrReconciliationEnabled={qrReconciliationEnabled}
+              onNavigate={handleNavigate}
               onCapabilitiesChanged={refreshPosCapabilities}
             />
           )}
@@ -640,8 +658,8 @@ export function App() {
     </AppShell>
   );
 
-  // Administración trabaja sobre una sucursal activa elegida en el menú.
-  return user.role === 'admin' ? (
+  // Administración y encargadas de inventario trabajan sobre una sucursal activa elegida en el menú.
+  return user.role === 'admin' || user.role === 'inventory' ? (
     <AdminBranchProvider key={user.id} userId={user.id}>
       {shell}
     </AdminBranchProvider>

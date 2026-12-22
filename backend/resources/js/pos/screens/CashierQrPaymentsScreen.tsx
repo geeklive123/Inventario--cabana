@@ -38,6 +38,7 @@ interface CashierQrPaymentsScreenProps {
   qrCheckoutEnabled?: boolean;
   qrReconciliationEnabled?: boolean;
   onNavigate: (screen: AppScreen) => void;
+  embedded?: boolean;
 }
 
 type QrListFilter = 'all' | 'paid' | 'unpaid' | 'review' | 'cancelled';
@@ -69,6 +70,7 @@ export function CashierQrPaymentsScreen({
   qrCheckoutEnabled = false,
   qrReconciliationEnabled = false,
   onNavigate,
+  embedded = false,
 }: CashierQrPaymentsScreenProps) {
   const canVerifyExistingQr = qrCheckoutEnabled || qrReconciliationEnabled;
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -306,22 +308,25 @@ export function CashierQrPaymentsScreen({
     <section className="mj-page">
       <div className="mj-page-header">
         <div>
-          <h1 className="mj-page-title">Pagos QR de Caja</h1>
+          {!embedded && <h1 className="mj-page-title">Pagos QR de Caja</h1>}
           <p className="mj-page-subtitle">
-            Verifica al instante si un QR fue pagado o sigue pendiente, con nombre del cliente,
-            banco origen, monto y número de transacción.
+            {embedded
+              ? 'Supervisión administrativa de cobros QR autorizados y pendientes por turno y caja, con cliente pagador, banco origen, monto y transacción.'
+              : 'Verifica al instante si un QR fue pagado o sigue pendiente, con nombre del cliente, banco origen, monto y número de transacción.'}
           </p>
         </div>
 
         <div className="mj-page-actions">
-          <button
-            type="button"
-            className="mj-btn mj-btn-primary mj-btn-sm"
-            onClick={() => onNavigate('pos')}
-          >
-            <CartIcon size={15} />
-            <span>Ir al Punto de Venta</span>
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              className="mj-btn mj-btn-primary mj-btn-sm"
+              onClick={() => onNavigate('pos')}
+            >
+              <CartIcon size={15} />
+              <span>Ir al Punto de Venta</span>
+            </button>
+          )}
           {selectedSessionId !== null && (
             <button
               type="button"
@@ -395,7 +400,8 @@ export function CashierQrPaymentsScreen({
               ) : (
                 sessions.map((s) => (
                   <option key={s.id} value={s.id}>
-                    Sesión #{s.id} · {s.register_name} ·{' '}
+                    Sesión #{s.id} · {s.register_name}
+                    {user.role === 'admin' && s.user_name ? ` · ${s.user_name}` : ''} ·{' '}
                     {s.closed_at ? 'Cerrada' : '● Abierta actualmente'}
                   </option>
                 ))
@@ -743,7 +749,8 @@ export function CashierQrPaymentsScreen({
                           }}
                         >
                           {(item.status === 'pending' || item.status === 'unknown') &&
-                            canVerifyExistingQr && (
+                            canVerifyExistingQr &&
+                            item.user_id === user.id && (
                               <button
                                 type="button"
                                 className="mj-btn mj-btn-primary mj-btn-sm"

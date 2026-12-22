@@ -18,14 +18,10 @@ class NormalizarPreciosImportados extends Command
     public function handle(ImportedCatalogZeroPriceNormalizer $normalizer): int
     {
         $jsonArg = $this->argument('json');
-        $jsonPath = is_string($jsonArg) && trim($jsonArg) !== ''
+        $rawPath = is_string($jsonArg) && trim($jsonArg) !== ''
             ? trim($jsonArg)
             : (string) (config('pos.imported_catalog_json_path') ?? '');
-
-        if ($jsonPath === '') {
-            $this->error('Indica la ruta del archivo JSON como argumento o define CABANA_IMPORTED_CATALOG_JSON.');
-            return self::FAILURE;
-        }
+        $jsonPath = $normalizer->resolveJsonPath($rawPath);
 
         $expectOpt = $this->option('expect-count');
         $expectedCount = null;
@@ -48,6 +44,12 @@ class NormalizarPreciosImportados extends Command
             return self::FAILURE;
         }
 
+        if (!$dryRun && ($summary['already_executed'] ?? false)) {
+            $when = $summary['previously_normalized_at'] ?? 'anteriormente';
+            $this->info("OMITIDO POR CANDADO DE EJECUCIÓN ÚNICA: la normalización ya fue aplicada ({$when}). No se modificó ningún registro.");
+            return self::SUCCESS;
+        }
+
         $this->info($dryRun
             ? 'SIMULACIÓN (--dry-run): no se modificó ningún producto en la base de datos.'
             : 'NORMALIZACIÓN APLICADA: precios provisionales convertidos a NULL pendiente.'
@@ -57,6 +59,7 @@ class NormalizarPreciosImportados extends Command
             ['Indicador', 'Valor'],
             [
                 ['Modo', $dryRun ? 'Simulación (dry-run)' : 'Aplicado en transacción'],
+                ['Ya ejecutado previamente', ($summary['already_executed'] ?? false) ? ('Sí ('.($summary['previously_normalized_at'] ?? '').')') : 'No'],
                 ['Lote auditoría', $summary['batch_id'] ?? '—'],
                 ['SKUs únicos en JSON', (string) $summary['json_unique_skus']],
                 ['SKUs encontrados en BD', (string) $summary['matched_in_db']],

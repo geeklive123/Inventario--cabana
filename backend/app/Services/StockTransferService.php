@@ -18,7 +18,7 @@ class StockTransferService {
         if ($from === $to) $this->fail('Elige una sucursal de destino distinta.','to_branch_id');
         return DB::transaction(function () use ($user,$from,$to,$note,$lines) {
             $actor=DB::table('users')->where('id',$user)->lockForUpdate()->first();
-            if (!$actor || !$actor->active || $actor->role !== 'admin'
+            if (!$actor || !$actor->active || !in_array($actor->role,['admin','inventory'],true)
                 || DB::table('branch_user')->where('user_id',$user)->whereIn('branch_id',[$from,$to])->distinct()->count('branch_id') !== 2) abort(403);
             $names=DB::table('branches')->whereIn('id',[$from,$to])->pluck('name','id');
 

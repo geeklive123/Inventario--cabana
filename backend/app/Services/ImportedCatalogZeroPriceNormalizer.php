@@ -15,6 +15,34 @@ use RuntimeException;
  */
 class ImportedCatalogZeroPriceNormalizer
 {
+    public const EXECUTION_LOCK_SETTING_KEY = 'imported_catalog_zero_prices_normalized';
+
+    /**
+     * Resuelve rutas relativas desde `backend/` o desde la raíz del repositorio
+     * (por ejemplo `backend/storage/imports/catalogo_cabana.json` o `storage/imports/catalogo_cabana.json`).
+     */
+    public function resolveJsonPath(?string $rawPath): string
+    {
+        $trimmed = trim((string) $rawPath);
+        if ($trimmed === '') {
+            return storage_path('imports/catalogo_cabana.json');
+        }
+        if (is_file($trimmed)) {
+            return $trimmed;
+        }
+        $normalized = str_replace('\\', '/', $trimmed);
+        if (str_starts_with($normalized, 'backend/')) {
+            $fromBackend = base_path(substr($normalized, strlen('backend/')));
+            if (is_file($fromBackend)) {
+                return $fromBackend;
+            }
+        }
+        $fromBase = base_path($trimmed);
+        if (is_file($fromBase)) {
+            return $fromBase;
+        }
+        return $trimmed;
+    }
     /**
      * Extrae la lista única de SKUs exactos como cadenas de texto (conservando ceros iniciales y espacios).
      *
@@ -68,6 +96,8 @@ class ImportedCatalogZeroPriceNormalizer
     /**
      * @return array{
      *   dry_run: bool,
+     *   already_executed: bool,
+     *   previously_normalized_at: string|null,
      *   batch_id: string|null,
      *   json_unique_skus: int,
      *   matched_in_db: int,
@@ -86,7 +116,8 @@ class ImportedCatalogZeroPriceNormalizer
         ?int $expectedCount = null,
         ?int $actorUserId = null,
     ): array {
-        $skus = $this->extractExactSkusFromJsonFile($jsonPath, $expectedCount);
+        $resolvedPath = $this->resolveJsonPath($jsonPath);
+        $skus = $this->extractExactSkusFromJsonFile($resolvedPath, $expectedCount);
 
         $skuSet = [];
         foreach ($skus as $sku) {
@@ -94,6 +125,36 @@ class ImportedCatalogZeroPriceNormalizer
         }
 
         $runner = function () use ($skus, $skuSet, $dryRun, $actorUserId): array {
+            $hasPricingSettings = Schema::hasTable('pricing_settings');
+            $existingMarker = null;
+            if ($hasPricingSettings) {
+                $markerQuery = DB::table('pricing_settings')->where('setting_key', self::EXECUTION_LOCK_SETTING_KEY);
+                if (!$dryRun) {
+                    $markerQuery->lockForUpdate();
+                }
+                $existingMarker = $markerQuery->first();
+            }
+
+            if ($existingMarker !== null && !$dryRun) {
+                // Candado de ejecución única: si ya corrió por migración o por comando manual,
+                // la segunda invocación no altera ningún registro ni genera auditorías duplicadas.
+                return [
+                    'dry_run' => false,
+                    'already_executed' => true,
+                    'previously_normalized_at' => $existingMarker->updated_at !== null ? (string) $existingMarker->updated_at : null,
+                    'batch_id' => null,
+                    'json_unique_skus' => count($skus),
+                    'matched_in_db' => 0,
+                    'missing_in_db' => 0,
+                    'normalized_to_pending' => 0,
+                    'already_pending' => 0,
+                    'preserved_real_prices' => 0,
+                    'unlisted_zero_price_preserved' => 0,
+                    'sample_normalized_skus' => [],
+                    'sample_missing_skus' => [],
+                ];
+            }
+
             $matchedExactKeys = [];
             $normalizedCount = 0;
             $alreadyPendingCount = 0;
@@ -258,8 +319,24 @@ class ImportedCatalogZeroPriceNormalizer
                 }
             }
 
+            if (!$dryRun && $hasPricingSettings) {
+                DB::table('pricing_settings')->updateOrInsert(
+                    ['setting_key' => self::EXECUTION_LOCK_SETTING_KEY],
+                    [
+                        'value_cents' => $normalizedCount,
+                        'updated_by_user_id' => $actorUserId,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ],
+                );
+            }
+
             return [
                 'dry_run' => $dryRun,
+                'already_executed' => $existingMarker !== null,
+                'previously_normalized_at' => $existingMarker && $existingMarker->updated_at !== null
+                    ? (string) $existingMarker->updated_at
+                    : null,
                 'batch_id' => $batchId,
                 'json_unique_skus' => count($skus),
                 'matched_in_db' => count($matchedExactKeys),
@@ -308,7 +385,7 @@ class ImportedCatalogZeroPriceNormalizer
         }
 
         if (is_array($item)) {
-            foreach (['sku', 'SKU', 'codigo_sku', 'CODIGO_SKU'] as $key) {
+            foreach (['sku', 'SKU', 'codigo_sku', 'CODIGO_SKU', 'cod_sku', 'COD_SKU'] as $key) {
                 if (array_key_exists($key, $item) && is_string($item[$key]) && $item[$key] !== '') {
                     return $item[$key];
                 }
