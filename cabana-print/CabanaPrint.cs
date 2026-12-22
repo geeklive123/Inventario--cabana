@@ -100,7 +100,6 @@ namespace CabanaPrint {
   public Worker(Settings s,Action<string,byte[]> transport) { settings=s; api=new Client(s); send=transport; j=Store.Load<Journal>("journal.dat"); }
   void Save() { Store.Save("journal.dat",j); }
   public string Cycle() {
-   api.Request("connection",null);
    if (j.State=="sending") { j.State="uncertain"; Save(); }
    if (j.State=="spooled" || j.State=="uncertain") { api.Request("jobs/"+j.Job+"/transition",new {claim=j.Claim,state=j.State}); string result=j.State; j=new Journal(); Save(); return result=="spooled"?"Enviado a Windows; salida física no confirmada":"Resultado incierto: revisar el papel"; }
    if (String.IsNullOrEmpty(j.State)) { byte[] random=new byte[32]; using(var rng=RandomNumberGenerator.Create()) rng.GetBytes(random); j.Claim=BitConverter.ToString(random).Replace("-","").ToLowerInvariant(); j.State="claiming"; Save(); }
@@ -115,6 +114,15 @@ namespace CabanaPrint {
    throw new Exception("Estado local desconocido: revisar antes de continuar.");
   }
  }
+ public static class PollPolicy {
+  public const int NormalMilliseconds=2000;
+  public const int MaxMilliseconds=30000;
+  public static int NextDelay(bool success,int previous) {
+   if(success) return NormalMilliseconds;
+   return (int)Math.Min(MaxMilliseconds,Math.Max(NormalMilliseconds,previous)*2L);
+  }
+ }
+ public class PollResult { public bool Success; public string Message; }
  public class Window:Form {
   TextBox url=new TextBox(),token=new TextBox(); ComboBox printer=new ComboBox(),width=new ComboBox(); Label status=new Label(); NotifyIcon tray=new NotifyIcon(); Timer timer=new Timer(); System.ComponentModel.BackgroundWorker bg=new System.ComponentModel.BackgroundWorker(); Settings settings; bool exit=false;
   public Window() {
@@ -130,9 +138,15 @@ namespace CabanaPrint {
    tray.Icon=SystemIcons.Application; tray.Text="Cabana Print"; tray.Visible=true; var menu=new ContextMenuStrip(); menu.Items.Add("Abrir",null,delegate{ Show(); WindowState=FormWindowState.Normal; }); menu.Items.Add("Salir",null,delegate{ exit=true; Close(); }); tray.ContextMenuStrip=menu; tray.DoubleClick+=delegate{Show();};
    FormClosing+=delegate(object sender,FormClosingEventArgs e) { if(!exit && e.CloseReason==CloseReason.UserClosing) { e.Cancel=true; Hide(); } else tray.Visible=false; };
    try { settings=Store.Load<Settings>("settings.dat"); url.Text=settings.Url; token.Text=settings.Token; if(printer.Items.Contains(settings.Printer)) printer.SelectedItem=settings.Printer; width.SelectedIndex=settings.Width==58?0:1; } catch { settings=new Settings(); width.SelectedIndex=1; status.Text="No se pudo leer configuración protegida."; }
-   bg.DoWork+=delegate(object sender,System.ComponentModel.DoWorkEventArgs e) { try { e.Result=new Worker(settings).Cycle(); } catch { e.Result="Sin conexión o resultado pendiente; se reintentará sin reimprimir."; } };
-   bg.RunWorkerCompleted+=delegate(object sender,System.ComponentModel.RunWorkerCompletedEventArgs e) { status.Text=Convert.ToString(e.Result); };
-   timer.Interval=15000; timer.Tick+=delegate { if(!bg.IsBusy && !String.IsNullOrWhiteSpace(settings.Url) && !String.IsNullOrWhiteSpace(settings.Token) && !String.IsNullOrWhiteSpace(settings.Printer)) bg.RunWorkerAsync(); }; timer.Start();
+   bg.DoWork+=delegate(object sender,System.ComponentModel.DoWorkEventArgs e) { try { e.Result=new PollResult { Success=true, Message=new Worker(settings).Cycle() }; } catch { e.Result=new PollResult { Success=false, Message="Sin conexión o resultado pendiente; se reintentará sin reimprimir." }; } };
+   bg.RunWorkerCompleted+=delegate(object sender,System.ComponentModel.RunWorkerCompletedEventArgs e) {
+    var result=e.Error==null ? e.Result as PollResult : null;
+    bool success=result!=null && result.Success;
+    status.Text=result!=null ? result.Message : "No se pudo consultar; se reintentará sin reimprimir.";
+    timer.Interval=PollPolicy.NextDelay(success,timer.Interval); timer.Start();
+   };
+   timer.Interval=PollPolicy.NormalMilliseconds;
+   timer.Tick+=delegate { if(!bg.IsBusy && !String.IsNullOrWhiteSpace(settings.Url) && !String.IsNullOrWhiteSpace(settings.Token) && !String.IsNullOrWhiteSpace(settings.Printer)) { timer.Stop(); bg.RunWorkerAsync(); } }; timer.Start();
   }
   void AddLabel(string text,int top) { Label l=new Label(); l.Text=text; l.SetBounds(20,top+3,135,20); Controls.Add(l); }
   void SaveClick(object sender,EventArgs e) { try { if(bg.IsBusy) throw new Exception("Espere a que termine el ciclo."); Journal j=Store.Load<Journal>("journal.dat"); if(!String.IsNullOrEmpty(j.State)) throw new Exception("Resuelva primero el trabajo pendiente."); Settings next=new Settings {Url=url.Text.Trim(),Token=token.Text.Trim(),Printer=printer.SelectedItem==null?"":printer.SelectedItem.ToString(),Width=width.SelectedIndex==0?58:80}; if(next.Token.Length!=64 || next.Printer=="") throw new Exception("Complete credencial e impresora."); new Client(next).Request("connection",null); Store.Save("settings.dat",next); settings=next; status.Text="Vinculado y guardado para este usuario Windows."; } catch(Exception ex) { status.Text="No se guardó la configuración."; MessageBox.Show(ex.Message,"Cabana Print"); } }
@@ -148,7 +162,7 @@ namespace CabanaPrint {
      new Worker(fake,delegate(string ignored,byte[] bytes) { string file=Path.Combine(Store.Root,"salida-simulada.bin"); using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)) { stream.Write(bytes,0,bytes.Length); stream.Flush(true); } }).Cycle(); return 0;
     } catch (Exception ex) { File.WriteAllText(Path.Combine(Store.Root,"test-error.txt"),ex.GetType().FullName+": "+ex.Message); return 4; }
    }
-   if(args.Length>0 && args[0]=="--self-test") { byte[] b=Ticket.Test(58); if(b.Length<40 || b[b.Length-4]!=0x1d || b[b.Length-3]!=0x56 || b[b.Length-2]!=0x42) return 1; Console.WriteLine("Formato ESC/POS de prueba: OK"); return 0; }
+   if(args.Length>0 && args[0]=="--self-test") { byte[] b=Ticket.Test(58); if(b.Length<40 || b[b.Length-4]!=0x1d || b[b.Length-3]!=0x56 || b[b.Length-2]!=0x42 || PollPolicy.NextDelay(true,30000)!=2000 || PollPolicy.NextDelay(false,2000)!=4000 || PollPolicy.NextDelay(false,16000)!=30000 || PollPolicy.NextDelay(false,30000)!=30000) return 1; Console.WriteLine("Formato ESC/POS de prueba: OK"); return 0; }
    bool created; using(var mutex=new System.Threading.Mutex(true,@"Local\CabanaPrintAgent",out created)) { if(!created) return 2; Application.EnableVisualStyles(); var w=new Window(); if(args.Length>0 && args[0]=="--background") w.Shown+=delegate { w.Hide(); }; Application.Run(w); } return 0;
   }
  }
