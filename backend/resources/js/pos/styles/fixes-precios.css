@@ -95,3 +95,16 @@
 
 /* El panel de cobro nunca se ensancha más que su tarjeta (pago mixto). */
 .mj-pos-checkout-panel .mj-form-grid { grid-template-columns: minmax(0, 1fr); }
+
+/* Cobro QR: una sola columna, el código al centro */
+.mj-modal.mj-qr-modal.is-simple { max-width: 420px; }
+.mj-qr-modal.is-simple .mj-qr-stage-grid { display: flex; flex-direction: column; gap: 12px; }
+.mj-qr-modal.is-simple .mj-qr-status-column { display: contents; }
+.mj-qr-modal.is-simple .mj-qr-amount { order: -1; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.mj-qr-modal.is-simple .mj-qr-image-frame { width: min(280px, 100%, 32vh); min-width: 200px; min-height: 0; height: auto; aspect-ratio: 1; align-self: center; }
+.mj-qr-modal.is-simple .mj-qr-footer { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.mj-qr-modal.is-simple .mj-qr-footer .mj-btn { width: 100%; justify-content: center; }
+.mj-qr-modal .mj-qr-minimize { flex: none; }
+.mj-qr-modal.is-simple .mj-qr-footer { position: sticky; bottom: 0; background: #fff; margin: 0; padding: 10px 0 4px; }
+.mj-qr-modal.is-simple .mj-modal-header { margin-bottom: 6px !important; }
+.mj-qr-modal.is-simple .mj-qr-stage-grid { gap: 8px; margin-bottom: 0; }

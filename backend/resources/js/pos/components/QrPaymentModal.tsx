@@ -81,7 +81,9 @@ function useCountdown(expiresAt: string | null | undefined, active: boolean): st
   const end = Date.parse(expiresAt);
   if (Number.isNaN(end)) return null;
   const left = Math.max(0, Math.round((end - now) / 1000));
-  const minutes = Math.floor(left / 60);
+  const hours = Math.floor(left / 3600);
+  const minutes = Math.floor(left / 60) % 60;
+  if (hours > 0) return `${hours} h ${minutes} min`;
   return `${minutes}:${String(left % 60).padStart(2, '0')}`;
 }
 
@@ -100,7 +102,6 @@ function QrPaymentDialog({
   cashierName,
   registerLabel,
   linesSummary,
-  lockedLines = [],
   imageUrl,
   imageAvailable,
   checking,
@@ -151,7 +152,7 @@ function QrPaymentDialog({
       aria-modal="true"
       aria-label="Ventana de cobro con QR"
     >
-      <div className="mj-modal mj-qr-modal" ref={boxRef} onClick={(e) => e.stopPropagation()}>
+      <div className={`mj-modal mj-qr-modal ${showStage ? 'is-simple' : ''}`} ref={boxRef} onClick={(e) => e.stopPropagation()}>
         {simulatedBank && (
           <div className="mj-qr-sim-ribbon">
             PRUEBA LOCAL — QR SIMULADO. NO ESCANEAR NI REALIZAR PAGOS.
@@ -178,9 +179,21 @@ function QrPaymentDialog({
             </div>
           </div>
 
-          <span className="mj-qr-ref" title={`Referencia del cobro: ${publicId}`}>
-            Ref. {shortReference(publicId)}
-          </span>
+          {showStage ? (
+            <button
+              type="button"
+              className="mj-btn mj-btn-ghost mj-qr-minimize"
+              onClick={onMinimizeLocked}
+              disabled={checking || generating}
+              title="El cobro sigue pendiente y el carrito queda bloqueado"
+            >
+              Minimizar
+            </button>
+          ) : (
+            <span className="mj-qr-ref" title={`Referencia del cobro: ${publicId}`}>
+              Ref. {shortReference(publicId)}
+            </span>
+          )}
         </div>
 
         {/* AVISO DE RECUPERACIÓN DE INTENTO PENDIENTE */}
@@ -490,7 +503,7 @@ function QrPaymentDialog({
                     <strong className="mj-qr-amount-value">{formatCentsToBolivianos(totalCents)}</strong>
                     <span className="mj-qr-amount-meta">
                       <LockIcon size={13} />
-                      Monto fijo · {linesSummary}
+                      {linesSummary} · Ref. {shortReference(publicId)}
                     </span>
                     {isMixed && (
                       <span className="mj-qr-amount-meta">
@@ -532,7 +545,7 @@ function QrPaymentDialog({
                         <div>
                           {simulatedBank
                             ? 'Esta operación no admite pagos reales.'
-                            : 'Pide al cliente que escanee el código. La venta se registra sola cuando el banco confirma.'}
+                            : 'La venta se registra sola cuando el banco confirma.'}
                         </div>
                         {countdown && (
                           <div className="mj-qr-countdown" aria-live="off">
@@ -543,31 +556,12 @@ function QrPaymentDialog({
                     </div>
                   )}
 
-                  {lockedLines.length > 0 && (
-                    <details className="mj-qr-locked-items">
-                      <summary className="mj-qr-locked-items-title">
-                        Ver {lockedLines.length === 1 ? 'el producto' : `los ${lockedLines.length} productos`}
-                      </summary>
-                      <ul>
-                        {lockedLines.slice(0, 6).map((line) => (
-                          <li key={`${line.sku}-${line.units}`}>
-                            <span>
-                              {line.name ?? line.sku} ({line.units} u.)
-                            </span>
-                            <strong>{formatCentsToBolivianos(line.subtotal_cents)}</strong>
-                          </li>
-                        ))}
-                        {lockedLines.length > 6 && <li><span>y {lockedLines.length - 6} más</span></li>}
-                      </ul>
-                    </details>
-                  )}
                   {isMixed && (
                     <div className="mj-qr-rule-note">
                       <ShieldIcon size={16} />
                       <span>
                         Custodia de efectivo ({formatCentsToBolivianos(cashAmountCents)}):
-                        consérvalo separado sin mezclarlo en gaveta hasta que se confirme este QR
-                        por {formatCentsToBolivianos(totalCents)}.
+                        guárdalo aparte hasta que se confirme el QR.
                       </span>
                     </div>
                   )}
@@ -575,24 +569,8 @@ function QrPaymentDialog({
               </div>
             )}
 
-            {showQrFrame && !isUnknown && (
-              <p className="mj-qr-rule-note">
-                <ShieldIcon size={15} />
-                <span>El monto no se puede cambiar y el pago no se confirma a mano: lo confirma el banco.</span>
-              </p>
-            )}
-
             {status !== 'prepared' && (
               <div className="mj-modal-footer mj-qr-footer">
-                <button
-                  type="button"
-                  className="mj-btn mj-btn-ghost"
-                  onClick={onMinimizeLocked}
-                  disabled={checking || generating}
-                  title="El cobro sigue pendiente y el carrito queda bloqueado"
-                >
-                  Minimizar
-                </button>
                 {status === 'pending' && onCancelBank && (
                   <button
                     type="button"
