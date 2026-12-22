@@ -35,6 +35,8 @@ import { setNavigationGuard } from '../utils/navigationGuard';
 import {
   calculateCostBsCentsPreview,
   calculateSaleBsCentsPreview,
+  calculateWholesaleBsCentsPreview,
+  DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
   formatUsdCents,
   parseUsdInput,
   priceStatusBadgeClass,
@@ -206,6 +208,9 @@ export function AdminProductsScreen({
 }: AdminProductsScreenProps) {
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRatesMap | null>(null);
+  const [minWholesaleMarginCents, setMinWholesaleMarginCents] = useState<number>(
+    DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
+  );
   const [searchInput, setSearchInput] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -247,6 +252,9 @@ export function AdminProductsScreen({
     try {
       const res = await getAdminExchangeRates(1, 1);
       setExchangeRates(res.rates);
+      if (res.min_wholesale_margin) {
+        setMinWholesaleMarginCents(res.min_wholesale_margin.margin_cents);
+      }
     } catch {
       // Si en pruebas aisladas no está simulado el endpoint, se conserva la vista previa base; Laravel calcula los definitivos.
     }
@@ -447,7 +455,12 @@ export function AdminProductsScreen({
     : calculateSaleBsCentsPreview(parsedRetailUsd.cents, activeRates.retail.rate_scaled);
   const previewWholesaleBsCents = preservingLegacyBs
     ? form.legacyWholesaleCents
-    : calculateSaleBsCentsPreview(parsedWholesaleUsd.cents, activeRates.wholesale.rate_scaled);
+    : calculateWholesaleBsCentsPreview(
+        parsedWholesaleUsd.cents,
+        activeRates.wholesale.rate_scaled,
+        previewCostBsCents,
+        minWholesaleMarginCents,
+      );
 
   async function handleFormSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -1143,6 +1156,9 @@ export function AdminProductsScreen({
                   </span>
                   <span className="mj-badge mj-badge-info">
                     TC Mayorista: {activeRates.wholesale.rate_decimal} Bs/USD
+                  </span>
+                  <span className="mj-badge mj-badge-wholesale">
+                    Margen mín. mayorista: {formatCentsToBolivianos(minWholesaleMarginCents)}
                   </span>
                 </div>
               </div>

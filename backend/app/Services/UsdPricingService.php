@@ -7,6 +7,7 @@ use Illuminate\Validation\ValidationException;
 class UsdPricingService
 {
     public const MAX_USD_CENTS = 1000000000; // USD 10.000.000,00
+    public const MAX_MARGIN_CENTS = 100000000; // Bs 1.000.000,00
     public const MICRO_BS_PER_BOLIVIANO = 1000000; // 100 centavos USD * 10000 escala TC
     public const MICRO_BS_PER_CENTAVO = 10000;
 
@@ -53,6 +54,29 @@ class UsdPricingService
     }
 
     /**
+     * Calcula Precio mayorista Bs redondeando hacia arriba al boliviano entero y garantizando
+     * ganancia mínima configurable sobre Costo de compra Bs (por defecto Bs 1.00 = 100 centavos
+     * cuando está habilitado desde configuración de BD).
+     */
+    public function calculateWholesaleBsCents(
+        int $wholesaleUsdCents,
+        int $wholesaleRateScaled,
+        ?int $costBsCents = null,
+        int $minWholesaleMarginCents = 0,
+    ): int {
+        $fxWholesaleCents = $this->calculateSaleBsCents($wholesaleUsdCents, $wholesaleRateScaled);
+        if ($wholesaleUsdCents === 0 || $costBsCents === null || $minWholesaleMarginCents < 0) {
+            return $fxWholesaleCents;
+        }
+        $minRequiredCents = $costBsCents + $minWholesaleMarginCents;
+        $floorWholesaleCents = $minRequiredCents <= 0
+            ? 0
+            : intdiv($minRequiredCents + 99, 100) * 100;
+
+        return max($fxWholesaleCents, $floorWholesaleCents);
+    }
+
+    /**
      * Calcula los tres precios en centavos de Bs a partir de los valores base en USD (nullable).
      * Nunca asigna 0 cuando un precio USD está pendiente (null).
      *
@@ -64,17 +88,25 @@ class UsdPricingService
         ?int $retailUsdCents,
         ?int $wholesaleUsdCents,
         array $ratesScaled,
+        int $minWholesaleMarginCents = 0,
     ): array {
+        $costCents = $costUsdCents === null
+            ? null
+            : $this->calculateCostBsCents($costUsdCents, (int) $ratesScaled['purchase']);
+
         return [
-            'cost_cents' => $costUsdCents === null
-                ? null
-                : $this->calculateCostBsCents($costUsdCents, (int) $ratesScaled['purchase']),
+            'cost_cents' => $costCents,
             'retail_cents' => $retailUsdCents === null
                 ? null
                 : $this->calculateSaleBsCents($retailUsdCents, (int) $ratesScaled['retail']),
             'wholesale_cents' => $wholesaleUsdCents === null
                 ? null
-                : $this->calculateSaleBsCents($wholesaleUsdCents, (int) $ratesScaled['wholesale']),
+                : $this->calculateWholesaleBsCents(
+                    $wholesaleUsdCents,
+                    (int) $ratesScaled['wholesale'],
+                    $costCents,
+                    $minWholesaleMarginCents,
+                ),
         ];
     }
 

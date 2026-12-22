@@ -33,6 +33,8 @@ import { setNavigationGuard } from '../utils/navigationGuard';
 import {
   calculateCostBsCentsPreview,
   calculateSaleBsCentsPreview,
+  calculateWholesaleBsCentsPreview,
+  DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
   formatUsdCents,
   parseUsdInput,
   priceStatusBadgeClass,
@@ -103,6 +105,7 @@ function computeRowState(
   product: AdminProduct,
   edit: PendingPriceEdit | undefined,
   rates: ExchangeRatesMap | null,
+  minWholesaleMarginCents: number = DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
 ): ComputedRowState {
   const origCostStr = usdCentsToInput(product.cost_usd_cents);
   const origRetailStr = usdCentsToInput(product.retail_usd_cents);
@@ -154,7 +157,12 @@ function computeRowState(
     ? calculateSaleBsCentsPreview(parsedRetail.cents, retailScaled)
     : product.retail_cents;
   const wholesaleBsCents = useUsdCalculation
-    ? calculateSaleBsCentsPreview(parsedWholesale.cents, wholesaleScaled)
+    ? calculateWholesaleBsCentsPreview(
+        parsedWholesale.cents,
+        wholesaleScaled,
+        costBsCents,
+        minWholesaleMarginCents,
+      )
     : product.wholesale_cents;
 
   let wholesaleError = parsedWholesale.error;
@@ -221,6 +229,9 @@ export function AdminBulkPricesScreen({
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [rates, setRates] = useState<ExchangeRatesMap | null>(null);
+  const [minWholesaleMarginCents, setMinWholesaleMarginCents] = useState<number>(
+    DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
+  );
   const [statusCounts, setStatusCounts] = useState({
     all: 0,
     unpriced: 0,
@@ -305,13 +316,18 @@ export function AdminBulkPricesScreen({
   const activePendingList = useMemo(() => {
     const entries: Array<{ edit: PendingPriceEdit; computed: ComputedRowState }> = [];
     for (const edit of Object.values(pendingEdits)) {
-      const computed = computeRowState(edit.productSnapshot, edit, rates);
+      const computed = computeRowState(
+        edit.productSnapshot,
+        edit,
+        rates,
+        minWholesaleMarginCents,
+      );
       if (computed.isModified) {
         entries.push({ edit, computed });
       }
     }
     return entries;
-  }, [pendingEdits, rates]);
+  }, [pendingEdits, rates, minWholesaleMarginCents]);
 
   const pendingCount = activePendingList.length;
   const pendingErrorsCount = activePendingList.filter((e) => e.computed.hasError).length;
@@ -346,6 +362,9 @@ export function AdminBulkPricesScreen({
         setLastPage(Math.max(1, res.products.last_page));
         setCategories(res.categories);
         setRates(res.rates);
+        if (res.min_wholesale_margin) {
+          setMinWholesaleMarginCents(res.min_wholesale_margin.margin_cents);
+        }
         setStatusCounts(res.status_counts);
         setBrokenThumbs({});
       } catch (err) {
@@ -1302,7 +1321,7 @@ export function AdminBulkPricesScreen({
                 <tbody>
                   {products.map((p, rowIdx) => {
                     const edit = pendingEdits[p.id];
-                    const rowState = computeRowState(p, edit, rates);
+                    const rowState = computeRowState(p, edit, rates, minWholesaleMarginCents);
                     const costVal = edit ? edit.costUsd : usdCentsToInput(p.cost_usd_cents);
                     const retailVal = edit ? edit.retailUsd : usdCentsToInput(p.retail_usd_cents);
                     const wholesaleVal = edit

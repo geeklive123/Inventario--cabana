@@ -101,5 +101,33 @@ class UsdPricingServiceTest extends TestCase
         $this->assertSame(124000, $fx->parseRateDecimal('12.4', 'wholesale_rate'));
         $this->assertSame('12.20', ExchangeRateService::formatScaled(122000));
         $this->assertSame('13.625', ExchangeRateService::formatScaled(136250));
+        $this->assertSame(100, $fx->parseMarginBsCents('1.00'));
+        $this->assertSame(250, $fx->parseMarginBsCents('2,5'));
+        $this->assertSame(0, $fx->parseMarginBsCents('0'));
+    }
+
+    public function test_minimum_wholesale_margin_elevates_low_margin_wholesale_price_to_whole_boliviano(): void
+    {
+        $service = new UsdPricingService();
+        $rates = ['purchase' => 122000, 'retail' => 136000, 'wholesale' => 124000];
+
+        // Caso 1: USD 1.00 costo y mayorista, USD 1.50 público.
+        // Costo = Bs 12.20 (1220). Mayorista por TC = ceil(12.40) = Bs 13 (1300) -> ganancia solo Bs 0.80 < Bs 1.00.
+        // Con margen mínimo Bs 1.00 (100): 12.20 + 1.00 = 13.20 -> sube al entero superior Bs 14 (1400).
+        $elevated = $service->calculateProductBsPrices(100, 150, 100, $rates, 100);
+        $this->assertSame(1220, $elevated['cost_cents']);
+        $this->assertSame(2100, $elevated['retail_cents']);
+        $this->assertSame(1400, $elevated['wholesale_cents']);
+
+        // Caso 2: USD 9.00 costo y mayorista -> Costo Bs 109.80 + Bs 1.00 = Bs 110.80 (ceil -> Bs 111).
+        // Mayorista por TC = ceil(9.00 * 12.40 = 111.60) = Bs 112 >= Bs 111 -> conserva Bs 112 exacto.
+        $standard = $service->calculateProductBsPrices(900, 900, 900, $rates, 100);
+        $this->assertSame(10980, $standard['cost_cents']);
+        $this->assertSame(12300, $standard['retail_cents']);
+        $this->assertSame(11200, $standard['wholesale_cents']);
+
+        // Caso 3: Suma exacta entera (Costo Bs 30.00 + Margen Bs 1.00 = Bs 31.00 exacto -> NO suma +1 Bs extra).
+        $exactFloor = $service->calculateWholesaleBsCents(250, 120000, 3000, 100);
+        $this->assertSame(3100, $exactFloor);
     }
 }

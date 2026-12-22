@@ -918,11 +918,21 @@ export interface ExchangeRatesMap {
   wholesale: ExchangeRateInfo;
 }
 
+export interface MinWholesaleMarginInfo {
+  margin_cents: number;
+  margin_decimal: string;
+  updated_at: string | null;
+  updated_by_user_id: number | null;
+  updated_by_user_name: string | null;
+  floored_products_count: number;
+}
+
 export interface ExchangeRateHistoryRecord {
   id: number;
   batch_id: string | null;
-  rate_type: ExchangeRateType;
+  rate_type: ExchangeRateType | 'min_wholesale_margin';
   rate_label: string;
+  unit?: 'Bs/USD' | 'Bs';
   previous_rate_scaled: number | null;
   previous_rate_decimal: string | null;
   new_rate_scaled: number;
@@ -936,6 +946,7 @@ export interface ExchangeRateHistoryRecord {
 
 export interface ExchangeRatesOverviewResponse {
   rates: ExchangeRatesMap;
+  min_wholesale_margin?: MinWholesaleMarginInfo;
   catalog_summary: {
     total_products: number;
     usd_linked_products: number;
@@ -948,8 +959,10 @@ export interface ExchangeRatesPayload {
   purchase_rate: string;
   retail_rate: string;
   wholesale_rate: string;
+  min_wholesale_margin_bs?: string;
   note?: string | null;
   expected_previous_scaled?: Record<ExchangeRateType, number>;
+  expected_previous_margin_cents?: number | null;
 }
 
 export interface ExchangeRatePreviewSample {
@@ -973,19 +986,34 @@ export interface ExchangeRatePreviewItem {
   samples: ExchangeRatePreviewSample[];
 }
 
+export interface MinWholesaleMarginPreviewItem {
+  changed: boolean;
+  label: string;
+  previous_margin_cents: number;
+  previous_margin_decimal: string;
+  new_margin_cents: number;
+  new_margin_decimal: string;
+  affected_products_count: number;
+  samples: ExchangeRatePreviewSample[];
+}
+
 export interface ExchangeRatesPreviewResponse {
   has_changes: boolean;
   changed_types: ExchangeRateType[];
+  margin_changed?: boolean;
   total_distinct_affected_products: number;
   wholesale_above_retail_warnings_count?: number;
   expected_previous_scaled?: Record<ExchangeRateType, number>;
+  expected_previous_margin_cents?: number;
   rates: Record<ExchangeRateType, ExchangeRatePreviewItem>;
+  margin_change?: MinWholesaleMarginPreviewItem;
 }
 
 export interface UpdateExchangeRatesResponse extends ExchangeRatesOverviewResponse {
   batch_id: string;
-  updated_types: ExchangeRateType[];
+  updated_types: Array<ExchangeRateType | 'min_wholesale_margin'>;
   affected_by_type: Record<ExchangeRateType, number>;
+  affected_by_margin?: number;
   total_distinct_updated_products: number;
 }
 
@@ -1005,6 +1033,7 @@ export interface AdminBulkPricesListResponse {
   products: PaginatedResponse<AdminProduct>;
   categories: string[];
   rates: ExchangeRatesMap;
+  min_wholesale_margin?: MinWholesaleMarginInfo;
   status_counts: {
     all: number;
     unpriced: number;

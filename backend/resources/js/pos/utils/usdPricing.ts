@@ -1,6 +1,7 @@
 import type { ProductPriceStatus } from '../types/api';
 
 export const FX_SCALE = 10000;
+export const DEFAULT_MIN_WHOLESALE_MARGIN_CENTS = 100; // Bs 1.00
 const MICRO_BS_PER_BOLIVIANO = 1000000n;
 const MICRO_BS_PER_CENTAVO = 10000n;
 const MAX_USD_CENTS = 1000000000; // USD 10,000,000.00
@@ -34,6 +35,32 @@ export function calculateSaleBsCentsPreview(
   const microBs = BigInt(usdCents) * BigInt(rateScaled);
   const wholeBs = (microBs + (MICRO_BS_PER_BOLIVIANO - 1n)) / MICRO_BS_PER_BOLIVIANO;
   return Number(wholeBs * 100n);
+}
+
+/**
+ * Precio mayorista Bs con piso automático de ganancia mínima configurable sobre Costo de compra Bs
+ * (inicial Bs 1.00 = 100 centavos), redondeado siempre hacia arriba al boliviano entero.
+ */
+export function calculateWholesaleBsCentsPreview(
+  wholesaleUsdCents: number | null | undefined,
+  wholesaleRateScaled: number,
+  costBsCents: number | null | undefined = null,
+  minWholesaleMarginCents: number = DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
+): number | null {
+  const fxWholesaleCents = calculateSaleBsCentsPreview(wholesaleUsdCents, wholesaleRateScaled);
+  if (fxWholesaleCents === null) return null;
+  if (
+    wholesaleUsdCents === 0 ||
+    costBsCents === null ||
+    costBsCents === undefined ||
+    minWholesaleMarginCents < 0
+  ) {
+    return fxWholesaleCents;
+  }
+  const minRequiredCents = BigInt(Math.trunc(costBsCents)) + BigInt(Math.trunc(minWholesaleMarginCents));
+  const floorWholesaleCents =
+    minRequiredCents <= 0n ? 0 : Number(((minRequiredCents + 99n) / 100n) * 100n);
+  return Math.max(fxWholesaleCents, floorWholesaleCents);
 }
 
 /**

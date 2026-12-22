@@ -159,6 +159,7 @@ class AdminPriceExcelController extends Controller
 
         $ratesOverview = $this->exchangeRates->currentOverview();
         $ratesScaled = $this->exchangeRates->getScaledMap();
+        $minMarginCents = $this->exchangeRates->getMinWholesaleMarginCents();
 
         $previewRows = [];
         $readyCount = 0;
@@ -219,12 +220,13 @@ class AdminPriceExcelController extends Controller
                 $currentRetailBs,
                 $ratesScaled['retail'],
             );
-            [$nextWholesaleUsd, $nextWholesaleBs] = $this->resolveFieldOutcome(
-                'wholesale',
+            [$nextWholesaleUsd, $nextWholesaleBs] = $this->resolveWholesaleFieldOutcome(
                 $parsedWholesale,
                 $currentWholesaleUsd,
                 $currentWholesaleBs,
                 $ratesScaled['wholesale'],
+                $nextCostBs,
+                $minMarginCents,
             );
 
             if (
@@ -297,6 +299,7 @@ class AdminPriceExcelController extends Controller
             ],
             'can_confirm' => $errorCount === 0 && $readyCount > 0,
             'rates' => $ratesOverview['rates'],
+            'min_wholesale_margin' => $ratesOverview['min_wholesale_margin'],
             'rows' => $previewRows,
         ]);
     }
@@ -376,6 +379,7 @@ class AdminPriceExcelController extends Controller
 
         $result = DB::transaction(function () use ($normalized, $userId, $note) {
             $lockedRates = $this->exchangeRates->getScaledMap(true);
+            $lockedMarginCents = $this->exchangeRates->getMinWholesaleMarginCents(true);
             $ids = array_keys($normalized);
 
             $existingRows = DB::table('products')
@@ -444,12 +448,13 @@ class AdminPriceExcelController extends Controller
                     $oldValues['retail_cents'],
                     $lockedRates['retail'],
                 );
-                [$nextWholesaleUsd, $nextWholesaleBs] = $this->resolveFieldOutcome(
-                    'wholesale',
+                [$nextWholesaleUsd, $nextWholesaleBs] = $this->resolveWholesaleFieldOutcome(
                     ['action' => $item['wholesale_action'], 'cents' => $item['wholesale_usd_cents']],
                     $oldValues['wholesale_usd_cents'],
                     $oldValues['wholesale_cents'],
                     $lockedRates['wholesale'],
+                    $nextCostBs,
+                    $lockedMarginCents,
                 );
 
                 if ($nextRetailBs !== null && $nextWholesaleBs !== null && $nextWholesaleBs > $nextRetailBs) {
@@ -494,6 +499,7 @@ class AdminPriceExcelController extends Controller
                     'new_values' => json_encode($newValues, JSON_THROW_ON_ERROR),
                     'exchange_rates_snapshot' => json_encode([
                         'rates' => $lockedRates,
+                        'min_wholesale_margin_cents' => $lockedMarginCents,
                         'note' => $note,
                     ], JSON_THROW_ON_ERROR),
                     'created_at' => $now,
@@ -634,6 +640,35 @@ class AdminPriceExcelController extends Controller
         // 'keep': conserva tanto el USD actual como el Bs actual (o recalcula Bs si ya tenía USD).
         if ($currentUsd !== null) {
             return [$currentUsd, $this->pricing->calculateForRateType($rateType, $currentUsd, $rateScaled)];
+        }
+        return [null, $currentBs];
+    }
+
+    /**
+     * @param  array{action:string,cents:int|null}  $parsed
+     * @return array{0:int|null,1:int|null}
+     */
+    private function resolveWholesaleFieldOutcome(
+        array $parsed,
+        ?int $currentUsd,
+        ?int $currentBs,
+        int $wholesaleRateScaled,
+        ?int $nextCostBs,
+        int $minMarginCents,
+    ): array {
+        if ($parsed['action'] === 'clear') {
+            return [null, null];
+        }
+        if ($parsed['action'] === 'set' && $parsed['cents'] !== null) {
+            $usd = (int) $parsed['cents'];
+            $bs = $this->pricing->calculateWholesaleBsCents($usd, $wholesaleRateScaled, $nextCostBs, $minMarginCents);
+            return [$usd, $bs];
+        }
+        if ($currentUsd !== null) {
+            return [
+                $currentUsd,
+                $this->pricing->calculateWholesaleBsCents($currentUsd, $wholesaleRateScaled, $nextCostBs, $minMarginCents),
+            ];
         }
         return [null, $currentBs];
     }

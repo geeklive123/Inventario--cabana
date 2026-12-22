@@ -157,10 +157,21 @@ describe('Productos — validaciones del formulario USD y precios pendientes', (
     fireEvent.change(within(dialog).getByLabelText(/^Nombre/i), { target: { value: 'Pelota' } });
     fireEvent.change(within(dialog).getByLabelText(/Precio público USD/i), { target: { value: '9.00' } });
     fireEvent.change(within(dialog).getByLabelText(/Precio mayorista USD/i), { target: { value: '9.00' } });
-    fireEvent.change(within(dialog).getByLabelText(/Costo de compra USD/i), { target: { value: '12.00' } });
+    fireEvent.change(within(dialog).getByLabelText(/Costo de compra USD/i), { target: { value: '9.00' } });
 
     expect(within(dialog).getByLabelText(/Precio público Bs \(calculado\)/i)).toHaveValue('Bs. 123.00');
     expect(within(dialog).getByLabelText(/Precio mayorista Bs \(calculado\)/i)).toHaveValue('Bs. 112.00');
+    expect(within(dialog).getByLabelText(/Costo de compra Bs \(calculado\)/i)).toHaveValue('Bs. 109.80');
+
+    // Con USD 1.00 en costo y mayorista (Costo Bs 12.20, TC mayorista 12.40 -> Bs 13), el margen mínimo de Bs 1.00 eleva Mayorista a Bs 14.00
+    fireEvent.change(within(dialog).getByLabelText(/Costo de compra USD/i), { target: { value: '1.00' } });
+    fireEvent.change(within(dialog).getByLabelText(/Precio mayorista USD/i), { target: { value: '1.00' } });
+    expect(within(dialog).getByLabelText(/Costo de compra Bs \(calculado\)/i)).toHaveValue('Bs. 12.20');
+    expect(within(dialog).getByLabelText(/Precio mayorista Bs \(calculado\)/i)).toHaveValue('Bs. 14.00');
+
+    // Si el costo supera al precio público configurado (con mayorista aún pendiente), pide confirmación de pérdida
+    fireEvent.change(within(dialog).getByLabelText(/Precio mayorista USD/i), { target: { value: '' } });
+    fireEvent.change(within(dialog).getByLabelText(/Costo de compra USD/i), { target: { value: '12.00' } });
     expect(within(dialog).getByLabelText(/Costo de compra Bs \(calculado\)/i)).toHaveValue('Bs. 146.40');
 
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
@@ -174,7 +185,7 @@ describe('Productos — validaciones del formulario USD y precios pendientes', (
       sku: 'QA 1',
       pricing_mode: 'usd',
       retail_usd_cents: 900,
-      wholesale_usd_cents: 900,
+      wholesale_usd_cents: null,
       cost_usd_cents: 1200,
     });
   });

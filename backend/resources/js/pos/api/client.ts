@@ -1180,6 +1180,9 @@ export function previewAdminExchangeRates(
       purchase_rate: payload.purchase_rate,
       retail_rate: payload.retail_rate,
       wholesale_rate: payload.wholesale_rate,
+      ...(payload.min_wholesale_margin_bs !== undefined
+        ? { min_wholesale_margin_bs: payload.min_wholesale_margin_bs }
+        : {}),
     },
   });
 }

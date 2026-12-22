@@ -154,10 +154,13 @@ class AdminBulkPriceController extends Controller
         $configuredCount = (int) DB::table('products')->tap(fn ($q) => $this->applyConfiguredCondition($q))->count();
         $incompleteCount = max(0, $totalAll - $unpricedCount - $configuredCount);
 
+        $overview = $this->exchangeRates->currentOverview();
+
         return response()->json([
             'products' => $paginator,
             'categories' => $categories,
-            'rates' => $this->exchangeRates->currentOverview()['rates'],
+            'rates' => $overview['rates'],
+            'min_wholesale_margin' => $overview['min_wholesale_margin'],
             'status_counts' => [
                 'all' => $totalAll,
                 'unpriced' => $unpricedCount,
@@ -182,6 +185,7 @@ class AdminBulkPriceController extends Controller
         $rowErrors = [];
 
         $rates = $this->exchangeRates->getScaledMap();
+        $minMarginCents = $this->exchangeRates->getMinWholesaleMarginCents();
 
         foreach ($rawItems as $idx => $item) {
             $productId = (int) ($item['product_id'] ?? 0);
@@ -211,7 +215,7 @@ class AdminBulkPriceController extends Controller
                     true,
                 );
 
-                $bs = $this->pricing->calculateProductBsPrices($costUsd, $retailUsd, $wholesaleUsd, $rates);
+                $bs = $this->pricing->calculateProductBsPrices($costUsd, $retailUsd, $wholesaleUsd, $rates, $minMarginCents);
                 if (
                     $bs['retail_cents'] !== null
                     && $bs['wholesale_cents'] !== null
@@ -251,6 +255,7 @@ class AdminBulkPriceController extends Controller
 
         $result = DB::transaction(function () use ($normalizedItems, $userId, $note) {
             $lockedRates = $this->exchangeRates->getScaledMap(true);
+            $lockedMarginCents = $this->exchangeRates->getMinWholesaleMarginCents(true);
             $productIds = array_keys($normalizedItems);
 
             $existingRows = DB::table('products')
@@ -299,6 +304,7 @@ class AdminBulkPriceController extends Controller
                     $item['retail_usd_cents'],
                     $item['wholesale_usd_cents'],
                     $lockedRates,
+                    $lockedMarginCents,
                 );
 
                 if (
@@ -356,6 +362,7 @@ class AdminBulkPriceController extends Controller
                     'new_values' => json_encode($newValues, JSON_THROW_ON_ERROR),
                     'exchange_rates_snapshot' => json_encode([
                         'rates' => $lockedRates,
+                        'min_wholesale_margin_cents' => $lockedMarginCents,
                         'note' => $note,
                     ], JSON_THROW_ON_ERROR),
                     'created_at' => $now,

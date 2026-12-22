@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -11,6 +12,7 @@ class ExchangeRateService
 {
     public const SCALE = 10000;
     public const MAX_RATE_SCALED = 1000000000; // 100.000,0000 Bs/USD
+    public const MIN_MARGIN_KEY = 'min_wholesale_margin_cents';
 
     public const TYPES = ['purchase', 'retail', 'wholesale'];
 
@@ -18,6 +20,7 @@ class ExchangeRateService
         'purchase' => 'Compra',
         'retail' => 'Público',
         'wholesale' => 'Mayorista',
+        'min_wholesale_margin' => 'Margen mín. mayorista (Bs)',
     ];
 
     public const USD_COLUMN_BY_TYPE = [
@@ -35,27 +38,42 @@ class ExchangeRateService
     public function __construct(private readonly UsdPricingService $pricing = new UsdPricingService()) {}
 
     /**
-     * Garantiza que existan los tres registros de tipos de cambio en la base de datos.
-     * Nunca sobrescribe valores ya configurados en BD.
+     * Garantiza que existan los tres registros de tipos de cambio y el margen mínimo mayorista
+     * en la base de datos. Nunca sobrescribe valores ya configurados en BD.
      */
     public function ensureInitialized(): void
     {
         $existing = DB::table('exchange_rates')->pluck('rate_type')->all();
-        if (count($existing) >= 3) {
-            return;
+        $now = now();
+
+        if (count($existing) < 3) {
+            $defaults = (array) config('pos.initial_exchange_rates_scaled', []);
+            foreach (self::TYPES as $type) {
+                if (!in_array($type, $existing, true)) {
+                    $scaled = (int) ($defaults[$type] ?? 0);
+                    if ($scaled < 1) {
+                        throw new \RuntimeException("Falta configuración inicial para tipo de cambio {$type}.");
+                    }
+                    DB::table('exchange_rates')->insertOrIgnore([
+                        'rate_type' => $type,
+                        'rate_scaled' => $scaled,
+                        'updated_by_user_id' => null,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                }
+            }
         }
 
-        $defaults = (array) config('pos.initial_exchange_rates_scaled', []);
-        $now = now();
-        foreach (self::TYPES as $type) {
-            if (!in_array($type, $existing, true)) {
-                $scaled = (int) ($defaults[$type] ?? 0);
-                if ($scaled < 1) {
-                    throw new \RuntimeException("Falta configuración inicial para tipo de cambio {$type}.");
-                }
-                DB::table('exchange_rates')->insertOrIgnore([
-                    'rate_type' => $type,
-                    'rate_scaled' => $scaled,
+        if (Schema::hasTable('pricing_settings')) {
+            $hasMargin = DB::table('pricing_settings')
+                ->where('setting_key', self::MIN_MARGIN_KEY)
+                ->exists();
+            if (!$hasMargin) {
+                $initialMarginCents = max(0, (int) config('pos.initial_min_wholesale_margin_cents', 100));
+                DB::table('pricing_settings')->insertOrIgnore([
+                    'setting_key' => self::MIN_MARGIN_KEY,
+                    'value_cents' => $initialMarginCents,
                     'updated_by_user_id' => null,
                     'created_at' => $now,
                     'updated_at' => $now,
@@ -82,6 +100,27 @@ class ExchangeRateService
         return $result;
     }
 
+    /**
+     * Devuelve el margen mínimo mayorista configurado en base de datos en centavos de Bs (por defecto 100 = Bs 1.00).
+     */
+    public function getMinWholesaleMarginCents(bool $lockForUpdate = false): int
+    {
+        $this->ensureInitialized();
+        if (!Schema::hasTable('pricing_settings')) {
+            return max(0, (int) config('pos.initial_min_wholesale_margin_cents', 100));
+        }
+
+        $query = DB::table('pricing_settings')->where('setting_key', self::MIN_MARGIN_KEY);
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+        $row = $query->first(['value_cents']);
+
+        return $row !== null
+            ? max(0, (int) $row->value_cents)
+            : max(0, (int) config('pos.initial_min_wholesale_margin_cents', 100));
+    }
+
     public static function formatScaled(int $scaled): string
     {
         $negative = $scaled < 0;
@@ -94,6 +133,13 @@ class ExchangeRateService
             $trimmedFrac = substr($frac, 0, 2);
         }
         return ($negative ? '-' : '') . $whole . '.' . $trimmedFrac;
+    }
+
+    public static function formatMarginBsDecimal(int $cents): string
+    {
+        $negative = $cents < 0;
+        $abs = abs($cents);
+        return ($negative ? '-' : '') . intdiv($abs, 100) . '.' . str_pad((string) ($abs % 100), 2, '0', STR_PAD_LEFT);
     }
 
     /**
@@ -130,6 +176,46 @@ class ExchangeRateService
         }
 
         return $scaled;
+    }
+
+    /**
+     * Convierte un monto en bolivianos (ej. "1", "1.00", "2.50", "0") a centavos enteros sin float.
+     */
+    public function parseMarginBsCents(mixed $raw, string $field = 'min_wholesale_margin_bs'): int
+    {
+        if (is_int($raw)) {
+            $raw = (string) $raw;
+        } elseif (!is_string($raw)) {
+            throw ValidationException::withMessages([
+                $field => 'Ingresa el margen mínimo mayorista en bolivianos (por ejemplo "1.00").',
+            ]);
+        }
+
+        $clean = trim($raw);
+        if (str_starts_with($clean, '-')) {
+            throw ValidationException::withMessages([
+                $field => 'El margen mínimo mayorista no puede ser negativo.',
+            ]);
+        }
+        if ($clean === '' || !preg_match('/^\d{1,7}(?:[.,]\d{1,2})?$/', $clean)) {
+            throw ValidationException::withMessages([
+                $field => 'Formato inválido. Usa un importe en Bs no negativo con hasta 2 decimales (por ejemplo 1.00).',
+            ]);
+        }
+
+        $normalized = str_replace(',', '.', $clean);
+        $parts = explode('.', $normalized, 2);
+        $whole = (int) $parts[0];
+        $frac = (int) str_pad($parts[1] ?? '', 2, '0', STR_PAD_RIGHT);
+        $cents = $whole * 100 + $frac;
+
+        if ($cents < 0 || $cents > UsdPricingService::MAX_MARGIN_CENTS) {
+            throw ValidationException::withMessages([
+                $field => 'El margen mínimo mayorista supera el rango permitido.',
+            ]);
+        }
+
+        return $cents;
     }
 
     public function currentOverview(): array
@@ -171,6 +257,46 @@ class ExchangeRateService
             ];
         }
 
+        $marginRow = Schema::hasTable('pricing_settings')
+            ? DB::table('pricing_settings')
+                ->leftJoin('users', 'pricing_settings.updated_by_user_id', '=', 'users.id')
+                ->where('pricing_settings.setting_key', self::MIN_MARGIN_KEY)
+                ->select(
+                    'pricing_settings.value_cents',
+                    'pricing_settings.updated_by_user_id',
+                    'pricing_settings.updated_at',
+                    'pricing_settings.created_at',
+                    'users.name as updated_by_user_name',
+                )
+                ->first()
+            : null;
+
+        $marginCents = $marginRow !== null
+            ? max(0, (int) $marginRow->value_cents)
+            : max(0, (int) config('pos.initial_min_wholesale_margin_cents', 100));
+
+        $purchaseScaled = (int) ($rates['purchase']['rate_scaled'] ?? 122000);
+        $wholesaleScaled = (int) ($rates['wholesale']['rate_scaled'] ?? 124000);
+        $flooredCount = 0;
+        $wholesaleWithCostRows = DB::table('products')
+            ->whereNotNull('cost_usd_cents')
+            ->whereNotNull('wholesale_usd_cents')
+            ->get(['cost_usd_cents', 'wholesale_usd_cents']);
+
+        foreach ($wholesaleWithCostRows as $prod) {
+            $costBs = $this->pricing->calculateCostBsCents((int) $prod->cost_usd_cents, $purchaseScaled);
+            $rawWholesaleBs = $this->pricing->calculateSaleBsCents((int) $prod->wholesale_usd_cents, $wholesaleScaled);
+            $flooredWholesaleBs = $this->pricing->calculateWholesaleBsCents(
+                (int) $prod->wholesale_usd_cents,
+                $wholesaleScaled,
+                $costBs,
+                $marginCents,
+            );
+            if ($flooredWholesaleBs > $rawWholesaleBs) {
+                $flooredCount++;
+            }
+        }
+
         $totalProducts = (int) DB::table('products')->count();
         $anyUsdLinked = (int) DB::table('products')
             ->where(function ($q) {
@@ -182,6 +308,14 @@ class ExchangeRateService
 
         return [
             'rates' => $rates,
+            'min_wholesale_margin' => [
+                'margin_cents' => $marginCents,
+                'margin_decimal' => self::formatMarginBsDecimal($marginCents),
+                'updated_at' => $marginRow ? ($marginRow->updated_at ?? $marginRow->created_at ?? null) : null,
+                'updated_by_user_id' => $marginRow && $marginRow->updated_by_user_id !== null ? (int) $marginRow->updated_by_user_id : null,
+                'updated_by_user_name' => $marginRow->updated_by_user_name ?? null,
+                'floored_products_count' => $flooredCount,
+            ],
             'catalog_summary' => [
                 'total_products' => $totalProducts,
                 'usd_linked_products' => $anyUsdLinked,
@@ -216,11 +350,13 @@ class ExchangeRateService
         $paginator->getCollection()->transform(function ($row) {
             $prev = $row->previous_rate_scaled === null ? null : (int) $row->previous_rate_scaled;
             $next = (int) $row->new_rate_scaled;
+            $isMargin = $row->rate_type === 'min_wholesale_margin';
             return [
                 'id' => (int) $row->id,
                 'batch_id' => $row->batch_id,
                 'rate_type' => $row->rate_type,
                 'rate_label' => self::LABELS[$row->rate_type] ?? $row->rate_type,
+                'unit' => $isMargin ? 'Bs' : 'Bs/USD',
                 'previous_rate_scaled' => $prev,
                 'previous_rate_decimal' => $prev === null ? null : self::formatScaled($prev),
                 'new_rate_scaled' => $next,
@@ -237,9 +373,7 @@ class ExchangeRateService
     }
 
     /**
-     * Calcula en centavos de Bs el impacto sobre un valor USD dado el tipo de cambio.
-     * - Compra conserva 2 decimales (half-up al centavo).
-     * - Público y Mayorista redondean siempre hacia arriba al boliviano entero (múltiplo de 100 centavos).
+     * Calcula en centavos de Bs el impacto directo sobre un valor USD dado el tipo de cambio.
      */
     public function calculateBsCentsForType(string $type, int $usdCents, int $rateScaled): int
     {
@@ -247,17 +381,27 @@ class ExchangeRateService
     }
 
     /**
-     * Genera vista previa del impacto de modificar uno o varios tipos de cambio sin escribir en BD.
+     * Genera vista previa del impacto de modificar tipos de cambio y/o margen mínimo mayorista sin escribir en BD.
      */
-    public function previewChanges(array $proposedScaled): array
+    public function previewChanges(array $proposedScaled, ?int $proposedMarginCents = null): array
     {
         $current = $this->getScaledMap(false);
+        $currentMarginCents = $this->getMinWholesaleMarginCents(false);
+        $nextMarginCents = $proposedMarginCents ?? $currentMarginCents;
+        $marginChanged = $nextMarginCents !== $currentMarginCents;
+
+        $nextRates = [
+            'purchase' => isset($proposedScaled['purchase']) ? (int) $proposedScaled['purchase'] : $current['purchase'],
+            'retail' => isset($proposedScaled['retail']) ? (int) $proposedScaled['retail'] : $current['retail'],
+            'wholesale' => isset($proposedScaled['wholesale']) ? (int) $proposedScaled['wholesale'] : $current['wholesale'],
+        ];
+
         $changes = [];
         $changedTypes = [];
 
         foreach (self::TYPES as $type) {
             $oldScaled = $current[$type];
-            $newScaled = isset($proposedScaled[$type]) ? (int) $proposedScaled[$type] : $oldScaled;
+            $newScaled = $nextRates[$type];
             $usdCol = self::USD_COLUMN_BY_TYPE[$type];
             $bsCol = self::BS_COLUMN_BY_TYPE[$type];
             $changed = $newScaled !== $oldScaled;
@@ -274,14 +418,27 @@ class ExchangeRateService
                     ->orderBy('name')
                     ->orderBy('id')
                     ->limit(6)
-                    ->get(['id', 'sku', 'name', $usdCol, $bsCol]);
+                    ->get(['id', 'sku', 'name', 'cost_usd_cents', 'retail_usd_cents', 'wholesale_usd_cents', 'cost_cents', 'retail_cents', 'wholesale_cents']);
 
                 foreach ($sampleRows as $p) {
                     $usdCents = (int) $p->{$usdCol};
-                    $oldBs = $p->{$bsCol} === null
-                        ? $this->calculateBsCentsForType($type, $usdCents, $oldScaled)
-                        : (int) $p->{$bsCol};
-                    $newBs = $this->calculateBsCentsForType($type, $usdCents, $newScaled);
+                    if ($type === 'wholesale') {
+                        $nextCostBs = $p->cost_usd_cents !== null
+                            ? $this->pricing->calculateCostBsCents((int) $p->cost_usd_cents, $nextRates['purchase'])
+                            : ($p->cost_cents === null ? null : (int) $p->cost_cents);
+                        $oldCostBs = $p->cost_usd_cents !== null
+                            ? $this->pricing->calculateCostBsCents((int) $p->cost_usd_cents, $current['purchase'])
+                            : ($p->cost_cents === null ? null : (int) $p->cost_cents);
+                        $oldBs = $p->wholesale_cents === null
+                            ? $this->pricing->calculateWholesaleBsCents($usdCents, $oldScaled, $oldCostBs, $currentMarginCents)
+                            : (int) $p->wholesale_cents;
+                        $newBs = $this->pricing->calculateWholesaleBsCents($usdCents, $newScaled, $nextCostBs, $nextMarginCents);
+                    } else {
+                        $oldBs = $p->{$bsCol} === null
+                            ? $this->calculateBsCentsForType($type, $usdCents, $oldScaled)
+                            : (int) $p->{$bsCol};
+                        $newBs = $this->calculateBsCentsForType($type, $usdCents, $newScaled);
+                    }
                     $samples[] = [
                         'product_id' => (int) $p->id,
                         'sku' => $p->sku,
@@ -306,62 +463,149 @@ class ExchangeRateService
             ];
         }
 
+        $marginAffectedCount = 0;
+        $marginSamples = [];
         $totalDistinctAffected = 0;
         $wholesaleAboveRetailCount = 0;
-        if ($changedTypes !== []) {
-            $affectedRows = DB::table('products')
-                ->where(function ($q) use ($changedTypes) {
-                    foreach ($changedTypes as $i => $type) {
-                        $col = self::USD_COLUMN_BY_TYPE[$type];
-                        if ($i === 0) {
-                            $q->whereNotNull($col);
-                        } else {
-                            $q->orWhereNotNull($col);
+
+        if ($changedTypes !== [] || $marginChanged) {
+            $candidateRows = DB::table('products')
+                ->where(function ($q) {
+                    $q->whereNotNull('cost_usd_cents')
+                        ->orWhereNotNull('retail_usd_cents')
+                        ->orWhereNotNull('wholesale_usd_cents');
+                })
+                ->orderBy('name')
+                ->orderBy('id')
+                ->get([
+                    'id',
+                    'sku',
+                    'name',
+                    'cost_usd_cents',
+                    'retail_usd_cents',
+                    'wholesale_usd_cents',
+                    'cost_cents',
+                    'retail_cents',
+                    'wholesale_cents',
+                ]);
+
+            $purchaseChanged = in_array('purchase', $changedTypes, true);
+            $retailChanged = in_array('retail', $changedTypes, true);
+            $wholesaleChanged = in_array('wholesale', $changedTypes, true);
+
+            foreach ($candidateRows as $row) {
+                $rowTouched = false;
+                $nextCostBs = $row->cost_cents === null ? null : (int) $row->cost_cents;
+                if ($row->cost_usd_cents !== null) {
+                    if ($purchaseChanged) {
+                        $rowTouched = true;
+                    }
+                    $nextCostBs = $this->pricing->calculateCostBsCents((int) $row->cost_usd_cents, $nextRates['purchase']);
+                }
+
+                $nextRetailBs = $row->retail_cents === null ? null : (int) $row->retail_cents;
+                if ($row->retail_usd_cents !== null) {
+                    if ($retailChanged) {
+                        $rowTouched = true;
+                    }
+                    $nextRetailBs = $this->pricing->calculateSaleBsCents((int) $row->retail_usd_cents, $nextRates['retail']);
+                }
+
+                $nextWholesaleBs = $row->wholesale_cents === null ? null : (int) $row->wholesale_cents;
+                if ($row->wholesale_usd_cents !== null) {
+                    $recalcWholesale = $this->pricing->calculateWholesaleBsCents(
+                        (int) $row->wholesale_usd_cents,
+                        $nextRates['wholesale'],
+                        $nextCostBs,
+                        $nextMarginCents,
+                    );
+                    $currentWholesaleBs = $row->wholesale_cents === null
+                        ? $this->pricing->calculateWholesaleBsCents(
+                            (int) $row->wholesale_usd_cents,
+                            $current['wholesale'],
+                            $row->cost_usd_cents !== null
+                                ? $this->pricing->calculateCostBsCents((int) $row->cost_usd_cents, $current['purchase'])
+                                : ($row->cost_cents === null ? null : (int) $row->cost_cents),
+                            $currentMarginCents,
+                        )
+                        : (int) $row->wholesale_cents;
+
+                    if ($wholesaleChanged) {
+                        $rowTouched = true;
+                        $nextWholesaleBs = $recalcWholesale;
+                    } elseif (($marginChanged || $purchaseChanged) && $recalcWholesale !== $currentWholesaleBs) {
+                        $rowTouched = true;
+                        $nextWholesaleBs = $recalcWholesale;
+                    }
+
+                    if ($marginChanged && $recalcWholesale !== $currentWholesaleBs) {
+                        $marginAffectedCount++;
+                        if (count($marginSamples) < 6) {
+                            $marginSamples[] = [
+                                'product_id' => (int) $row->id,
+                                'sku' => $row->sku,
+                                'name' => $row->name,
+                                'usd_cents' => (int) $row->wholesale_usd_cents,
+                                'previous_bs_cents' => $currentWholesaleBs,
+                                'new_bs_cents' => $recalcWholesale,
+                            ];
                         }
                     }
-                })
-                ->get(['id', 'retail_usd_cents', 'wholesale_usd_cents', 'retail_cents', 'wholesale_cents']);
+                }
 
-            $totalDistinctAffected = $affectedRows->count();
-            $nextRetailScaled = isset($proposedScaled['retail']) ? (int) $proposedScaled['retail'] : $current['retail'];
-            $nextWholesaleScaled = isset($proposedScaled['wholesale']) ? (int) $proposedScaled['wholesale'] : $current['wholesale'];
-
-            foreach ($affectedRows as $row) {
-                $nextRetailBs = $row->retail_usd_cents !== null
-                    ? $this->calculateBsCentsForType('retail', (int) $row->retail_usd_cents, $nextRetailScaled)
-                    : ($row->retail_cents === null ? null : (int) $row->retail_cents);
-                $nextWholesaleBs = $row->wholesale_usd_cents !== null
-                    ? $this->calculateBsCentsForType('wholesale', (int) $row->wholesale_usd_cents, $nextWholesaleScaled)
-                    : ($row->wholesale_cents === null ? null : (int) $row->wholesale_cents);
-
-                if ($nextRetailBs !== null && $nextWholesaleBs !== null && $nextWholesaleBs > $nextRetailBs) {
-                    $wholesaleAboveRetailCount++;
+                if ($rowTouched) {
+                    $totalDistinctAffected++;
+                    if ($nextRetailBs !== null && $nextWholesaleBs !== null && $nextWholesaleBs > $nextRetailBs) {
+                        $wholesaleAboveRetailCount++;
+                    }
                 }
             }
         }
 
         return [
-            'has_changes' => $changedTypes !== [],
+            'has_changes' => $changedTypes !== [] || $marginChanged,
             'changed_types' => $changedTypes,
+            'margin_changed' => $marginChanged,
             'total_distinct_affected_products' => $totalDistinctAffected,
             'wholesale_above_retail_warnings_count' => $wholesaleAboveRetailCount,
             'expected_previous_scaled' => $current,
+            'expected_previous_margin_cents' => $currentMarginCents,
             'rates' => $changes,
+            'margin_change' => [
+                'changed' => $marginChanged,
+                'label' => self::LABELS['min_wholesale_margin'],
+                'previous_margin_cents' => $currentMarginCents,
+                'previous_margin_decimal' => self::formatMarginBsDecimal($currentMarginCents),
+                'new_margin_cents' => $nextMarginCents,
+                'new_margin_decimal' => self::formatMarginBsDecimal($nextMarginCents),
+                'affected_products_count' => $marginAffectedCount,
+                'samples' => $marginSamples,
+            ],
         ];
     }
 
     /**
-     * Aplica de manera transaccional y atómica los nuevos tipos de cambio, recalculando únicamente
-     * las columnas en Bs cuyos tipos de cambio cambiaron y registrando auditoría completa.
+     * Aplica de manera transaccional y atómica los nuevos tipos de cambio y/o margen mínimo mayorista,
+     * recalculando los productos vinculados y registrando auditoría completa.
      */
     public function applyChanges(
         int $userId,
         array $proposedScaled,
         ?string $note = null,
         ?array $expectedPreviousScaled = null,
+        ?int $proposedMarginCents = null,
+        ?int $expectedPreviousMarginCents = null,
     ): array {
-        return DB::transaction(function () use ($userId, $proposedScaled, $note, $expectedPreviousScaled) {
+        return DB::transaction(function () use (
+            $userId,
+            $proposedScaled,
+            $note,
+            $expectedPreviousScaled,
+            $proposedMarginCents,
+            $expectedPreviousMarginCents,
+        ) {
             $current = $this->getScaledMap(true);
+            $currentMarginCents = $this->getMinWholesaleMarginCents(true);
 
             if ($expectedPreviousScaled !== null) {
                 foreach (self::TYPES as $type) {
@@ -376,6 +620,14 @@ class ExchangeRateService
                     }
                 }
             }
+
+            if ($expectedPreviousMarginCents !== null && $expectedPreviousMarginCents !== $currentMarginCents) {
+                abort(
+                    409,
+                    'El margen mínimo mayorista fue modificado por otro administrador mientras revisabas la vista previa. Vuelve a calcular el impacto antes de confirmar.',
+                );
+            }
+
             $changedTypes = [];
             foreach (self::TYPES as $type) {
                 $newScaled = isset($proposedScaled[$type]) ? (int) $proposedScaled[$type] : $current[$type];
@@ -384,9 +636,12 @@ class ExchangeRateService
                 }
             }
 
-            if ($changedTypes === []) {
+            $nextMarginCents = $proposedMarginCents ?? $currentMarginCents;
+            $marginChanged = $nextMarginCents !== $currentMarginCents;
+
+            if ($changedTypes === [] && !$marginChanged) {
                 throw ValidationException::withMessages([
-                    'rates' => 'No hay cambios respecto a los tipos de cambio vigentes.',
+                    'rates' => 'No hay cambios respecto a los tipos de cambio ni al margen mínimo mayorista vigentes.',
                 ]);
             }
 
@@ -397,17 +652,29 @@ class ExchangeRateService
                 $nextSnapshot[$type] = $newScaled;
             }
 
-            // Bloquear todos los productos afectados por cualquiera de los tipos modificados en una sola transacción.
+            $purchaseChanged = isset($changedTypes['purchase']);
+            $retailChanged = isset($changedTypes['retail']);
+            $wholesaleChanged = isset($changedTypes['wholesale']);
+
             $products = DB::table('products')
-                ->where(function ($q) use ($changedTypes) {
-                    $i = 0;
-                    foreach (array_keys($changedTypes) as $type) {
-                        $col = self::USD_COLUMN_BY_TYPE[$type];
-                        if ($i++ === 0) {
+                ->where(function ($q) use ($purchaseChanged, $retailChanged, $wholesaleChanged, $marginChanged) {
+                    $conditionsAdded = 0;
+                    $addNotNull = function (string $col) use ($q, &$conditionsAdded) {
+                        if ($conditionsAdded++ === 0) {
                             $q->whereNotNull($col);
                         } else {
                             $q->orWhereNotNull($col);
                         }
+                    };
+                    if ($purchaseChanged) {
+                        $addNotNull('cost_usd_cents');
+                        $addNotNull('wholesale_usd_cents');
+                    }
+                    if ($retailChanged) {
+                        $addNotNull('retail_usd_cents');
+                    }
+                    if ($wholesaleChanged || $marginChanged) {
+                        $addNotNull('wholesale_usd_cents');
                     }
                 })
                 ->orderBy('id')
@@ -428,6 +695,7 @@ class ExchangeRateService
                 'retail' => 0,
                 'wholesale' => 0,
             ];
+            $affectedByMargin = 0;
             $auditsToInsert = [];
             $distinctUpdatedProducts = 0;
 
@@ -443,14 +711,42 @@ class ExchangeRateService
                 ];
                 $newValues = $oldValues;
 
-                foreach ($changedTypes as $type => $newScaled) {
-                    $usdCol = self::USD_COLUMN_BY_TYPE[$type];
-                    $bsCol = self::BS_COLUMN_BY_TYPE[$type];
-                    if ($p->{$usdCol} !== null) {
-                        $affectedByType[$type]++;
-                        $recalculated = $this->calculateBsCentsForType($type, (int) $p->{$usdCol}, $newScaled);
-                        $updates[$bsCol] = $recalculated;
-                        $newValues[$bsCol] = $recalculated;
+                if ($purchaseChanged && $p->cost_usd_cents !== null) {
+                    $affectedByType['purchase']++;
+                    $recalcCost = $this->pricing->calculateCostBsCents((int) $p->cost_usd_cents, $nextSnapshot['purchase']);
+                    $updates['cost_cents'] = $recalcCost;
+                    $newValues['cost_cents'] = $recalcCost;
+                }
+
+                if ($retailChanged && $p->retail_usd_cents !== null) {
+                    $affectedByType['retail']++;
+                    $recalcRetail = $this->pricing->calculateSaleBsCents((int) $p->retail_usd_cents, $nextSnapshot['retail']);
+                    $updates['retail_cents'] = $recalcRetail;
+                    $newValues['retail_cents'] = $recalcRetail;
+                }
+
+                if (($wholesaleChanged || $marginChanged || $purchaseChanged) && $p->wholesale_usd_cents !== null) {
+                    $effectiveCostBs = $p->cost_usd_cents !== null
+                        ? $this->pricing->calculateCostBsCents((int) $p->cost_usd_cents, $nextSnapshot['purchase'])
+                        : $oldValues['cost_cents'];
+                    $recalcWholesale = $this->pricing->calculateWholesaleBsCents(
+                        (int) $p->wholesale_usd_cents,
+                        $nextSnapshot['wholesale'],
+                        $effectiveCostBs,
+                        $nextMarginCents,
+                    );
+
+                    if ($wholesaleChanged) {
+                        $affectedByType['wholesale']++;
+                        $updates['wholesale_cents'] = $recalcWholesale;
+                        $newValues['wholesale_cents'] = $recalcWholesale;
+                    } elseif ($recalcWholesale !== $oldValues['wholesale_cents']) {
+                        $updates['wholesale_cents'] = $recalcWholesale;
+                        $newValues['wholesale_cents'] = $recalcWholesale;
+                    }
+
+                    if ($marginChanged && $recalcWholesale !== $oldValues['wholesale_cents']) {
+                        $affectedByMargin++;
                     }
                 }
 
@@ -473,6 +769,8 @@ class ExchangeRateService
                         'exchange_rates_snapshot' => json_encode([
                             'previous' => $current,
                             'current' => $nextSnapshot,
+                            'previous_min_wholesale_margin_cents' => $currentMarginCents,
+                            'current_min_wholesale_margin_cents' => $nextMarginCents,
                         ], JSON_THROW_ON_ERROR),
                         'created_at' => $now,
                     ];
@@ -504,10 +802,37 @@ class ExchangeRateService
                 ]);
             }
 
+            if ($marginChanged && Schema::hasTable('pricing_settings')) {
+                DB::table('pricing_settings')
+                    ->where('setting_key', self::MIN_MARGIN_KEY)
+                    ->update([
+                        'value_cents' => $nextMarginCents,
+                        'updated_by_user_id' => $userId,
+                        'updated_at' => $now,
+                    ]);
+
+                DB::table('exchange_rate_logs')->insert([
+                    'batch_id' => $batchId,
+                    'rate_type' => 'min_wholesale_margin',
+                    'previous_rate_scaled' => $currentMarginCents * 100,
+                    'new_rate_scaled' => $nextMarginCents * 100,
+                    'affected_products_count' => $affectedByMargin,
+                    'user_id' => $userId,
+                    'note' => $note,
+                    'created_at' => $now,
+                ]);
+            }
+
+            $updatedTypes = array_keys($changedTypes);
+            if ($marginChanged) {
+                $updatedTypes[] = 'min_wholesale_margin';
+            }
+
             return [
                 'batch_id' => $batchId,
-                'updated_types' => array_keys($changedTypes),
+                'updated_types' => $updatedTypes,
                 'affected_by_type' => $affectedByType,
+                'affected_by_margin' => $affectedByMargin,
                 'total_distinct_updated_products' => $distinctUpdatedProducts,
                 'overview' => $this->currentOverview(),
             ];

@@ -15,6 +15,7 @@ import type {
   ExchangeRatesMap,
   ExchangeRatesPreviewResponse,
   ExchangeRateType,
+  MinWholesaleMarginInfo,
 } from '../types/api';
 import { formatServerDateTime } from '../utils/datetime';
 import { formatCentsToBolivianos } from '../utils/money';
@@ -25,6 +26,15 @@ interface AdminExchangeRatesScreenProps {
 }
 
 const FX_GUARD_KEY = 'admin-exchange-rates';
+
+const DEFAULT_MIN_MARGIN: MinWholesaleMarginInfo = {
+  margin_cents: 100,
+  margin_decimal: '1.00',
+  updated_at: null,
+  updated_by_user_id: null,
+  updated_by_user_name: null,
+  floored_products_count: 0,
+};
 
 const RATE_DESCRIPTIONS: Record<
   ExchangeRateType,
@@ -55,6 +65,7 @@ function formatUsdCents(cents: number): string {
 
 export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScreenProps) {
   const [rates, setRates] = useState<ExchangeRatesMap | null>(null);
+  const [minMargin, setMinMargin] = useState<MinWholesaleMarginInfo>(DEFAULT_MIN_MARGIN);
   const [catalogSummary, setCatalogSummary] = useState<{
     total_products: number;
     usd_linked_products: number;
@@ -68,6 +79,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
   const [purchaseInput, setPurchaseInput] = useState('');
   const [retailInput, setRetailInput] = useState('');
   const [wholesaleInput, setWholesaleInput] = useState('');
+  const [minMarginInput, setMinMarginInput] = useState('1.00');
   const [noteInput, setNoteInput] = useState('');
 
   const [loading, setLoading] = useState(true);
@@ -82,13 +94,14 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
     rates !== null &&
     (purchaseInput.trim() !== rates.purchase.rate_decimal ||
       retailInput.trim() !== rates.retail.rate_decimal ||
-      wholesaleInput.trim() !== rates.wholesale.rate_decimal);
+      wholesaleInput.trim() !== rates.wholesale.rate_decimal ||
+      minMarginInput.trim() !== minMargin.margin_decimal);
 
   useEffect(() => {
     setNavigationGuard(
       FX_GUARD_KEY,
       isDirty
-        ? 'Tienes cambios de tipo de cambio sin confirmar. ¿Salir y descartar los valores ingresados?'
+        ? 'Tienes cambios de tipo de cambio o margen mayorista sin confirmar. ¿Salir y descartar los valores ingresados?'
         : null,
     );
     return () => setNavigationGuard(FX_GUARD_KEY, null);
@@ -99,7 +112,9 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
     setErrorMsg(null);
     try {
       const res = await getAdminExchangeRates(targetPage, 15);
+      const nextMargin = res.min_wholesale_margin ?? DEFAULT_MIN_MARGIN;
       setRates(res.rates);
+      setMinMargin(nextMargin);
       setCatalogSummary(res.catalog_summary);
       setHistory(res.history.data);
       setHistoryPage(res.history.current_page);
@@ -109,6 +124,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
         setPurchaseInput(res.rates.purchase.rate_decimal);
         setRetailInput(res.rates.retail.rate_decimal);
         setWholesaleInput(res.rates.wholesale.rate_decimal);
+        setMinMarginInput(nextMargin.margin_decimal);
       }
     } catch (err) {
       setErrorMsg(
@@ -130,6 +146,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
     setPurchaseInput(rates.purchase.rate_decimal);
     setRetailInput(rates.retail.rate_decimal);
     setWholesaleInput(rates.wholesale.rate_decimal);
+    setMinMarginInput(minMargin.margin_decimal);
     setNoteInput('');
     setFieldErrors({});
     setPreview(null);
@@ -144,13 +161,19 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
 
     setPreviewLoading(true);
     try {
+      const marginChangedLocally = minMarginInput.trim() !== minMargin.margin_decimal;
       const res = await previewAdminExchangeRates({
         purchase_rate: purchaseInput.trim(),
         retail_rate: retailInput.trim(),
         wholesale_rate: wholesaleInput.trim(),
+        ...(marginChangedLocally || minMarginInput.trim() !== ''
+          ? { min_wholesale_margin_bs: minMarginInput.trim() }
+          : {}),
       });
       if (!res.has_changes) {
-        setErrorMsg('Los tres tipos de cambio coinciden con los valores vigentes. Modifica al menos uno para previsualizar.');
+        setErrorMsg(
+          'Los tipos de cambio y el margen mínimo mayorista coinciden con los valores vigentes. Modifica al menos uno para previsualizar.',
+        );
         return;
       }
       setPreview(res);
@@ -175,10 +198,18 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
         purchase_rate: purchaseInput.trim(),
         retail_rate: retailInput.trim(),
         wholesale_rate: wholesaleInput.trim(),
+        ...(minMarginInput.trim() !== ''
+          ? { min_wholesale_margin_bs: minMarginInput.trim() }
+          : {}),
         note: noteInput.trim() || null,
         expected_previous_scaled: preview.expected_previous_scaled,
+        ...(preview.expected_previous_margin_cents !== undefined
+          ? { expected_previous_margin_cents: preview.expected_previous_margin_cents }
+          : {}),
       });
+      const nextMargin = res.min_wholesale_margin ?? DEFAULT_MIN_MARGIN;
       setRates(res.rates);
+      setMinMargin(nextMargin);
       setCatalogSummary(res.catalog_summary);
       setHistory(res.history.data);
       setHistoryPage(res.history.current_page);
@@ -187,10 +218,11 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
       setPurchaseInput(res.rates.purchase.rate_decimal);
       setRetailInput(res.rates.retail.rate_decimal);
       setWholesaleInput(res.rates.wholesale.rate_decimal);
+      setMinMarginInput(nextMargin.margin_decimal);
       setNoteInput('');
       setPreview(null);
       setSuccessMsg(
-        `Tipos de cambio actualizados correctamente. Productos recalculados: ${res.total_distinct_updated_products}.`,
+        `Configuración comercial actualizada correctamente. Productos recalculados: ${res.total_distinct_updated_products}.`,
       );
     } catch (err) {
       if (err instanceof ApiError) {
@@ -210,7 +242,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
         <div>
           <h1 className="mj-page-title">Tipos de cambio</h1>
           <p className="mj-page-subtitle">
-            Tipos de cambio comerciales internos (Bs/USD) para recalcular automáticamente Costo de compra, Precio público y Precio mayorista.
+            Tipos de cambio comerciales internos (Bs/USD) y margen mínimo mayorista para recalcular Costo de compra, Precio público y Precio mayorista.
           </p>
         </div>
 
@@ -256,7 +288,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
               gap: 14,
               marginBottom: 16,
             }}
@@ -300,14 +332,47 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                 </div>
               );
             })}
+
+            <div className="mj-card" style={{ padding: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <span className="mj-badge mj-badge-wholesale">
+                  <TagIcon size={14} />
+                  <span>Margen mín. mayorista</span>
+                </span>
+                <span className="mj-product-cell-meta">
+                  {minMargin.floored_products_count}{' '}
+                  {minMargin.floored_products_count === 1 ? 'producto elevado' : 'productos elevados'}
+                </span>
+              </div>
+              <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--mj-ink)', letterSpacing: '-0.02em' }}>
+                Bs {minMargin.margin_decimal}
+              </div>
+              <p style={{ margin: '8px 0 10px', fontSize: 12.5, color: 'var(--mj-ink-secondary)' }}>
+                Eleva automáticamente Precio mayorista Bs al entero superior si la ganancia sobre Costo de compra Bs es menor a este monto.
+              </p>
+              <div style={{ borderTop: '1px solid var(--mj-border)', paddingTop: 8, fontSize: 12, color: 'var(--mj-ink-muted)' }}>
+                <div>
+                  Última modificación:{' '}
+                  <strong style={{ color: 'var(--mj-ink-secondary)' }}>
+                    {formatServerDateTime(minMargin.updated_at, 'Configuración inicial')}
+                  </strong>
+                </div>
+                <div>
+                  Responsable:{' '}
+                  <strong style={{ color: 'var(--mj-ink-secondary)' }}>
+                    {minMargin.updated_by_user_name ?? 'Configuración inicial'}
+                  </strong>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="mj-card" style={{ marginBottom: 16 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 14 }}>
               <div>
-                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Actualizar tipos de cambio</h2>
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Actualizar tipos de cambio y margen mayorista</h2>
                 <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--mj-ink-secondary)' }}>
-                  Los tres tipos son independientes. Solo se recalcularán los precios en Bs de los tipos que modifiques.
+                  Los tres tipos de cambio son independientes. Solo se recalcularán los precios en Bs afectados por los valores que modifiques.
                 </p>
               </div>
               {catalogSummary && (
@@ -318,7 +383,14 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
             </div>
 
             <form onSubmit={handleRequestPreview} noValidate>
-              <div className="mj-form-row-3" style={{ marginBottom: 14 }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gap: 12,
+                  marginBottom: 14,
+                }}
+              >
                 <div className="mj-field">
                   <label className="mj-label" htmlFor="fx-purchase-input">
                     Tipo de cambio Compra (Bs/USD) *
@@ -379,6 +451,28 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                   />
                   <span className="mj-field-hint">Vigente: {rates.wholesale.rate_decimal} Bs/USD (Precio mayorista)</span>
                   {fieldErrors.wholesale_rate?.map((m, idx) => (
+                    <span key={idx} className="mj-field-error" role="alert">
+                      {m}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="mj-field">
+                  <label className="mj-label" htmlFor="fx-min-margin-input">
+                    Margen mínimo mayorista (Bs) *
+                  </label>
+                  <input
+                    id="fx-min-margin-input"
+                    type="text"
+                    inputMode="decimal"
+                    className={`mj-input ${fieldErrors.min_wholesale_margin_bs ? 'has-error' : ''}`}
+                    value={minMarginInput}
+                    onChange={(e) => setMinMarginInput(e.target.value)}
+                    disabled={previewLoading || saving}
+                    required
+                  />
+                  <span className="mj-field-hint">Vigente: Bs {minMargin.margin_decimal} sobre Costo de compra Bs</span>
+                  {fieldErrors.min_wholesale_margin_bs?.map((m, idx) => (
                     <span key={idx} className="mj-field-error" role="alert">
                       {m}
                     </span>
@@ -449,21 +543,33 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                       </tr>
                     </thead>
                     <tbody>
-                      {history.map((item) => (
-                        <tr key={item.id}>
-                          <td>{formatServerDateTime(item.created_at)}</td>
-                          <td>
-                            <span className="mj-badge mj-badge-info">{item.rate_label}</span>
-                          </td>
-                          <td>
-                            {item.previous_rate_decimal ? `${item.previous_rate_decimal} Bs/USD` : '—'}
-                          </td>
-                          <td style={{ fontWeight: 800 }}>{item.new_rate_decimal} Bs/USD</td>
-                          <td>{item.affected_products_count}</td>
-                          <td>{item.user_name}</td>
-                          <td>{item.note || '—'}</td>
-                        </tr>
-                      ))}
+                      {history.map((item) => {
+                        const unit =
+                          item.unit ?? (item.rate_type === 'min_wholesale_margin' ? 'Bs' : 'Bs/USD');
+                        return (
+                          <tr key={item.id}>
+                            <td>{formatServerDateTime(item.created_at)}</td>
+                            <td>
+                              <span className="mj-badge mj-badge-info">{item.rate_label}</span>
+                            </td>
+                            <td>
+                              {item.previous_rate_decimal
+                                ? unit === 'Bs'
+                                  ? `Bs ${item.previous_rate_decimal}`
+                                  : `${item.previous_rate_decimal} Bs/USD`
+                                : '—'}
+                            </td>
+                            <td style={{ fontWeight: 800 }}>
+                              {unit === 'Bs'
+                                ? `Bs ${item.new_rate_decimal}`
+                                : `${item.new_rate_decimal} Bs/USD`}
+                            </td>
+                            <td>{item.affected_products_count}</td>
+                            <td>{item.user_name}</td>
+                            <td>{item.note || '—'}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -543,7 +649,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                 {preview.wholesale_above_retail_warnings_count === 1
                   ? 'producto quedaría'
                   : 'productos quedarían'}{' '}
-                con Precio mayorista Bs mayor al Precio público Bs con estos tipos de cambio.
+                con Precio mayorista Bs mayor al Precio público Bs con estos parámetros.
               </div>
             )}
 
@@ -647,6 +753,103 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                 </div>
               );
             })}
+
+            {preview.margin_change && (
+              preview.margin_change.changed ? (
+                <div
+                  style={{
+                    padding: 14,
+                    borderRadius: 10,
+                    border: '1px solid var(--mj-primary, #007EBA)',
+                    background: '#FFFFFF',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <div>
+                      <span className="mj-badge mj-badge-wholesale" style={{ marginRight: 8 }}>
+                        {preview.margin_change.label}
+                      </span>
+                      <span style={{ fontSize: 14 }}>
+                        Anterior: <strong>Bs {preview.margin_change.previous_margin_decimal}</strong> → Nuevo:{' '}
+                        <strong style={{ color: 'var(--mj-primary, #007EBA)' }}>
+                          Bs {preview.margin_change.new_margin_decimal}
+                        </strong>
+                      </span>
+                    </div>
+                    <span className="mj-badge mj-badge-warning">
+                      <WarningIcon />
+                      {preview.margin_change.affected_products_count}{' '}
+                      {preview.margin_change.affected_products_count === 1
+                        ? 'producto afectado'
+                        : 'productos afectados'}
+                    </span>
+                  </div>
+
+                  {preview.margin_change.samples.length > 0 ? (
+                    <div className="mj-table-wrap">
+                      <table className="mj-table" style={{ fontSize: 12.5 }}>
+                        <thead>
+                          <tr>
+                            <th>SKU</th>
+                            <th>Producto</th>
+                            <th>Mayorista USD</th>
+                            <th>Mayorista Bs anterior</th>
+                            <th>Mayorista Bs nuevo</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.margin_change.samples.map((s) => (
+                            <tr key={s.product_id}>
+                              <td>
+                                <span className="mj-sku-pill">{s.sku}</span>
+                              </td>
+                              <td>{s.name}</td>
+                              <td>{formatUsdCents(s.usd_cents)}</td>
+                              <td>{formatCentsToBolivianos(s.previous_bs_cents)}</td>
+                              <td style={{ fontWeight: 800, color: 'var(--mj-primary, #007EBA)' }}>
+                                {formatCentsToBolivianos(s.new_bs_cents)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12.5, color: 'var(--mj-ink-muted)' }}>
+                      Ningún producto vinculado cambia de Precio mayorista Bs con este margen, pero el nuevo piso quedará vigente.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: 8,
+                    border: '1px solid var(--mj-border)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    color: 'var(--mj-ink-secondary)',
+                  }}
+                >
+                  <span>
+                    <strong>{preview.margin_change.label}:</strong> sin cambio (Bs{' '}
+                    {preview.margin_change.new_margin_decimal})
+                  </span>
+                  <span>Piso mayorista conservado</span>
+                </div>
+              )
+            )}
 
             <div className="mj-modal-footer">
               <button

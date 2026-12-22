@@ -107,7 +107,7 @@ class ProductController extends Controller {
     /** URL de imagen propia: /media/products/<uuid>.<ext>, relativa o con cualquier host http(s) (filas de demo antiguas). */
     public const IMAGE_URL_PATTERN='~\A(?:https?://[A-Za-z0-9.\-]+(?::[0-9]{1,5})?)?/media/products/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|jpeg|png|webp)\z~D';
 
-    private function validated(Request $request, ?object $existing=null, ?array $ratesScaled=null): array {
+    private function validated(Request $request, ?object $existing=null, ?array $ratesScaled=null, ?int $minWholesaleMarginCents=null): array {
         foreach (['sku','factory_code','name','category','brand'] as $field) {
             if (is_string($request->input($field))) {
                 $request->merge([$field=>TextInput::trim($request->input($field))]);
@@ -160,7 +160,8 @@ class ProductController extends Controller {
             $wholesaleUsd=$this->pricing->parseNullableUsdCents($request->input('wholesale_usd_cents'),'wholesale_usd_cents','El precio mayorista USD',true);
 
             $rates=$ratesScaled ?? $this->exchangeRates->getScaledMap();
-            $calculated=$this->pricing->calculateProductBsPrices($costUsd,$retailUsd,$wholesaleUsd,$rates);
+            $minMargin=$minWholesaleMarginCents ?? $this->exchangeRates->getMinWholesaleMarginCents();
+            $calculated=$this->pricing->calculateProductBsPrices($costUsd,$retailUsd,$wholesaleUsd,$rates,$minMargin);
 
             if ($calculated['retail_cents'] !== null && $calculated['wholesale_cents'] !== null && $calculated['wholesale_cents'] > $calculated['retail_cents']) {
                 throw ValidationException::withMessages([
@@ -248,7 +249,8 @@ class ProductController extends Controller {
     public function create(Request $request) {
         return DB::transaction(function () use ($request) {
             $rates=$this->exchangeRates->getScaledMap();
-            $data=$this->validated($request,null,$rates);
+            $minMargin=$this->exchangeRates->getMinWholesaleMarginCents();
+            $data=$this->validated($request,null,$rates,$minMargin);
             $now=now();
             $userId=(int)$request->user()->id;
             $hasAnyPrice=$data['cost_usd_cents'] !== null || $data['retail_usd_cents'] !== null || $data['wholesale_usd_cents'] !== null
@@ -271,7 +273,7 @@ class ProductController extends Controller {
                     'batch_id'=>null,
                     'old_values'=>json_encode(self::priceSnapshot(null),JSON_THROW_ON_ERROR),
                     'new_values'=>json_encode(self::priceSnapshot($created),JSON_THROW_ON_ERROR),
-                    'exchange_rates_snapshot'=>json_encode($rates,JSON_THROW_ON_ERROR),
+                    'exchange_rates_snapshot'=>json_encode($rates + ['min_wholesale_margin_cents'=>$minMargin],JSON_THROW_ON_ERROR),
                     'created_at'=>$now,
                 ]);
             }
@@ -294,7 +296,8 @@ class ProductController extends Controller {
             }
 
             $rates=$this->exchangeRates->getScaledMap();
-            $data=$this->validated($request,$existing,$rates);
+            $minMargin=$this->exchangeRates->getMinWholesaleMarginCents();
+            $data=$this->validated($request,$existing,$rates,$minMargin);
             $now=now();
             $userId=(int)$request->user()->id;
 
@@ -326,7 +329,7 @@ class ProductController extends Controller {
                     'batch_id'=>null,
                     'old_values'=>json_encode($oldPrices,JSON_THROW_ON_ERROR),
                     'new_values'=>json_encode($newPrices,JSON_THROW_ON_ERROR),
-                    'exchange_rates_snapshot'=>json_encode($rates,JSON_THROW_ON_ERROR),
+                    'exchange_rates_snapshot'=>json_encode($rates + ['min_wholesale_margin_cents'=>$minMargin],JSON_THROW_ON_ERROR),
                     'created_at'=>$now,
                 ]);
             }

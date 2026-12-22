@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateCostBsCentsPreview,
   calculateSaleBsCentsPreview,
+  calculateWholesaleBsCentsPreview,
   formatUsdCents,
   parseUsdInput,
   usdCentsToInput,
@@ -39,5 +40,14 @@ describe('Motor de vista previa USD -> Bs (BigInt exacto)', () => {
     expect(usdCentsToInput(900)).toBe('9.00');
     expect(formatUsdCents(null)).toBe('Pendiente');
     expect(formatUsdCents(900)).toBe('USD 9.00');
+  });
+
+  it('aplica margen mínimo mayorista configurable (inicial Bs 1.00) sobre Costo de compra Bs', () => {
+    // USD 1.00 -> Costo = Bs 12.20 (1220). Mayorista por TC 12.40 = Bs 13 (1300), pero 12.20 + 1.00 = 13.20 -> Bs 14 (1400)
+    expect(calculateWholesaleBsCentsPreview(100, 124000, 1220, 100)).toBe(1400);
+    // USD 9.00 -> Costo = Bs 109.80 (10980). 109.80 + 1.00 = 110.80 -> Bs 111, pero TC 12.40 da Bs 112 (11200) -> conserva Bs 112
+    expect(calculateWholesaleBsCentsPreview(900, 124000, 10980, 100)).toBe(11200);
+    // Entero exacto: Costo Bs 30.00 (3000) + Margen Bs 1.00 (100) = Bs 31.00 (3100), sin sumar +1 Bs extra
+    expect(calculateWholesaleBsCentsPreview(250, 120000, 3000, 100)).toBe(3100);
   });
 });

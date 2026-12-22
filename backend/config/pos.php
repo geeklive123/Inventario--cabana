@@ -25,4 +25,7 @@ return [
         'retail' => (int) env('POS_INITIAL_FX_RETAIL_SCALED', 136000),
         'wholesale' => (int) env('POS_INITIAL_FX_WHOLESALE_SCALED', 124000),
     ],
+    // Margen mínimo mayorista inicial sobre Costo de compra Bs en centavos (100 = Bs 1.00).
+    // Una vez inicializada la base de datos, el valor vigente se lee y modifica desde pricing_settings.
+    'initial_min_wholesale_margin_cents' => (int) env('POS_INITIAL_MIN_WHOLESALE_MARGIN_CENTS', 100),
 ];

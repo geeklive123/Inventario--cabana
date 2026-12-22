@@ -162,4 +162,94 @@ class GlobalExchangeRateRecalculationTest extends TestCase
             ],
         ])->assertStatus(409);
     }
+
+    public function test_configurable_minimum_wholesale_margin_defaults_to_1_bs_and_recalculates_globally(): void
+    {
+        // Verificar valor inicial sembrado en BD = Bs 1.00 (100 centavos)
+        $overview = $this->actingAs($this->admin)->getJson('/api/admin/exchange-rates')->assertOk();
+        $this->assertSame(100, $overview->json('min_wholesale_margin.margin_cents'));
+        $this->assertSame('1.00', $overview->json('min_wholesale_margin.margin_decimal'));
+
+        // Producto pequeño: Costo USD 1.00 (Bs 12.20), Mayorista USD 1.00 (TC 12.40 = Bs 13, pero Costo + Bs 1 = 13.20 -> Bs 14)
+        $smallRes = $this->actingAs($this->admin)->postJson('/api/admin/products', [
+            'sku' => 'MARGEN-1BS',
+            'factory_code' => 'M-01',
+            'name' => 'Pelota Pequeña',
+            'description' => null,
+            'category' => 'Impulso',
+            'brand' => 'Cabana',
+            'pricing_mode' => 'usd',
+            'cost_usd_cents' => 100,
+            'retail_usd_cents' => 200,
+            'wholesale_usd_cents' => 100,
+            'image_urls' => [],
+            'sell_unit' => true,
+            'sell_dozen' => false,
+            'sell_box' => false,
+            'units_per_box' => null,
+            'active' => true,
+        ])->assertCreated();
+
+        $smallId = (int) $smallRes->json('id');
+        $this->assertSame(1220, $smallRes->json('cost_cents'));
+        $this->assertSame(2800, $smallRes->json('retail_cents'));
+        $this->assertSame(1400, $smallRes->json('wholesale_cents'));
+
+        // Producto mayor donde TC Mayorista ya supera ampliamente el margen (USD 9.00 -> Costo 109.80, Mayorista Bs 112)
+        $bigRes = $this->actingAs($this->admin)->postJson('/api/admin/products', [
+            'sku' => 'MARGEN-9USD',
+            'factory_code' => 'M-09',
+            'name' => 'Muñeca Grande',
+            'description' => null,
+            'category' => 'Muñecas',
+            'brand' => 'Cabana',
+            'pricing_mode' => 'usd',
+            'cost_usd_cents' => 900,
+            'retail_usd_cents' => 900,
+            'wholesale_usd_cents' => 900,
+            'image_urls' => [],
+            'sell_unit' => true,
+            'sell_dozen' => false,
+            'sell_box' => false,
+            'units_per_box' => null,
+            'active' => true,
+        ])->assertCreated();
+        $bigId = (int) $bigRes->json('id');
+        $this->assertSame(11200, $bigRes->json('wholesale_cents'));
+
+        // Subir el margen mínimo mayorista de Bs 1.00 a Bs 3.00 manteniendo intactos los 3 tipos de cambio
+        // Para MARGEN-1BS: 12.20 + 3.00 = 15.20 -> Bs 16 (1600)
+        // Para MARGEN-9USD: 109.80 + 3.00 = 112.80 -> Bs 113 (11300) (antes era Bs 112)
+        $preview = $this->actingAs($this->admin)->postJson('/api/admin/exchange-rates/preview', [
+            'purchase_rate' => '12.20',
+            'retail_rate' => '13.60',
+            'wholesale_rate' => '12.40',
+            'min_wholesale_margin_bs' => '3.00',
+        ])->assertOk();
+
+        $this->assertTrue($preview->json('has_changes'));
+        $this->assertTrue($preview->json('margin_changed'));
+        $this->assertSame([], $preview->json('changed_types'));
+        $this->assertSame(2, $preview->json('margin_change.affected_products_count'));
+        $this->assertSame(2, $preview->json('total_distinct_affected_products'));
+
+        $apply = $this->actingAs($this->admin)->putJson('/api/admin/exchange-rates', [
+            'purchase_rate' => '12.20',
+            'retail_rate' => '13.60',
+            'wholesale_rate' => '12.40',
+            'min_wholesale_margin_bs' => '3.00',
+            'note' => 'Ampliar ganancia mínima mayorista a Bs 3',
+            'expected_previous_scaled' => $preview->json('expected_previous_scaled'),
+            'expected_previous_margin_cents' => $preview->json('expected_previous_margin_cents'),
+        ])->assertOk();
+
+        $this->assertSame(['min_wholesale_margin'], $apply->json('updated_types'));
+        $this->assertSame(300, $apply->json('min_wholesale_margin.margin_cents'));
+        $this->assertSame('3.00', $apply->json('min_wholesale_margin.margin_decimal'));
+        $this->assertSame(2, $apply->json('total_distinct_updated_products'));
+
+        $this->assertSame(1600, (int) DB::table('products')->where('id', $smallId)->value('wholesale_cents'));
+        $this->assertSame(11300, (int) DB::table('products')->where('id', $bigId)->value('wholesale_cents'));
+        $this->assertSame(1, DB::table('exchange_rate_logs')->where('rate_type', 'min_wholesale_margin')->count());
+    }
 }
