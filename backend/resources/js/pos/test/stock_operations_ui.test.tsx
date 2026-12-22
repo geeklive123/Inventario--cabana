@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 
@@ -93,22 +93,11 @@ async function openAt(hash: string, heading: string) {
   expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeInTheDocument();
 }
 
-async function pickProduct(label: string) {
-  const input = await screen.findByLabelText(label);
-  await waitFor(() => expect(input).not.toBeDisabled());
-  fireEvent.change(input, { target: { value: '0045' } });
-  fireEvent.submit(input.closest('form') as HTMLFormElement);
-}
-
 describe('Direcciones y botón Atrás', () => {
-  it('abre la pantalla de la dirección y Atrás vuelve a la anterior', async () => {
-    await openAt('#/productos', 'Productos');
-    fireEvent.click(within(screen.getByLabelText('Navegación principal')).getByRole('button', { name: 'Traslados' }));
-    expect(await screen.findByRole('heading', { name: 'Traslados', level: 1 })).toBeInTheDocument();
-    expect(window.location.hash).toBe('#/traslados');
-    await back();
-    expect(await screen.findByRole('heading', { name: 'Productos', level: 1 })).toBeInTheDocument();
-    expect(window.location.hash).toBe('#/productos');
+  it('un enlace viejo a Traslados o Conteo lleva a Productos', async () => {
+    await openAt('#/traslados', 'Productos');
+    expect(screen.queryByRole('button', { name: 'Traslados' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Conteo físico' })).not.toBeInTheDocument();
   });
 
   it('Atrás cierra la ficha del producto y vuelve a la lista', async () => {
@@ -117,73 +106,5 @@ describe('Direcciones y botón Atrás', () => {
     await waitFor(() => expect(window.location.hash).toBe('#/productos/9'));
     await back();
     expect(await screen.findByRole('heading', { name: 'Productos', level: 1 })).toBeInTheDocument();
-  });
-
-  it('pide confirmar antes de perder un conteo a medio escribir', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    await openAt('#/traslados', 'Traslados');
-    fireEvent.click(within(screen.getByLabelText('Navegación principal')).getByRole('button', { name: 'Conteo físico' }));
-    await pickProduct('Producto a contar');
-    fireEvent.change(await screen.findByLabelText('Unidades contadas'), { target: { value: '7' } });
-    await back();
-    expect(confirm).toHaveBeenCalled();
-    expect(window.location.hash).toBe('#/conteo');
-    expect(screen.getByLabelText('Unidades contadas')).toHaveValue('7');
-    confirm.mockRestore();
-  });
-});
-
-describe('Conteo físico', () => {
-  it('escanea, compara con el sistema, guarda y vuelve al escáner', async () => {
-    await openAt('#/conteo', 'Conteo físico');
-    await pickProduct('Producto a contar');
-    fireEvent.change(await screen.findByLabelText('Unidades contadas'), { target: { value: '10' } });
-    expect(screen.getByText('Faltan 2 u. respecto al sistema.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir' }));
-    await waitFor(() => expect(screen.getByLabelText('Producto a contar')).toHaveFocus());
-    expect(posts[0].body).toEqual({ product_id: 9, units: 10, expected_units: 12 });
-    expect(posts[0].key).toBeTruthy();
-  });
-
-  it('no acepta un código escaneado como cantidad', async () => {
-    await openAt('#/conteo', 'Conteo físico');
-    await pickProduct('Producto a contar');
-    fireEvent.change(await screen.findByLabelText('Unidades contadas'), { target: { value: '7750182001234' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir' }));
-    expect(await screen.findByText(/Escribe la cantidad con números/)).toBeInTheDocument();
-    expect(posts).toHaveLength(0);
-  });
-
-  it('si el stock cambió, muestra el nuevo y conserva lo contado', async () => {
-    countConflicts = 1;
-    await openAt('#/conteo', 'Conteo físico');
-    await pickProduct('Producto a contar');
-    fireEvent.change(await screen.findByLabelText('Unidades contadas'), { target: { value: '10' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir' }));
-    expect(await screen.findByText('El sistema tiene 11 u.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Unidades contadas')).toHaveValue('10');
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir' }));
-    await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1].body.expected_units).toBe(11);
-    expect(posts[1].key).not.toBe(posts[0].key);
-  });
-});
-
-describe('Traslados', () => {
-  it('no deja enviar más de lo que hay y registra el traslado', async () => {
-    await openAt('#/traslados', 'Traslados');
-    const create = await screen.findByRole('button', { name: 'Nuevo traslado' });
-    await waitFor(() => expect(create).toBeEnabled());
-    fireEvent.click(create);
-    await pickProduct('Agregar producto');
-    const units = await screen.findByLabelText('Unidades de Camión de prueba');
-    fireEvent.change(units, { target: { value: '13' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Registrar traslado' }));
-    expect(await screen.findByText('Revisa las unidades de «Camión de prueba».')).toBeInTheDocument();
-    expect(posts).toHaveLength(0);
-    fireEvent.change(units, { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Registrar traslado' }));
-    expect(await screen.findByText(/Traslado #3 registrado/)).toBeInTheDocument();
-    expect(posts[0].body).toEqual({ to_branch_id: 2, note: null, lines: [{ sku: '0045', units: 2 }] });
   });
 });

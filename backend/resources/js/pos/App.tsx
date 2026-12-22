@@ -17,7 +17,6 @@ import { AdminBranchesScreen } from './screens/AdminBranchesScreen';
 import { AdminBulkPricesScreen } from './screens/AdminBulkPricesScreen';
 import { AdminExchangeRatesScreen } from './screens/AdminExchangeRatesScreen';
 import { AdminProductsScreen } from './screens/AdminProductsScreen';
-import { AdminReceiptsScreen } from './screens/AdminReceiptsScreen';
 import { AdminPrintScreen } from './screens/AdminPrintScreen';
 import { QrPaymentsScreen } from './screens/QrPaymentsScreen';
 import { AdminRegistersScreen } from './screens/AdminRegistersScreen';
@@ -32,8 +31,6 @@ import { PosDesignPreviewScreen } from './screens/PosDesignPreviewScreen';
 import { PosScreen, type UncertainPosSaleState } from './screens/PosScreen';
 import { ReportsPreviewScreen } from './screens/ReportsPreviewScreen';
 import { AuditLogScreen } from './screens/AuditLogScreen';
-import { StockCountScreen } from './screens/StockCountScreen';
-import { StockTransfersScreen } from './screens/StockTransfersScreen';
 import { WorkstationScreen } from './screens/WorkstationScreen';
 import type { AppScreen, BranchCatalogProduct, MeResponse, SelectedWorkstation } from './types/api';
 import { isDevelopmentEnvironment, isLocalPosDesignPreviewRequested } from './utils/env';
@@ -59,9 +56,6 @@ const STRICT_ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
 const CATALOG_AND_ADMIN_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
   'admin-bulk-prices',
-  'admin-receipts',
-  'admin-stock-count',
-  'admin-transfers',
 ]);
 
 function readPendingSaleSafe(userId: number): boolean {
@@ -597,12 +591,6 @@ export function App() {
               canManageExchangeRates={user.role === 'admin'}
             />
           )}
-
-          {activeScreen === 'admin-receipts' && <AdminReceiptsScreen />}
-
-          {activeScreen === 'admin-stock-count' && <StockCountScreen />}
-
-          {activeScreen === 'admin-transfers' && <StockTransfersScreen />}
 
           {activeScreen === 'admin-print' && <AdminPrintScreen />}
 

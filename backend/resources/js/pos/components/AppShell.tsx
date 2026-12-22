@@ -13,11 +13,9 @@ import {
   ChevronRightIcon,
   CloseIcon,
   ChartBarIcon,
-  ClipboardCheckIcon,
   HomeIcon,
   HistoryIcon,
   InventoryIcon,
-  ReceiptIcon,
   LogoutIcon,
   MoreIcon,
   PackageIcon,
@@ -26,7 +24,6 @@ import {
   SettingsIcon,
   SidebarCollapseIcon,
   TagIcon,
-  TransferIcon,
   UsersIcon,
 } from './Icons';
 
@@ -92,7 +89,7 @@ interface NavItem {
   subLabel?: string;
 }
 
-/** Menú de encargada de inventario: catálogo, precios USD y mercadería sin banco ni usuarios. */
+/** Menú de encargada de inventario: catálogo y precios USD, sin banco ni usuarios. */
 const INVENTORY_CATALOG_ITEMS: NavItem[] = [
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
   { screen: 'admin-bulk-prices', label: 'Edición masiva de precios', icon: <InventoryIcon /> },
@@ -105,20 +102,10 @@ const ADMIN_OPERATION_ITEMS: NavItem[] = [
   { screen: 'admin-reports', label: 'Reportes', icon: <ChartBarIcon /> },
 ];
 
-/** Todo lo que mueve unidades fuera de una venta. */
-const ADMIN_STOCK_ITEMS: NavItem[] = [
-  { screen: 'admin-receipts', label: 'Recepciones', icon: <ReceiptIcon /> },
-  { screen: 'admin-stock-count', label: 'Conteo físico', icon: <ClipboardCheckIcon size={20} /> },
-  { screen: 'admin-transfers', label: 'Traslados', icon: <TransferIcon /> },
-];
-
 /** Breve descripción de cada sección en la hoja "Más" del móvil. */
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'admin-exchange-rates': 'Tipos de cambio Compra, Público y Mayorista',
   'admin-bulk-prices': 'Edición masiva e importación Excel de precios USD',
-  'admin-receipts': 'Mercadería que llega por contenedor',
-  'admin-stock-count': 'Contar lo que hay y corregir el stock',
-  'admin-transfers': 'Enviar mercadería a otra sucursal',
   'qr-payments': 'Ver si un QR ya fue pagado',
   'admin-qr-incidents': 'Cobros que quedaron por revisar',
   'admin-bank-settings': 'Conexión con Banco Económico',
@@ -224,11 +211,6 @@ export function AppShell({
           icon: <PackageIcon />,
         },
         {
-          screen: 'admin-receipts',
-          label: 'Recepciones',
-          icon: <ReceiptIcon />,
-        },
-        {
           screen: 'admin-reports',
           label: 'Reportes',
           icon: <ChartBarIcon />,
@@ -238,8 +220,6 @@ export function AppShell({
       ? [
           { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
           { screen: 'admin-bulk-prices', label: 'Precios USD', icon: <InventoryIcon /> },
-          { screen: 'admin-receipts', label: 'Recepciones', icon: <ReceiptIcon /> },
-          { screen: 'admin-stock-count', label: 'Conteo', icon: <ClipboardCheckIcon size={20} /> },
         ]
       : cashierNavItems.map(({ screen, label, icon }) => ({
           screen,
@@ -249,11 +229,11 @@ export function AppShell({
 
   // Secciones que no caben en la barra inferior.
   const moreItems = isAdmin
-    ? [...adminOperationNavItems, ...ADMIN_STOCK_ITEMS, ...ADMIN_ITEMS.slice(0, 2), ...qrItems, ...ADMIN_ITEMS.slice(2)].filter(
+    ? [...adminOperationNavItems, ...ADMIN_ITEMS.slice(0, 2), ...qrItems, ...ADMIN_ITEMS.slice(2)].filter(
         (item) => !quickItems.some((quick) => quick.screen === item.screen),
       )
     : isInventory
-      ? [...INVENTORY_CATALOG_ITEMS, ...ADMIN_STOCK_ITEMS].filter(
+      ? INVENTORY_CATALOG_ITEMS.filter(
           (item) => !quickItems.some((quick) => quick.screen === item.screen),
         )
       : [];
@@ -445,12 +425,6 @@ export function AppShell({
               {compact ? (
                 <div className="mj-nav-divider" aria-hidden="true" />
               ) : (
-                <div className="mj-nav-section-label">Mercadería</div>
-              )}
-              <div className="mj-nav-list">{ADMIN_STOCK_ITEMS.map(renderNavItem)}</div>
-              {compact ? (
-                <div className="mj-nav-divider" aria-hidden="true" />
-              ) : (
                 <div className="mj-nav-section-label">Administración</div>
               )}
               <div className="mj-nav-list">
@@ -483,12 +457,6 @@ export function AppShell({
             <>
               {!compact && <div className="mj-nav-section-label">Catálogo y precios</div>}
               <div className="mj-nav-list">{INVENTORY_CATALOG_ITEMS.map(renderNavItem)}</div>
-              {compact ? (
-                <div className="mj-nav-divider" aria-hidden="true" />
-              ) : (
-                <div className="mj-nav-section-label">Mercadería</div>
-              )}
-              <div className="mj-nav-list">{ADMIN_STOCK_ITEMS.map(renderNavItem)}</div>
             </>
           ) : (
             <div className="mj-nav-list is-first">{cashierNavItems.map(renderNavItem)}</div>
