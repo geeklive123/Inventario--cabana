@@ -4,9 +4,10 @@ import { confirmNavigation } from '../utils/navigationGuard';
 const TABS: { screen: AppScreen; label: string }[] = [
   { screen: 'admin-products', label: 'Catálogo' },
   { screen: 'admin-bulk-prices', label: 'Edición masiva de precios' },
+  { screen: 'admin-product-labels', label: 'Categorías y marcas' },
 ];
 
-/** Las dos vistas de «Productos». Cambiar de pestaña avisa si hay precios sin guardar. */
+/** Las vistas de «Productos». Cambiar de pestaña avisa si hay precios sin guardar. */
 export function ProductTabs({ active, onNavigate }: { active: AppScreen; onNavigate: (screen: AppScreen) => void }) {
   return (
     <nav className="mj-subtabs mj-product-tabs" aria-label="Vistas de productos">

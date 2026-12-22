@@ -30,10 +30,22 @@ import { resolveImageUrl } from '../utils/imageUrl';
 import { formatNullableCents } from '../utils/money';
 import { setNavigationGuard } from '../utils/navigationGuard';
 import { ProductTabs } from '../components/ProductTabs';
+import { BsPriceInput } from '../components/BsPriceInput';
 import {
-  calculateCostBsCentsPreview,
-  calculateSaleBsCentsPreview,
-  calculateWholesaleBsCentsPreview,
+  FALLBACK_RATES,
+  firstPriceError,
+  hasMixedBases,
+  PRICE_KEYS,
+  productPricing,
+  resolvePrices,
+  toPricePayload,
+  unitTextOf,
+  withUnitText,
+  type PriceKey,
+  type PriceTexts,
+  type ResolvedPrices,
+} from '../utils/unitPricing';
+import {
   DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
   formatUsdCents,
   parseUsdInput,
@@ -48,31 +60,24 @@ interface AdminBulkPricesScreenProps {
   canManageExchangeRates?: boolean;
 }
 
-type EditableUsdField = 'costUsd' | 'retailUsd' | 'wholesaleUsd';
-const EDITABLE_COLUMNS: EditableUsdField[] = ['costUsd', 'retailUsd', 'wholesaleUsd'];
+type EditableField = 'unit' | `${PriceKey}Fixed`;
+const EDITABLE_COLUMNS: EditableField[] = ['unit', 'costFixed', 'wholesaleFixed', 'retailFixed'];
+const BS_PRICE_COLUMNS: Array<{ key: PriceKey; label: string }> = [
+  { key: 'cost', label: 'Compra Bs' },
+  { key: 'wholesale', label: 'Mayorista Bs' },
+  { key: 'retail', label: 'Unidad Bs' },
+];
 
-interface PendingPriceEdit {
+interface PendingPriceEdit extends PriceTexts {
   productSnapshot: AdminProduct;
   expectedPricingVersion: number;
-  costUsd: string;
-  retailUsd: string;
-  wholesaleUsd: string;
 }
 
 interface ComputedRowState {
+  prices: ResolvedPrices;
   isModified: boolean;
-  costModified: boolean;
-  retailModified: boolean;
-  wholesaleModified: boolean;
-  costUsdCents: number | null;
-  retailUsdCents: number | null;
-  wholesaleUsdCents: number | null;
-  costBsCents: number | null;
-  retailBsCents: number | null;
-  wholesaleBsCents: number | null;
-  costError: string | null;
-  retailError: string | null;
-  wholesaleError: string | null;
+  modified: Record<PriceKey, boolean>;
+  error: string | null;
   hasError: boolean;
   effectiveStatus: ProductPriceStatus;
 }
@@ -80,7 +85,7 @@ interface ComputedRowState {
 const BULK_PRICES_GUARD_KEY = 'admin-bulk-prices';
 
 const HEADER_PASTE_TOKEN =
-  /^(sku|c[oó]digo|nombre|producto|categor[ií]a|costo|cost_usd|costo_compra_usd|p[uú]blico|precio_publico_usd|retail_usd|mayorista|precio_mayorista_usd|wholesale_usd)/i;
+  /^(sku|c[oó]digo|nombre|producto|categor[ií]a|costo|cost_usd|costo_compra_usd|precio[ _]unitario|p[uú]blico|precio_publico_usd|retail_usd|mayorista|precio_mayorista_usd|wholesale_usd)/i;
 
 function isLikelyHeaderLine(cells: string[]): boolean {
   const nonEmpty = cells.map((c) => c.trim()).filter(Boolean);
@@ -102,123 +107,49 @@ function sanitizeUsdCellInput(raw: string): string {
   return raw.trim().replace(/^usd\s*/i, '').replace(/^\$\s*/, '').trim();
 }
 
+function startEdit(product: AdminProduct): PendingPriceEdit {
+  return {
+    productSnapshot: product,
+    expectedPricingVersion: product.pricing_version ?? 1,
+    ...productPricing(product).texts,
+  };
+}
+
 function computeRowState(
   product: AdminProduct,
   edit: PendingPriceEdit | undefined,
   rates: ExchangeRatesMap | null,
   minWholesaleMarginCents: number = DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
 ): ComputedRowState {
-  const origCostStr = usdCentsToInput(product.cost_usd_cents);
-  const origRetailStr = usdCentsToInput(product.retail_usd_cents);
-  const origWholesaleStr = usdCentsToInput(product.wholesale_usd_cents);
-
-  const costText = edit ? edit.costUsd : origCostStr;
-  const retailText = edit ? edit.retailUsd : origRetailStr;
-  const wholesaleText = edit ? edit.wholesaleUsd : origWholesaleStr;
-
-  const parsedCost = parseUsdInput(costText);
-  const parsedRetail = parseUsdInput(retailText);
-  const parsedWholesale = parseUsdInput(wholesaleText);
-
-  const costModified =
-    edit !== undefined &&
-    (parsedCost.error !== null || parsedCost.cents !== (product.cost_usd_cents ?? null));
-  const retailModified =
-    edit !== undefined &&
-    (parsedRetail.error !== null || parsedRetail.cents !== (product.retail_usd_cents ?? null));
-  const wholesaleModified =
-    edit !== undefined &&
-    (parsedWholesale.error !== null ||
-      parsedWholesale.cents !== (product.wholesale_usd_cents ?? null));
-
-  // También es modificado si era un producto histórico en Bs y el administrador decidió dejarlo limpio en null USD
-  const clearingLegacyBs =
-    edit !== undefined &&
-    !product.usd_linked &&
-    (product.cost_cents !== null || product.retail_cents !== null || product.wholesale_cents !== null) &&
-    parsedCost.cents === null &&
-    parsedRetail.cents === null &&
-    parsedWholesale.cents === null &&
-    !parsedCost.error &&
-    !parsedRetail.error &&
-    !parsedWholesale.error;
-
-  const isModified = costModified || retailModified || wholesaleModified || clearingLegacyBs;
-
-  const purchaseScaled = rates?.purchase.rate_scaled ?? 122000;
-  const retailScaled = rates?.retail.rate_scaled ?? 136000;
-  const wholesaleScaled = rates?.wholesale.rate_scaled ?? 124000;
-
-  const useUsdCalculation = isModified || Boolean(product.usd_linked);
-
-  const costBsCents = useUsdCalculation
-    ? calculateCostBsCentsPreview(parsedCost.cents, purchaseScaled)
-    : product.cost_cents;
-  const retailBsCents = useUsdCalculation
-    ? calculateSaleBsCentsPreview(parsedRetail.cents, retailScaled)
-    : product.retail_cents;
-  const wholesaleBsCents = useUsdCalculation
-    ? calculateWholesaleBsCentsPreview(
-        parsedWholesale.cents,
-        wholesaleScaled,
-        costBsCents,
-        minWholesaleMarginCents,
-      )
-    : product.wholesale_cents;
-
-  let wholesaleError = parsedWholesale.error;
-  if (
-    !wholesaleError &&
-    !parsedRetail.error &&
-    retailBsCents !== null &&
-    wholesaleBsCents !== null &&
-    wholesaleBsCents > retailBsCents
-  ) {
-    wholesaleError = 'Mayorista Bs supera a Público Bs';
+  const { texts, kept } = productPricing(product);
+  const prices = resolvePrices(edit ?? texts, rates ?? FALLBACK_RATES, minWholesaleMarginCents, kept);
+  const modified = {} as Record<PriceKey, boolean>;
+  for (const key of PRICE_KEYS) {
+    const { usdCents, bsCents, source } = prices[key];
+    modified[key] =
+      edit !== undefined &&
+      (usdCents !== (product[`${key}_usd_cents`] ?? null) ||
+        // Sin base en USD lo que cuenta es el importe en Bs.
+        (source !== 'auto' && bsCents !== (product[`${key}_cents`] ?? null)));
   }
 
-  const hasError = Boolean(parsedCost.error || parsedRetail.error || wholesaleError);
-
-  let effectiveStatus: ProductPriceStatus;
-  if (useUsdCalculation) {
-    if (
-      parsedCost.cents === null &&
-      parsedRetail.cents === null &&
-      parsedWholesale.cents === null
-    ) {
-      effectiveStatus = 'unpriced';
-    } else if (
-      parsedCost.cents !== null &&
-      parsedCost.cents > 0 &&
-      parsedRetail.cents !== null &&
-      parsedRetail.cents > 0 &&
-      parsedWholesale.cents !== null &&
-      parsedWholesale.cents > 0 &&
-      !hasError
-    ) {
-      effectiveStatus = 'configured';
-    } else {
-      effectiveStatus = 'incomplete';
-    }
-  } else {
-    effectiveStatus = product.price_status ?? 'configured';
-  }
+  // Los errores solo se avisan en filas editadas: lo ya guardado no se está cambiando.
+  const error = edit ? firstPriceError(prices) : null;
+  const amounts = PRICE_KEYS.map((key) => prices[key].bsCents);
+  const effectiveStatus: ProductPriceStatus = !edit
+    ? (product.price_status ?? 'configured')
+    : amounts.every((bs) => bs === null)
+      ? 'unpriced'
+      : amounts.every((bs) => bs !== null && bs > 0) && !error
+        ? 'configured'
+        : 'incomplete';
 
   return {
-    isModified,
-    costModified,
-    retailModified,
-    wholesaleModified,
-    costUsdCents: parsedCost.cents,
-    retailUsdCents: parsedRetail.cents,
-    wholesaleUsdCents: parsedWholesale.cents,
-    costBsCents,
-    retailBsCents,
-    wholesaleBsCents,
-    costError: parsedCost.error,
-    retailError: parsedRetail.error,
-    wholesaleError,
-    hasError,
+    prices,
+    isModified: error !== null || PRICE_KEYS.some((key) => modified[key]),
+    modified,
+    error,
+    hasError: error !== null,
     effectiveStatus,
   };
 }
@@ -272,13 +203,7 @@ export function AdminBulkPricesScreen({
   const [selectedProducts, setSelectedProducts] = useState<Record<number, AdminProduct>>({});
 
   // Herramientas masivas sobre seleccionados
-  const [batchFixedTarget, setBatchFixedTarget] = useState<
-    'retailUsd' | 'wholesaleUsd' | 'costUsd' | 'bothSale'
-  >('retailUsd');
   const [batchFixedValue, setBatchFixedValue] = useState('');
-  const [batchPctTarget, setBatchPctTarget] = useState<
-    'all' | 'retailUsd' | 'wholesaleUsd' | 'costUsd'
-  >('all');
   const [batchPctValue, setBatchPctValue] = useState('');
 
   // Modal de pegado desde Excel
@@ -429,41 +354,24 @@ export function AdminBulkPricesScreen({
     void loadGrid(next, 1, perPage);
   }
 
-  function setCellValue(
-    product: AdminProduct,
-    field: EditableUsdField,
-    nextValue: string,
-    forceKeepEvenIfEmptyLegacy = false,
-  ) {
+  function setCellValue(product: AdminProduct, field: EditableField, nextValue: string) {
     setPendingEdits((prev) => {
-      const current = prev[product.id] ?? {
-        productSnapshot: product,
-        expectedPricingVersion: product.pricing_version ?? 1,
-        costUsd: usdCentsToInput(product.cost_usd_cents),
-        retailUsd: usdCentsToInput(product.retail_usd_cents),
-        wholesaleUsd: usdCentsToInput(product.wholesale_usd_cents),
-      };
+      const original = productPricing(product).texts;
       const updated: PendingPriceEdit = {
-        ...current,
+        ...(prev[product.id] ?? startEdit(product)),
         productSnapshot: product,
-        [field]: nextValue,
+        ...(field === 'unit' ? withUnitText(nextValue, original) : { [field]: nextValue }),
       };
-
-      const origCost = usdCentsToInput(product.cost_usd_cents);
-      const origRetail = usdCentsToInput(product.retail_usd_cents);
-      const origWholesale = usdCentsToInput(product.wholesale_usd_cents);
-
-      if (
-        !forceKeepEvenIfEmptyLegacy &&
-        updated.costUsd.trim() === origCost &&
-        updated.retailUsd.trim() === origRetail &&
-        updated.wholesaleUsd.trim() === origWholesale
-      ) {
+      const unchanged = PRICE_KEYS.every(
+        (key) =>
+          updated[`${key}Usd`].trim() === original[`${key}Usd`] &&
+          updated[`${key}Fixed`].trim() === original[`${key}Fixed`],
+      );
+      if (unchanged) {
         const clone = { ...prev };
         delete clone[product.id];
         return clone;
       }
-
       return { ...prev, [product.id]: updated };
     });
   }
@@ -531,25 +439,19 @@ export function AdminBulkPricesScreen({
       rowsToApply.some((cells) => bySku.has(cells[0]?.replace(/\r/g, '') ?? ''));
 
     let updatedCells = 0;
+    let ignoredColumns = false;
 
     if (firstColLooksLikeSku) {
       for (const cells of rowsToApply) {
         const rawSku = cells[0] ?? '';
         const matched = bySku.get(rawSku) ?? bySku.get(rawSku.trim());
         if (!matched) continue;
-        // Formato SKU \t COSTO_USD \t PUBLICO_USD \t MAYORISTA_USD
+        // Formato SKU \t PRECIO_UNITARIO_USD
         if (cells[1] !== undefined && cells[1].trim() !== '') {
-          setCellValue(matched, 'costUsd', sanitizeUsdCellInput(cells[1]));
+          setCellValue(matched, 'unit', sanitizeUsdCellInput(cells[1]));
           updatedCells++;
         }
-        if (cells[2] !== undefined && cells[2].trim() !== '') {
-          setCellValue(matched, 'retailUsd', sanitizeUsdCellInput(cells[2]));
-          updatedCells++;
-        }
-        if (cells[3] !== undefined && cells[3].trim() !== '') {
-          setCellValue(matched, 'wholesaleUsd', sanitizeUsdCellInput(cells[3]));
-          updatedCells++;
-        }
+        if (cells.slice(2).some((c) => c.trim() !== '')) ignoredColumns = true;
       }
     } else {
       rowsToApply.forEach((cells, rOffset) => {
@@ -557,7 +459,11 @@ export function AdminBulkPricesScreen({
         if (!targetProduct) return;
         cells.forEach((cellText, cOffset) => {
           const targetField = EDITABLE_COLUMNS[startColIndex + cOffset];
-          if (!targetField) return;
+          // Desde el precio unitario solo se pega esa columna: los Bs se calculan.
+          if (!targetField || (startColIndex === 0 && cOffset > 0)) {
+            if (cellText.trim() !== '') ignoredColumns = true;
+            return;
+          }
           setCellValue(targetProduct, targetField, sanitizeUsdCellInput(cellText));
           updatedCells++;
         });
@@ -566,7 +472,7 @@ export function AdminBulkPricesScreen({
 
     if (updatedCells > 0) {
       setInfoMsg(
-        `Pegado desde Excel aplicado (${updatedCells} ${updatedCells === 1 ? 'celda actualizada' : 'celdas actualizadas'}). Revisa la vista previa antes de guardar.`,
+        `Pegado desde Excel aplicado (${updatedCells} ${updatedCells === 1 ? 'celda actualizada' : 'celdas actualizadas'}). Revisa la vista previa antes de guardar.${ignoredColumns ? ' Solo se usó la columna del precio unitario en USD.' : ''}`,
       );
     }
   }
@@ -629,20 +535,8 @@ export function AdminBulkPricesScreen({
     setPendingEdits((prev) => {
       const next = { ...prev };
       for (const p of selectedList) {
-        const current = next[p.id] ?? {
-          productSnapshot: p,
-          expectedPricingVersion: p.pricing_version ?? 1,
-          costUsd: usdCentsToInput(p.cost_usd_cents),
-          retailUsd: usdCentsToInput(p.retail_usd_cents),
-          wholesaleUsd: usdCentsToInput(p.wholesale_usd_cents),
-        };
-        const updated = { ...current, productSnapshot: p };
-        if (batchFixedTarget === 'bothSale') {
-          updated.retailUsd = formatted;
-          updated.wholesaleUsd = formatted;
-        } else {
-          updated[batchFixedTarget] = formatted;
-        }
+        const current = next[p.id] ?? startEdit(p);
+        const updated = { ...current, productSnapshot: p, ...withUnitText(formatted) };
         next[p.id] = updated;
       }
       return next;
@@ -676,23 +570,11 @@ export function AdminBulkPricesScreen({
     setPendingEdits((prev) => {
       const next = { ...prev };
       for (const p of selectedList) {
-        const current = next[p.id] ?? {
-          productSnapshot: p,
-          expectedPricingVersion: p.pricing_version ?? 1,
-          costUsd: usdCentsToInput(p.cost_usd_cents),
-          retailUsd: usdCentsToInput(p.retail_usd_cents),
-          wholesaleUsd: usdCentsToInput(p.wholesale_usd_cents),
-        };
+        const current = next[p.id] ?? startEdit(p);
         const updated = { ...current, productSnapshot: p };
-        if (batchPctTarget === 'all' || batchPctTarget === 'costUsd') {
-          updated.costUsd = adjustText(updated.costUsd);
-        }
-        if (batchPctTarget === 'all' || batchPctTarget === 'retailUsd') {
-          updated.retailUsd = adjustText(updated.retailUsd);
-        }
-        if (batchPctTarget === 'all' || batchPctTarget === 'wholesaleUsd') {
-          updated.wholesaleUsd = adjustText(updated.wholesaleUsd);
-        }
+        updated.costUsd = adjustText(updated.costUsd);
+        updated.retailUsd = adjustText(updated.retailUsd);
+        updated.wholesaleUsd = adjustText(updated.wholesaleUsd);
         if (
           updated.costUsd !== current.costUsd ||
           updated.retailUsd !== current.retailUsd ||
@@ -732,11 +614,7 @@ export function AdminBulkPricesScreen({
 
     const firstInvalid = activePendingList.find((item) => item.computed.hasError);
     if (firstInvalid) {
-      const reason =
-        firstInvalid.computed.costError ??
-        firstInvalid.computed.retailError ??
-        firstInvalid.computed.wholesaleError ??
-        'Revisa los montos en USD.';
+      const reason = firstInvalid.computed.error ?? 'Revisa los montos.';
       setErrorMsg(
         `Corrige los errores antes de guardar. SKU «${firstInvalid.edit.productSnapshot.sku}»: ${reason}`,
       );
@@ -756,9 +634,7 @@ export function AdminBulkPricesScreen({
       const items = activePendingList.map(({ edit, computed }) => ({
         product_id: edit.productSnapshot.id,
         expected_pricing_version: edit.expectedPricingVersion,
-        cost_usd_cents: computed.costUsdCents,
-        retail_usd_cents: computed.retailUsdCents,
-        wholesale_usd_cents: computed.wholesaleUsdCents,
+        ...toPricePayload(computed.prices),
       }));
 
       const res = await saveAdminBulkProductPrices({
@@ -812,7 +688,7 @@ export function AdminBulkPricesScreen({
         <div>
           <h1 className="mj-page-title">Productos</h1>
           <p className="mj-page-subtitle">
-            Escribe los precios en dólares y el sistema calcula los bolivianos.
+            Escribe el precio unitario en dólares y se calculan los tres en bolivianos. Para un caso especial, escribe encima.
           </p>
         </div>
 
@@ -1114,22 +990,6 @@ export function AdminBulkPricesScreen({
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-            <select
-              className="mj-select"
-              style={{ width: 'auto', height: 34, fontSize: 12.5 }}
-              aria-label="Campo para precio fijo USD"
-              value={batchFixedTarget}
-              onChange={(e) =>
-                setBatchFixedTarget(
-                  e.target.value as 'retailUsd' | 'wholesaleUsd' | 'costUsd' | 'bothSale',
-                )
-              }
-            >
-              <option value="retailUsd">Precio público USD</option>
-              <option value="wholesaleUsd">Precio mayorista USD</option>
-              <option value="costUsd">Costo de compra USD</option>
-              <option value="bothSale">Público y Mayorista USD</option>
-            </select>
             <input
               type="text"
               inputMode="decimal"
@@ -1150,22 +1010,6 @@ export function AdminBulkPricesScreen({
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-            <select
-              className="mj-select"
-              style={{ width: 'auto', height: 34, fontSize: 12.5 }}
-              aria-label="Campo para ajuste porcentual USD"
-              value={batchPctTarget}
-              onChange={(e) =>
-                setBatchPctTarget(
-                  e.target.value as 'all' | 'retailUsd' | 'wholesaleUsd' | 'costUsd',
-                )
-              }
-            >
-              <option value="all">Todos los precios USD</option>
-              <option value="retailUsd">Precio público USD</option>
-              <option value="wholesaleUsd">Precio mayorista USD</option>
-              <option value="costUsd">Costo de compra USD</option>
-            </select>
             <input
               type="text"
               inputMode="decimal"
@@ -1221,7 +1065,7 @@ export function AdminBulkPricesScreen({
               <table
                 className="mj-table"
                 style={{
-                  minWidth: 1260,
+                  minWidth: 980,
                   borderCollapse: 'separate',
                   borderSpacing: 0,
                   fontSize: 12.5,
@@ -1255,54 +1099,20 @@ export function AdminBulkPricesScreen({
                     <th className="mj-bulk-optional" style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 105 }}>
                       Código de fábrica
                     </th>
-                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 210 }}>
+                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 150 }}>
                       Nombre del producto
                     </th>
                     <th className="mj-bulk-optional" style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 110 }}>
                       Categoría
                     </th>
-                    <th
-                      style={{
-                        position: 'sticky',
-                        top: 0,
-                        zIndex: 3,
-                        background: '#EAF6FC',
-                        minWidth: 125,
-                      }}
-                    >
-                      Costo de compra USD
+                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#EAF6FC', minWidth: 96 }}>
+                      Precio USD
                     </th>
-                    <th
-                      style={{
-                        position: 'sticky',
-                        top: 0,
-                        zIndex: 3,
-                        background: '#EAF6FC',
-                        minWidth: 125,
-                      }}
-                    >
-                      Precio público USD
-                    </th>
-                    <th
-                      style={{
-                        position: 'sticky',
-                        top: 0,
-                        zIndex: 3,
-                        background: '#EAF6FC',
-                        minWidth: 125,
-                      }}
-                    >
-                      Precio mayorista USD
-                    </th>
-                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 115 }}>
-                      Costo de compra Bs
-                    </th>
-                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 110 }}>
-                      Precio público Bs
-                    </th>
-                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 115 }}>
-                      Precio mayorista Bs
-                    </th>
+                    {BS_PRICE_COLUMNS.map(({ key, label }) => (
+                      <th key={key} style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 104 }}>
+                        {label}
+                      </th>
+                    ))}
                     <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 150 }}>
                       Estado de precios
                     </th>
@@ -1312,11 +1122,9 @@ export function AdminBulkPricesScreen({
                   {products.map((p, rowIdx) => {
                     const edit = pendingEdits[p.id];
                     const rowState = computeRowState(p, edit, rates, minWholesaleMarginCents);
-                    const costVal = edit ? edit.costUsd : usdCentsToInput(p.cost_usd_cents);
-                    const retailVal = edit ? edit.retailUsd : usdCentsToInput(p.retail_usd_cents);
-                    const wholesaleVal = edit
-                      ? edit.wholesaleUsd
-                      : usdCentsToInput(p.wholesale_usd_cents);
+                    const texts = edit ?? productPricing(p).texts;
+                    const unitError = edit ? rowState.prices.unitError : null;
+                    const unitModified = edit !== undefined && unitTextOf(texts) !== unitTextOf(productPricing(p).texts);
                     const thumbUrl = brokenThumbs[p.id] ? null : resolveImageUrl(p.image_urls?.[0]);
                     const isSelected = Boolean(selectedProducts[p.id]);
 
@@ -1368,115 +1176,40 @@ export function AdminBulkPricesScreen({
                         <td style={{ fontWeight: 700 }}>{p.name}</td>
                         <td className="mj-bulk-optional">{p.category || '—'}</td>
 
-                        {/* 7. Costo de compra USD (editable) */}
+                        {/* Precio unitario USD: calcula los tres importes en Bs */}
                         <td>
                           <input
                             type="text"
                             inputMode="decimal"
                             data-bulk-cell={`${rowIdx}:0`}
-                            aria-label={`Costo de compra USD ${p.sku}`}
-                            className={`mj-input ${rowState.costError ? 'has-error' : ''}`}
-                            style={{
-                              height: 32,
-                              padding: '4px 8px',
-                              fontSize: 12.5,
-                              fontVariantNumeric: 'tabular-nums',
-                              borderColor: rowState.costModified ? '#D97706' : undefined,
-                              background: rowState.costModified ? '#FEF3C7' : '#FFFFFF',
-                            }}
-                            placeholder="Pendiente"
-                            value={costVal}
-                            onChange={(e) => setCellValue(p, 'costUsd', e.target.value)}
+                            aria-label={`Precio unitario USD ${p.sku}`}
+                            className={`mj-input mj-grid-price ${unitError ? 'has-error' : unitModified ? 'is-modified' : ''}`}
+                            placeholder={hasMixedBases(texts) ? 'Varios' : 'Pendiente'}
+                            value={unitTextOf(texts)}
+                            onChange={(e) => setCellValue(p, 'unit', e.target.value)}
                             onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 0)}
                             onPaste={(e) => handleCellPaste(e, rowIdx, 0)}
                           />
                         </td>
 
-                        {/* 8. Precio público USD (editable) */}
-                        <td>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            data-bulk-cell={`${rowIdx}:1`}
-                            aria-label={`Precio público USD ${p.sku}`}
-                            className={`mj-input ${rowState.retailError ? 'has-error' : ''}`}
-                            style={{
-                              height: 32,
-                              padding: '4px 8px',
-                              fontSize: 12.5,
-                              fontVariantNumeric: 'tabular-nums',
-                              borderColor: rowState.retailModified ? '#D97706' : undefined,
-                              background: rowState.retailModified ? '#FEF3C7' : '#FFFFFF',
-                            }}
-                            placeholder="Pendiente"
-                            value={retailVal}
-                            onChange={(e) => setCellValue(p, 'retailUsd', e.target.value)}
-                            onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 1)}
-                            onPaste={(e) => handleCellPaste(e, rowIdx, 1)}
-                          />
-                        </td>
+                        {/* Importes en Bs: calculados, se pueden fijar a mano */}
+                        {BS_PRICE_COLUMNS.map(({ key, label }, i) => (
+                          <td key={key}>
+                            <BsPriceInput
+                              label={`${label} ${p.sku}`}
+                              data-bulk-cell={`${rowIdx}:${i + 1}`}
+                              className={`mj-input mj-grid-price ${edit && rowState.prices[key].error ? 'has-error' : rowState.modified[key] ? 'is-modified' : ''}`}
+                              placeholder="—"
+                              fixed={texts[`${key}Fixed`]}
+                              price={rowState.prices[key]}
+                              onFixedChange={(text) => setCellValue(p, `${key}Fixed`, text)}
+                              onKeyDown={(e) => handleCellKeyDown(e, rowIdx, i + 1)}
+                              onPaste={(e) => handleCellPaste(e, rowIdx, i + 1)}
+                            />
+                          </td>
+                        ))}
 
-                        {/* 9. Precio mayorista USD (editable) */}
-                        <td>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            data-bulk-cell={`${rowIdx}:2`}
-                            aria-label={`Precio mayorista USD ${p.sku}`}
-                            className={`mj-input ${rowState.wholesaleError ? 'has-error' : ''}`}
-                            style={{
-                              height: 32,
-                              padding: '4px 8px',
-                              fontSize: 12.5,
-                              fontVariantNumeric: 'tabular-nums',
-                              borderColor: rowState.wholesaleModified ? '#D97706' : undefined,
-                              background: rowState.wholesaleModified ? '#FEF3C7' : '#FFFFFF',
-                            }}
-                            placeholder="Pendiente"
-                            value={wholesaleVal}
-                            onChange={(e) => setCellValue(p, 'wholesaleUsd', e.target.value)}
-                            onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 2)}
-                            onPaste={(e) => handleCellPaste(e, rowIdx, 2)}
-                          />
-                        </td>
-
-                        {/* 10. Costo de compra Bs (solo lectura calculado) */}
-                        <td
-                          style={{
-                            fontVariantNumeric: 'tabular-nums',
-                            color: rowState.costBsCents === null ? 'var(--mj-ink-muted)' : 'var(--mj-ink)',
-                            fontWeight: 600,
-                          }}
-                        >
-                          {formatNullableCents(rowState.costBsCents, '—')}
-                        </td>
-
-                        {/* 11. Precio público Bs (solo lectura calculado) */}
-                        <td
-                          style={{
-                            fontVariantNumeric: 'tabular-nums',
-                            fontWeight: 800,
-                            color: rowState.retailBsCents === null ? 'var(--mj-ink-muted)' : 'var(--mj-ink)',
-                          }}
-                        >
-                          {formatNullableCents(rowState.retailBsCents, '—')}
-                        </td>
-
-                        {/* 12. Precio mayorista Bs (solo lectura calculado) */}
-                        <td
-                          style={{
-                            fontVariantNumeric: 'tabular-nums',
-                            fontWeight: 700,
-                            color:
-                              rowState.wholesaleBsCents === null
-                                ? 'var(--mj-ink-muted)'
-                                : 'var(--mj-primary, #007EBA)',
-                          }}
-                        >
-                          {formatNullableCents(rowState.wholesaleBsCents, '—')}
-                        </td>
-
-                        {/* 13. Estado de precios */}
+                        {/* Estado de precios */}
                         <td>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
                             <span className={priceStatusBadgeClass(rowState.effectiveStatus)}>
@@ -1494,7 +1227,7 @@ export function AdminBulkPricesScreen({
                                 style={{ fontSize: 11, lineHeight: 1.25 }}
                               >
                                 <WarningIcon />{' '}
-                                {rowState.costError ?? rowState.retailError ?? rowState.wholesaleError}
+                                {rowState.error}
                               </span>
                             )}
                           </div>
@@ -1548,14 +1281,14 @@ export function AdminBulkPricesScreen({
           className="mj-modal-lg"
         >
           <p style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--mj-ink-secondary)' }}>
-            Copia desde Excel columnas con <code>SKU | Costo USD | Público USD | Mayorista USD</code>{' '}
-            o directamente las 3 columnas de precios USD para las filas visibles en pantalla.
+            Copia desde Excel dos columnas, <code>SKU | Precio unitario USD</code>, o solo los precios en el orden de las
+            filas visibles en pantalla.
           </p>
           <textarea
             className="mj-textarea"
             rows={8}
             aria-label="Área para pegar datos desde Excel"
-            placeholder={'SKU\tCOSTO_COMPRA_USD\tPRECIO_PUBLICO_USD\tPRECIO_MAYORISTA_USD\n001A\t9.00\t9.00\t9.00'}
+            placeholder={'SKU\tPRECIO_UNITARIO_USD\n001A\t9.00'}
             value={pasteRawText}
             onChange={(e) => setPasteRawText(e.target.value)}
           />
@@ -1615,9 +1348,10 @@ export function AdminBulkPricesScreen({
                   <tr>
                     <th>SKU</th>
                     <th>Producto</th>
-                    <th>Costo USD → Bs</th>
-                    <th>Público USD → Bs</th>
-                    <th>Mayorista USD → Bs</th>
+                    <th>Precio USD</th>
+                    <th>Compra</th>
+                    <th>Mayorista</th>
+                    <th>Unidad</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1627,18 +1361,13 @@ export function AdminBulkPricesScreen({
                         <span className="mj-sku-pill">{edit.productSnapshot.sku}</span>
                       </td>
                       <td data-label="Producto">{edit.productSnapshot.name}</td>
-                      <td data-label="Costo">
-                        <span>{formatUsdCents(computed.costUsdCents)} →{' '}
-                        <strong>{formatNullableCents(computed.costBsCents, 'Pendiente')}</strong></span>
-                      </td>
-                      <td data-label="Público">
-                        <span>{formatUsdCents(computed.retailUsdCents)} →{' '}
-                        <strong>{formatNullableCents(computed.retailBsCents, 'Pendiente')}</strong></span>
-                      </td>
-                      <td data-label="Mayorista">
-                        <span>{formatUsdCents(computed.wholesaleUsdCents)} →{' '}
-                        <strong>{formatNullableCents(computed.wholesaleBsCents, 'Pendiente')}</strong></span>
-                      </td>
+                      <td data-label="Precio USD">{unitTextOf(edit) || (hasMixedBases(edit) ? 'Varios' : '—')}</td>
+                      {BS_PRICE_COLUMNS.map(({ key, label }) => (
+                        <td key={key} data-label={label}>
+                          <strong>{formatNullableCents(computed.prices[key].bsCents, 'Pendiente')}</strong>
+                          {computed.prices[key].source === 'fixed' && <small> (a mano)</small>}
+                        </td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>

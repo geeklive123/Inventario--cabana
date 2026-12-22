@@ -17,6 +17,7 @@ import { AdminBranchesScreen } from './screens/AdminBranchesScreen';
 import { AdminBulkPricesScreen } from './screens/AdminBulkPricesScreen';
 import { AdminExchangeRatesScreen } from './screens/AdminExchangeRatesScreen';
 import { AdminProductsScreen } from './screens/AdminProductsScreen';
+import { ProductLabelsScreen } from './screens/ProductLabelsScreen';
 import { AdminPrintScreen } from './screens/AdminPrintScreen';
 import { QrPaymentsScreen } from './screens/QrPaymentsScreen';
 import { AdminRegistersScreen } from './screens/AdminRegistersScreen';
@@ -56,6 +57,7 @@ const STRICT_ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
 const CATALOG_AND_ADMIN_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
   'admin-bulk-prices',
+  'admin-product-labels',
 ]);
 
 function readPendingSaleSafe(userId: number): boolean {
@@ -591,6 +593,8 @@ export function App() {
               canManageExchangeRates={user.role === 'admin'}
             />
           )}
+
+          {activeScreen === 'admin-product-labels' && <ProductLabelsScreen onNavigate={handleNavigate} />}
 
           {activeScreen === 'admin-print' && <AdminPrintScreen />}
 

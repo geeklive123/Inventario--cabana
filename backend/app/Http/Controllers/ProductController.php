@@ -3,6 +3,7 @@ namespace App\Http\Controllers;
 
 use App\Services\AuditLog;
 use App\Services\ExchangeRateService;
+use App\Services\ProductLabels;
 use App\Services\UsdPricingService;
 use App\Support\TextInput;
 use Illuminate\Http\Request;
@@ -137,11 +138,9 @@ class ProductController extends Controller {
         return response()->json($page);
     }
 
-    /** Categorías en uso, para el filtro del listado. */
-    public function categories() {
-        return response()->json(DB::table('products')->whereNotNull('category')->where('category','!=','')
-            ->groupBy('category')->orderBy('category')->selectRaw('category as name, COUNT(*) as products')->get()
-            ->map(fn($c)=>['name'=>$c->name,'products'=>(int)$c->products]));
+    /** Categorías (en uso o creadas a mano), para el filtro y los formularios. */
+    public function categories(ProductLabels $labels) {
+        return response()->json($labels->list('category'));
     }
 
     /** Stock de un producto en cada sucursal asignada a quien consulta. */
@@ -205,7 +204,7 @@ class ProductController extends Controller {
             'sell_unit'=>'required|boolean',
             'sell_dozen'=>'required|boolean',
             'sell_box'=>'required|boolean',
-            'units_per_box'=>'nullable|integer|min:2|max:100000',
+            'units_per_box'=>'nullable|integer|min:1|max:100000',
             'active'=>'required|boolean',
             'wholesale_min_units'=>'sometimes|integer|min:1|max:100000',
         ]);
@@ -231,9 +230,15 @@ class ProductController extends Controller {
             $retailUsd=$this->pricing->parseNullableUsdCents($request->input('retail_usd_cents'),'retail_usd_cents','El precio público USD',true);
             $wholesaleUsd=$this->pricing->parseNullableUsdCents($request->input('wholesale_usd_cents'),'wholesale_usd_cents','El precio mayorista USD',true);
 
+            // Un importe fijado a mano reemplaza al cálculo y se guarda sin base en USD.
+            $fixed=$this->pricing->parseFixedBsCents($request->all());
+            if ($fixed['cost'] !== null) $costUsd=null;
+            if ($fixed['retail'] !== null) $retailUsd=null;
+            if ($fixed['wholesale'] !== null) $wholesaleUsd=null;
+
             $rates=$ratesScaled ?? $this->exchangeRates->getScaledMap();
             $minMargin=$minWholesaleMarginCents ?? $this->exchangeRates->getMinWholesaleMarginCents();
-            $calculated=$this->pricing->calculateProductBsPrices($costUsd,$retailUsd,$wholesaleUsd,$rates,$minMargin);
+            $calculated=$this->pricing->calculateProductBsPrices($costUsd,$retailUsd,$wholesaleUsd,$rates,$minMargin,$fixed);
 
             if ($calculated['retail_cents'] !== null && $calculated['wholesale_cents'] !== null && $calculated['wholesale_cents'] > $calculated['retail_cents']) {
                 throw ValidationException::withMessages([

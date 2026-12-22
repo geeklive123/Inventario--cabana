@@ -119,3 +119,48 @@
 .mj-print-credential { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-color: #f59e0b; background: #fffbeb; }
 .mj-print-credential p { margin: 4px 0 8px; font-size: 13px; }
 .mj-print-credential code { display: block; font-size: 14px; word-break: break-all; user-select: all; }
+
+.mj-report-usd-note { margin: 0 0 12px; font-size: 13px; color: var(--mj-ink-muted); }
+.mj-report-subview { margin-bottom: 12px; }
+
+/* Hoja de varios productos: los títulos de precio en una sola línea. */
+table.mj-bulk-table thead th.is-num { white-space: nowrap; }
+table.mj-bulk-table .mj-bulk-stock-unlim-btn { white-space: nowrap; overflow-wrap: normal; }
+table.mj-bulk-table .mj-bulk-stock-unlim-btn { gap: 8px; }
+
+/* Categoría: lista de las existentes bajo el campo */
+.mj-combo { position: relative; }
+.mj-combo .mj-input { width: 100%; }
+.mj-combo-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; max-height: 220px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: #fff; border: 1px solid var(--cb-border); border-radius: 12px; box-shadow: 0 8px 24px rgba(16, 41, 64, 0.14); }
+.mj-combo-list li { display: flex; justify-content: space-between; gap: 10px; padding: 9px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
+.mj-combo-list li:hover, .mj-combo-list li.is-active { background: #eef4fa; }
+.mj-combo-list small { color: var(--mj-ink-muted); }
+
+/* Categorías y marcas */
+.mj-labels-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
+.mj-labels-grid > .mj-card { margin: 0; }
+.mj-labels-card .mj-card-title { display: flex; align-items: baseline; gap: 8px; margin: 0 0 12px; }
+.mj-labels-card .mj-card-title small { font-size: 13px; font-weight: 500; color: var(--mj-ink-muted); }
+.mj-labels-add { display: flex; gap: 8px; margin-bottom: 8px; }
+.mj-labels-add .mj-input { flex: 1; min-width: 0; }
+.mj-labels-list { margin: 0; padding: 0; list-style: none; }
+.mj-labels-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 8px 0; border-top: 1px solid var(--cb-border); }
+.mj-labels-list li:first-child { border-top: 0; }
+.mj-labels-list li > div { min-width: 0; }
+.mj-labels-list strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.mj-labels-list small { font-size: 12.5px; color: var(--mj-ink-muted); }
+.mj-labels-actions { display: flex; flex: none; gap: 4px; }
+
+/* Precio en Bs calculado que se puede fijar a mano */
+.mj-bs-price { position: relative; display: block; }
+.mj-bs-price > input { width: 100%; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mj-bs-price.is-fixed > input { padding-right: 32px; border-color: #d97706; background: #fffbeb; }
+.mj-bs-price > button { position: absolute; top: 50%; right: 4px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; transform: translateY(-50%); border: 0; border-radius: 6px; background: transparent; color: #92400e; cursor: pointer; }
+.mj-bs-price > button:hover { background: #fde68a; }
+.mj-price-help { display: block; margin: 8px 0 14px; }
+input.mj-grid-price { height: 32px; padding: 4px 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+input.mj-grid-price.is-modified { border-color: #d97706; background: #fef3c7; }
+.mj-bulk-prices-screen .mj-table th, .mj-bulk-prices-screen .mj-table td { padding-left: 8px; padding-right: 8px; }
+table.mj-bulk-table th, table.mj-bulk-table td { padding-left: 4px; padding-right: 4px; }
+table.mj-bulk-table .mj-bs-price.is-fixed > input { padding-left: 4px; padding-right: 26px; }
+table.mj-bulk-table .mj-bs-price > button { right: 1px; width: 24px; }

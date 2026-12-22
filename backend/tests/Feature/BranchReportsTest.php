@@ -66,6 +66,18 @@ class BranchReportsTest extends TestCase
         $this->getJson("$url/sales?from=2026-02-30&to=2026-03-01")->assertUnprocessable();
     }
 
+    public function test_stagnant_products_lists_only_those_without_sales_in_the_period(): void
+    {
+        $f=$this->fixtures(); $url="/api/branches/{$f['branch']}/reports/stagnant-products";
+        $this->actingAs($f['cashier'])->getJson("$url?from=2026-01-02&to=2026-01-02")->assertForbidden();
+        $this->actingAs($f['admin'])->getJson("$url?from=2026-01-02&to=2026-01-02")->assertOk()
+            ->assertJsonPath('summary.products',2)->assertJsonPath('details.total',2)
+            ->assertJsonMissing(['sku'=>'000A'])->assertJsonPath('details.data.0.units',null);
+        $this->getJson("$url?from=2026-02-01&to=2026-02-02")->assertOk()
+            ->assertJsonPath('summary.products',3)->assertJsonPath('summary.units',4)
+            ->assertJsonPath('details.data.0.sku','000A')->assertJsonPath('details.data.0.units',4);
+    }
+
     public function test_cash_events_are_period_based_paginated_and_keep_unknown_closures(): void
     {
         $f=$this->fixtures(); $url="/api/branches/{$f['branch']}/reports/cash?from=2026-01-02&to=2026-01-02";

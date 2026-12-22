@@ -114,9 +114,9 @@ describe('Fase UI-04 — Registro rápido tipo Excel (Tabla Simplificada, Fotos,
       expect(screen.getByText('Agregar varios productos')).toBeInTheDocument();
     });
 
-    // Inicia con 10 filas y vista simplificada (sin Costo ni Cód. fábrica visibles)
+    // Inicia con 10 filas y vista simplificada (sin código de fábrica visible)
     expect(screen.getAllByPlaceholderText('Ej: 589-210A')).toHaveLength(10);
-    expect(screen.queryByText('Costo Bs.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Código de fábrica')).not.toBeInTheDocument();
 
     // 2) Probar cambio a 20 y 50 filas y de regreso a 10
     fireEvent.click(screen.getByRole('button', { name: '20' }));
@@ -129,10 +129,10 @@ describe('Fase UI-04 — Registro rápido tipo Excel (Tabla Simplificada, Fotos,
     // 3) Pegar 4 filas desde Excel directamente en la celda SKU de la fila 1 (incluyendo SKU con cero inicial y un duplicado)
     const skuRow1 = screen.getByLabelText('Código SKU fila 1');
     const excelTsv = [
-      '589-210A\tSet Dinosaurio 240 pzs\tBloques\t55.00\t48.00',
-      '00489120\tAuto RC 4x4\tVehículos\t110.00\t95.00\t24',
-      '589-210A\tSet Espacial repetido\tBloques\t48.00\t42.00',
-      'CAT-EXISTE\tPelota repetida catálogo\tDeportes\t12.00\t10.00',
+      '589-210A\tSet Dinosaurio 240 pzs\tBloques\t4.00',
+      '00489120\tAuto RC 4x4\tVehículos\t8.50\t24',
+      '589-210A\tSet Espacial repetido\tBloques\t3.50',
+      'CAT-EXISTE\tPelota repetida catálogo\tDeportes\t1.00',
     ].join('\n');
 
     fireEvent.paste(skuRow1, {
@@ -150,16 +150,18 @@ describe('Fase UI-04 — Registro rápido tipo Excel (Tabla Simplificada, Fotos,
     // La fila 2 recibió stock controlado "24" desde Excel; la fila 1 conserva Stock Ilimitado por defecto
     expect(screen.getByLabelText('Cantidad de stock fila 2')).toHaveValue('24');
 
-    // 4) Activar interruptor "Mostrar Costo y Cód. fábrica" y completar costo en fila 1
-    fireEvent.click(screen.getByRole('switch', { name: /Mostrar costo y código de fábrica/i }));
-    expect(screen.getByText('Costo Bs.')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Costo fila 1'), { target: { value: '42.00' } });
+    // 4) Activar interruptor "Mostrar código de fábrica" y completar costo en fila 1
+    fireEvent.click(screen.getByRole('switch', { name: /Mostrar código de fábrica/i }));
+    expect(screen.getByText('Código de fábrica')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Compra Bs fila 1'), { target: { value: '42.00' } });
     fireEvent.change(screen.getByLabelText('Código de fábrica fila 1'), {
       target: { value: '24CBA-10' },
     });
 
     // 5) Activar presentación Caja en fila 2 y validar que exige Unidades por caja
     fireEvent.click(screen.getByRole('button', { name: 'Caja fila 2' }));
+    expect(screen.getByLabelText('Unidades por caja fila 2')).toHaveValue('1');
+    fireEvent.change(screen.getByLabelText('Unidades por caja fila 2'), { target: { value: '' } });
     expect(screen.getByText('Indica unidades por caja')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Unidades por caja fila 2'), {
       target: { value: '12' },
@@ -194,10 +196,12 @@ describe('Fase UI-04 — Registro rápido tipo Excel (Tabla Simplificada, Fotos,
       name: 'Set Dinosaurio 240 pzs',
       description: null,
       category: 'Bloques',
-      brand: null,
-      cost_cents: 4200,
-      retail_cents: 5500,
-      wholesale_cents: 4800,
+      brand: 'Genérico',
+      pricing_mode: 'usd',
+      cost_usd_cents: null,
+      cost_fixed_cents: 4200,
+      retail_usd_cents: 400,
+      wholesale_usd_cents: 400,
       image_urls: ['http://127.0.0.1:8086/media/products/foto-1.png'],
       sell_unit: true,
       sell_dozen: false,
@@ -212,10 +216,11 @@ describe('Fase UI-04 — Registro rápido tipo Excel (Tabla Simplificada, Fotos,
       name: 'Auto RC 4x4',
       description: null,
       category: 'Vehículos',
-      brand: null,
-      cost_cents: null,
-      retail_cents: 11000,
-      wholesale_cents: 9500,
+      brand: 'Genérico',
+      pricing_mode: 'usd',
+      cost_usd_cents: 850,
+      retail_usd_cents: 850,
+      wholesale_usd_cents: 850,
       image_urls: [],
       sell_unit: true,
       sell_dozen: false,

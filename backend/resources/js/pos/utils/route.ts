@@ -12,6 +12,7 @@ const PATHS: Partial<Record<AppScreen, string>> = {
   inventory: 'stock',
   'admin-exchange-rates': 'tipos-de-cambio',
   'admin-bulk-prices': 'precios-masivos',
+  'admin-product-labels': 'categorias-marcas',
   'admin-receipts': 'recepciones',
   'admin-stock-count': 'conteo',
   'admin-transfers': 'traslados',

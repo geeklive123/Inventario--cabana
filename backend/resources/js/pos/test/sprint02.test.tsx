@@ -302,13 +302,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
     fireEvent.change(within(createDialog).getByLabelText(/^Nombre/i), {
       target: { value: 'Dinosaurio Sonido Real' },
     });
-    fireEvent.change(within(createDialog).getByLabelText(/Precio público USD/i), {
-      target: { value: '9.00' },
-    });
-    fireEvent.change(within(createDialog).getByLabelText(/Precio mayorista USD/i), {
-      target: { value: '9.00' },
-    });
-    fireEvent.change(within(createDialog).getByLabelText(/Costo de compra USD/i), {
+    fireEvent.change(within(createDialog).getByLabelText(/Precio unitario USD/i), {
       target: { value: '9.00' },
     });
     fireEvent.change(within(createDialog).getByLabelText('Enlace de una foto'), {
@@ -328,7 +322,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       name: 'Dinosaurio Sonido Real',
       description: null,
       category: null,
-      brand: null,
+      brand: 'Genérico',
       pricing_mode: 'usd',
       cost_usd_cents: 900,
       retail_usd_cents: 900,
@@ -342,17 +336,15 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       active: true,
     });
 
-    // 2) Edición PUT del producto #50 vinculándolo a USD (dejando costo USD vacío -> null)
+    // 2) Edición PUT del producto #50 vinculándolo a USD con el precio unitario
     const editButtons = screen.getAllByRole('button', { name: /^Editar / });
     fireEvent.click(editButtons[0]);
 
     const editDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(editDialog).getByLabelText(/Precio público USD/i), {
-      target: { value: '5.00' },
-    });
-    fireEvent.change(within(editDialog).getByLabelText(/Precio mayorista USD/i), {
-      target: { value: '5.00' },
-    });
+    // Conserva sus precios en Bs hasta que se escribe el precio en dólares
+    expect(within(editDialog).getByLabelText('Compra Bs')).toHaveValue('22.50');
+    fireEvent.change(within(editDialog).getByLabelText(/Precio unitario USD/i), { target: { value: '5.00' } });
+    expect(within(editDialog).getByLabelText('Compra Bs')).toHaveValue('61.00');
     fireEvent.click(within(editDialog).getByRole('button', { name: 'Guardar cambios' }));
 
     await waitFor(() => {
@@ -368,7 +360,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
       brand: 'EducaBO',
       pricing_mode: 'usd',
       pricing_version: 1,
-      cost_usd_cents: null,
+      cost_usd_cents: 500,
       retail_usd_cents: 500,
       wholesale_usd_cents: 500,
       wholesale_min_units: 3,

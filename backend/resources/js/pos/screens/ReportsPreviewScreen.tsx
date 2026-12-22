@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  getAdminExchangeRates,
   getBranchCashReport,
   getBranchInventoryMovementsReport,
   getBranchProductsReport,
+  getBranchStagnantProducts,
   getBranchSalesReport,
   listAdminUsers,
   listAssignedBranches,
@@ -44,7 +46,9 @@ import type {
   SelectedWorkstation,
   StockMode,
 } from '../types/api';
-import { formatCentsToBolivianos, formatNullableCents, formatUnits } from '../utils/money';
+import { formatCentsToBolivianos, formatUnits } from '../utils/money';
+import { bsCentsToUsdCents, formatBsAsUsd } from '../utils/reportCurrency';
+import { StagnantProducts } from '../components/StagnantProducts';
 import { formatServerDate, formatServerDateTime } from '../utils/datetime';
 import { downloadXlsx, type SheetColumn } from '../utils/xlsx';
 import {
@@ -138,14 +142,14 @@ function formatStockSnapshot(mode: StockMode | null, units: number | null): stri
   return `${units} u.`;
 }
 
-function summarizeCashBucket(bucket: CashReportBucketSummary): {
+function summarizeCashBucket(bucket: CashReportBucketSummary, money: (cents: number) => string): {
   valueText: string;
   noteText: string;
   isPartialOrUnknown: boolean;
 } {
   if (bucket.count === 0) {
     return {
-      valueText: formatCentsToBolivianos(0),
+      valueText: money(0),
       noteText: 'Sin eventos en el período',
       isPartialOrUnknown: false,
     };
@@ -159,26 +163,26 @@ function summarizeCashBucket(bucket: CashReportBucketSummary): {
   }
   if (bucket.unknown_amount_count > 0) {
     return {
-      valueText: `${formatCentsToBolivianos(bucket.known_amount_cents)} (parcial)`,
+      valueText: `${money(bucket.known_amount_cents)} (parcial)`,
       noteText: `${plural(bucket.count, 'evento', 'eventos')} · ${bucket.unknown_amount_count} sin importe registrado`,
       isPartialOrUnknown: true,
     };
   }
   return {
-    valueText: formatCentsToBolivianos(bucket.known_amount_cents),
+    valueText: money(bucket.known_amount_cents),
     noteText: plural(bucket.count, 'evento', 'eventos'),
     isPartialOrUnknown: false,
   };
 }
 
-function summarizeClosingDifference(closing: CashReportClosingSummary): {
+function summarizeClosingDifference(closing: CashReportClosingSummary, money: (cents: number) => string): {
   valueText: string;
   noteText: string;
   color: string;
 } {
   if (closing.count === 0) {
     return {
-      valueText: formatCentsToBolivianos(0),
+      valueText: money(0),
       noteText: 'Sin cierres en el período',
       color: 'var(--mj-ink)',
     };
@@ -198,13 +202,13 @@ function summarizeClosingDifference(closing: CashReportClosingSummary): {
         : 'var(--mj-ink)';
   if (closing.unknown_difference_count > 0 || closing.unknown_expected_count > 0) {
     return {
-      valueText: `${formatCentsToBolivianos(closing.known_difference_cents)} (parcial)`,
+      valueText: `${money(closing.known_difference_cents)} (parcial)`,
       noteText: 'Algunos cierres antiguos no tienen todos los datos',
       color,
     };
   }
   return {
-    valueText: formatCentsToBolivianos(closing.known_difference_cents),
+    valueText: money(closing.known_difference_cents),
     noteText: plural(closing.count, 'cierre', 'cierres'),
     color,
   };
@@ -226,6 +230,33 @@ export function ReportsPreviewScreen({
   const [activeTab, setActiveTab] = useState<ReportTab>(
     isAdmin ? (showClosings ? 'cash' : 'sales') : 'inventory',
   );
+
+  // Ver los montos en dólares: conversión de solo lectura con el tipo de cambio público vigente.
+  const [currency, setCurrency] = useState<'BOB' | 'USD'>('BOB');
+  const [usdRate, setUsdRate] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const overview = await getAdminExchangeRates(1, 1);
+        if (alive) setUsdRate(overview.rates.retail.rate_decimal);
+      } catch {
+        // Sin tipo de cambio no se ofrece la vista en dólares.
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [isAdmin]);
+  const inUsd = currency === 'USD' && usdRate !== null;
+  const money = (cents: number) => (inUsd ? formatBsAsUsd(cents, usdRate) : formatCentsToBolivianos(cents));
+  const nullableMoney = (cents: number | null | undefined, empty: string) =>
+    cents === null || cents === undefined ? empty : money(cents);
+
+  // Dentro de «Productos vendidos»: los que más salen o los que no se mueven.
+  const [productsView, setProductsView] = useState<'top' | 'stagnant'>('top');
+  const stagnantView = activeTab === 'products' && productsView === 'stagnant';
 
   // Sucursales autorizadas y catálogos auxiliares de filtros
   const [loadingBranches, setLoadingBranches] = useState(true);
@@ -567,7 +598,21 @@ export function ReportsPreviewScreen({
         setReportError('No hay filas para exportar con estos filtros.');
         return;
       }
-      downloadXlsx(name(title), title, columns, rows);
+      const shown = inUsd
+        ? columns.map((column) =>
+            column.kind === 'money'
+              ? {
+                  ...column,
+                  title: column.title.replace(/ Bs$/, ' USD'),
+                  value: (row: T) => {
+                    const cents = column.value(row);
+                    return typeof cents === 'number' ? bsCentsToUsdCents(cents, usdRate) : cents;
+                  },
+                }
+              : column,
+          )
+        : columns;
+      downloadXlsx(name(inUsd ? `${title} USD` : title), title, shown, rows);
       if (last > EXPORT_MAX_PAGES) {
         setReportError(
           `El archivo tiene las primeras ${formatUnits(rows.length)} filas. Elige un período más corto para exportar el resto.`,
@@ -589,6 +634,19 @@ export function ReportsPreviewScreen({
             { title: 'Ventas', width: 10, kind: 'integer', value: (r) => r.sales_count },
             { title: 'Descuentos Bs', width: 14, kind: 'money', value: (r) => r.discount_cents ?? 0 },
             { title: 'Total Bs', width: 14, kind: 'money', value: (r) => r.total_cents },
+          ],
+        );
+      } else if (stagnantView) {
+        await save(
+          'Productos sin ventas',
+          async (p) => (await getBranchStagnantProducts(branchId, dateFrom, dateTo, p, 100)).details,
+          [
+            { title: 'SKU', width: 18, value: (r) => r.sku },
+            { title: 'Producto', width: 44, value: (r) => r.name },
+            { title: 'Categoría', width: 24, value: (r) => r.category },
+            { title: 'Stock', width: 11, kind: 'integer', value: (r) => r.units },
+            { title: 'Precio público Bs', width: 17, kind: 'money', value: (r) => r.retail_cents },
+            { title: 'Última venta', width: 18, value: (r) => (r.last_sale_at ? formatServerDateTime(r.last_sale_at) : 'Nunca') },
           ],
         );
       } else if (activeTab === 'products') {
@@ -738,6 +796,21 @@ export function ReportsPreviewScreen({
         </div>
 
         <div className="mj-page-actions">
+          {usdRate !== null && activeTab !== 'inventory' && activeTab !== 'inventory-movements' && (
+            <div className="mj-subtabs" role="group" aria-label="Moneda del reporte">
+              {(['BOB', 'USD'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className={`mj-subtab-btn ${currency === option ? 'is-active' : ''}`}
+                  aria-pressed={currency === option}
+                  onClick={() => setCurrency(option)}
+                >
+                  {option === 'BOB' ? 'Bs' : 'USD'}
+                </button>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
@@ -765,6 +838,11 @@ export function ReportsPreviewScreen({
       </div>
 
       <FeedbackBanner kind="error" message={reportError} onDismiss={() => setReportError(null)} />
+      {inUsd && activeTab !== 'inventory' && activeTab !== 'inventory-movements' && (
+        <p className="mj-report-usd-note" role="note">
+          Montos convertidos al tipo de cambio público de hoy: {Number(usdRate).toFixed(2)} Bs por dólar. Las ventas se cobraron en bolivianos.
+        </p>
+      )}
 
 
       {loadingBranches ? (
@@ -930,7 +1008,7 @@ export function ReportsPreviewScreen({
                 </>
               )}
 
-              {(activeTab === 'sales' || activeTab === 'products' || activeTab === 'cash') && isAdmin && (
+              {(activeTab === 'sales' || activeTab === 'products' || activeTab === 'cash') && isAdmin && !stagnantView && (
                 <>
                   <div className="mj-field" style={{ minWidth: 180 }}>
                     <label className="mj-label" htmlFor="rep-register-filter">
@@ -1171,7 +1249,7 @@ export function ReportsPreviewScreen({
                         <div>
                           <div className="mj-stat-label">Importe total vendido</div>
                           <div className="mj-stat-value" style={{ fontSize: 23 }}>
-                            {formatCentsToBolivianos(salesReport.summary.total_cents)}
+                            {money(salesReport.summary.total_cents)}
                           </div>
                           <div className="mj-stat-note">
                             Con los filtros elegidos
@@ -1187,7 +1265,7 @@ export function ReportsPreviewScreen({
                           <div>
                             <div className="mj-stat-label">Recaudado en efectivo</div>
                             <div className="mj-stat-value" style={{ fontSize: 23 }}>
-                              {formatCentsToBolivianos(salesReport.summary.cash_cents)}
+                              {money(salesReport.summary.cash_cents)}
                             </div>
                             <div className="mj-stat-note">
                               Incluye porción efectivo de pagos mixtos
@@ -1201,7 +1279,7 @@ export function ReportsPreviewScreen({
                           <div>
                             <div className="mj-stat-label">Recaudado por QR</div>
                             <div className="mj-stat-value" style={{ fontSize: 23 }}>
-                              {formatCentsToBolivianos(salesReport.summary.qr_cents)}
+                              {money(salesReport.summary.qr_cents)}
                             </div>
                             <div className="mj-stat-note">
                               Incluye saldo QR de pagos mixtos
@@ -1215,7 +1293,7 @@ export function ReportsPreviewScreen({
                           <div>
                             <div className="mj-stat-label">Descuentos 10% aplicados</div>
                             <div className="mj-stat-value" style={{ fontSize: 23 }}>
-                              {formatCentsToBolivianos(salesReport.summary.discount_cents)}
+                              {money(salesReport.summary.discount_cents)}
                             </div>
                             <div className="mj-stat-note">
                               Descuento individual registrado
@@ -1259,10 +1337,10 @@ export function ReportsPreviewScreen({
                                 <td data-label="Cajera">{row.cashier_name}</td>
                                 <td data-label="Ventas" className="is-num">{row.sales_count}</td>
                                 <td data-label="Descuentos" className="is-num">
-                                  {formatCentsToBolivianos(row.discount_cents ?? 0)}
+                                  {money(row.discount_cents ?? 0)}
                                 </td>
                                 <td data-label="Total vendido" className="is-num" style={{ fontWeight: 800 }}>
-                                  {formatCentsToBolivianos(row.total_cents)}
+                                  {money(row.total_cents)}
                                 </td>
                               </tr>
                             ))}
@@ -1276,7 +1354,27 @@ export function ReportsPreviewScreen({
                 )}
 
                 {/* 2) PRODUCTOS VENDIDOS POR SKU HISTÓRICO */}
-                {activeTab === 'products' && isAdmin && productsReport && (
+                {activeTab === 'products' && isAdmin && (
+                  <div className="mj-subtabs mj-report-subview" role="group" aria-label="Qué productos ver">
+                    {([['top', 'Más vendidos'], ['stagnant', 'Sin ventas']] as const).map(([view, label]) => (
+                      <button
+                        key={view}
+                        type="button"
+                        className={`mj-subtab-btn ${productsView === view ? 'is-active' : ''}`}
+                        aria-pressed={productsView === view}
+                        onClick={() => setProductsView(view)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {stagnantView && isAdmin && selectedBranchId !== null && !periodError && (
+                  <StagnantProducts branchId={selectedBranchId} from={dateFrom} to={dateTo} money={money} />
+                )}
+
+                {activeTab === 'products' && !stagnantView && isAdmin && productsReport && (
                   <div>
                     <div className="mj-stats-grid mj-report-stats">
                       <div className="mj-stat-card">
@@ -1298,7 +1396,7 @@ export function ReportsPreviewScreen({
                         <div>
                           <div className="mj-stat-label">Importe vendido</div>
                           <div className="mj-stat-value" style={{ fontSize: 23 }}>
-                            {formatCentsToBolivianos(productsReport.summary.total_cents)}
+                            {money(productsReport.summary.total_cents)}
                           </div>
                           <div className="mj-stat-note">
                             Con los precios del momento de la venta
@@ -1314,7 +1412,7 @@ export function ReportsPreviewScreen({
                           <div>
                             <div className="mj-stat-label">Descuentos por producto</div>
                             <div className="mj-stat-value" style={{ fontSize: 23 }}>
-                              {formatCentsToBolivianos(productsReport.summary.discount_cents)}
+                              {money(productsReport.summary.discount_cents)}
                             </div>
                             <div className="mj-stat-note">
                               Acumulado de líneas con −10%
@@ -1356,10 +1454,10 @@ export function ReportsPreviewScreen({
                                   {row.units} u.
                                 </td>
                                 <td data-label="Descuento" className="is-num">
-                                  {formatCentsToBolivianos(row.discount_cents ?? 0)}
+                                  {money(row.discount_cents ?? 0)}
                                 </td>
                                 <td data-label="Importe" className="is-num" style={{ fontWeight: 800 }}>
-                                  {formatCentsToBolivianos(row.total_cents)}
+                                  {money(row.total_cents)}
                                 </td>
                               </tr>
                             ))}
@@ -1392,7 +1490,7 @@ export function ReportsPreviewScreen({
                           ['closing', 'Efectivo contado en cierres', cashReport.summary.closing],
                         ] as const
                       ).map(([key, label, bucket]) => {
-                        const info = summarizeCashBucket(bucket);
+                        const info = summarizeCashBucket(bucket, money);
                         return (
                           <div key={key} className="mj-stat-card">
                             <div>
@@ -1407,7 +1505,7 @@ export function ReportsPreviewScreen({
                       })}
 
                       {(() => {
-                        const diffInfo = summarizeClosingDifference(cashReport.summary.closing);
+                        const diffInfo = summarizeClosingDifference(cashReport.summary.closing, money);
                         return (
                           <div className="mj-stat-card">
                             <div>
@@ -1475,7 +1573,7 @@ export function ReportsPreviewScreen({
                                   )}
                                 </td>
                                 <td data-label="Importe" style={{ fontWeight: 700 }}>
-                                  {formatNullableCents(ev.amount_cents, 'No disponible')}
+                                  {nullableMoney(ev.amount_cents, 'No disponible')}
                                 </td>
                                 <td
                                   data-label="Efectivo esperado"
@@ -1483,7 +1581,7 @@ export function ReportsPreviewScreen({
                                   style={{ fontWeight: 700 }}
                                 >
                                   {ev.event_type === 'closing'
-                                    ? formatNullableCents(ev.expected_cents, 'No disponible')
+                                    ? nullableMoney(ev.expected_cents, 'No disponible')
                                     : '—'}
                                 </td>
                                 <td
@@ -1502,7 +1600,7 @@ export function ReportsPreviewScreen({
                                   }}
                                 >
                                   {ev.event_type === 'closing'
-                                    ? formatNullableCents(ev.difference_cents, 'No disponible')
+                                    ? nullableMoney(ev.difference_cents, 'No disponible')
                                     : '—'}
                                 </td>
                                 <td

@@ -81,6 +81,7 @@ class UsdPricingService
      * Nunca asigna 0 cuando un precio USD está pendiente (null).
      *
      * @param  array{purchase:int,retail:int,wholesale:int}  $ratesScaled
+     * @param  array{cost?:?int,retail?:?int,wholesale?:?int}  $fixedBsCents  importes fijados a mano: mandan sobre el cálculo
      * @return array{cost_cents:?int,retail_cents:?int,wholesale_cents:?int}
      */
     public function calculateProductBsPrices(
@@ -89,25 +90,49 @@ class UsdPricingService
         ?int $wholesaleUsdCents,
         array $ratesScaled,
         int $minWholesaleMarginCents = 0,
+        array $fixedBsCents = [],
     ): array {
-        $costCents = $costUsdCents === null
+        $costCents = $fixedBsCents['cost'] ?? ($costUsdCents === null
             ? null
-            : $this->calculateCostBsCents($costUsdCents, (int) $ratesScaled['purchase']);
+            : $this->calculateCostBsCents($costUsdCents, (int) $ratesScaled['purchase']));
 
         return [
             'cost_cents' => $costCents,
-            'retail_cents' => $retailUsdCents === null
+            'retail_cents' => $fixedBsCents['retail'] ?? ($retailUsdCents === null
                 ? null
-                : $this->calculateSaleBsCents($retailUsdCents, (int) $ratesScaled['retail']),
-            'wholesale_cents' => $wholesaleUsdCents === null
+                : $this->calculateSaleBsCents($retailUsdCents, (int) $ratesScaled['retail'])),
+            'wholesale_cents' => $fixedBsCents['wholesale'] ?? ($wholesaleUsdCents === null
                 ? null
                 : $this->calculateWholesaleBsCents(
                     $wholesaleUsdCents,
                     (int) $ratesScaled['wholesale'],
                     $costCents,
                     $minWholesaleMarginCents,
-                ),
+                )),
         ];
+    }
+
+    /**
+     * Precios fijados a mano en Bs (`cost_fixed_cents`, `retail_fixed_cents`, `wholesale_fixed_cents`).
+     * Un precio fijado se guarda sin base en USD: por eso los cambios de tipo de cambio no lo recalculan.
+     *
+     * @return array{cost:?int,retail:?int,wholesale:?int}
+     */
+    public function parseFixedBsCents(array $input, string $fieldPrefix = ''): array
+    {
+        $max = (int) config('pos.max_price_cents', 10000000);
+        $fixed = [];
+        foreach (['cost' => 0, 'retail' => 1, 'wholesale' => 0] as $key => $min) {
+            $value = $input["{$key}_fixed_cents"] ?? null;
+            if ($value !== null && (!is_int($value) || $value < $min || $value > $max)) {
+                throw ValidationException::withMessages([
+                    "{$fieldPrefix}{$key}_fixed_cents" => 'El importe debe ser mayor a cero y no superar Bs ' . number_format($max / 100, 0, ',', '.') . '. Revisa el número.',
+                ]);
+            }
+            $fixed[$key] = $value;
+        }
+
+        return $fixed;
     }
 
     public function isUsdLinked(object|array $product): bool
@@ -136,16 +161,12 @@ class UsdPricingService
         $wholesaleBs = $row['wholesale_cents'] ?? null;
 
         if ($costUsd !== null || $retailUsd !== null || $wholesaleUsd !== null) {
-            if (
-                $costUsd !== null && (int) $costUsd > 0
-                && $retailUsd !== null && (int) $retailUsd > 0
-                && $wholesaleUsd !== null && (int) $wholesaleUsd > 0
+            // Cada precio vale si tiene base en USD o un importe fijado a mano en Bs.
+            return $costBs !== null && (int) $costBs > 0
                 && $retailBs !== null && (int) $retailBs > 0
                 && $wholesaleBs !== null && (int) $wholesaleBs > 0
-            ) {
-                return 'configured';
-            }
-            return 'incomplete';
+                ? 'configured'
+                : 'incomplete';
         }
 
         if ($costBs === null && $retailBs === null && $wholesaleBs === null) {

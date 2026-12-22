@@ -5,12 +5,16 @@ import {
   listAdminProducts,
   listAssignedBranches,
   uploadAdminProductImage,
+  listProductCategories,
+  getAdminExchangeRates,
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { FeedbackBanner } from './FeedbackBanner';
 import { AlertIcon, CheckCircleIcon, ImageIcon, PlusIcon } from './Icons';
-import type { AdminProductPayload, Branch, ConfigureStockPayload } from '../types/api';
-import { parseMoneyInput } from '../utils/money';
+import { DEFAULT_BRAND, type AdminProductPayload, type Branch, type ConfigureStockPayload } from '../types/api';
+import { DEFAULT_MIN_WHOLESALE_MARGIN_CENTS } from '../utils/usdPricing';
+import { FALLBACK_RATES, resolvePrices, toPricePayload, withUnitText, type RatesScaled } from '../utils/unitPricing';
+import { BsPriceInput } from './BsPriceInput';
 import { confirmDiscard, useDialog } from '../hooks/useDialog';
 import { setNavigationGuard } from '../utils/navigationGuard';
 
@@ -105,7 +109,7 @@ function checkPhotoFile(file: File): string | null {
 
 /** Fila de títulos copiada junto con los datos (SKU, Código, Nombre, Precio…). */
 const HEADER_CELL_PATTERN =
-  /^(sku|c[oó]d(igo|\.)?(\s*\/\s*sku)?|c[oó]digo de f[aá]brica|cod\.? f[aá]b(rica)?\.?|nombre( del juguete)?|producto|descripci[oó]n|categor[ií]a|costo( bs\.?)?|p\.? ?p[uú]blico|precio( al)? p[uú]blico|p\.? ?mayorista|precio mayorista|mayorista|stock( inicial)?|cantidad)\s*\*?$/i;
+  /^(sku|c[oó]d(igo|\.)?(\s*\/\s*sku)?|c[oó]digo de f[aá]brica|cod\.? f[aá]b(rica)?\.?|nombre( del juguete)?|producto|descripci[oó]n|categor[ií]a|costo( bs\.?)?|p\.? ?p[uú]blico|precio unitario( usd)?|precio( usd)?|precio( al)? p[uú]blico|p\.? ?mayorista|precio mayorista|mayorista|stock( inicial)?|cantidad)\s*\*?$/i;
 
 function isHeaderRow(cells: string[]): boolean {
   const filled = cells.map((c) => c.trim()).filter(Boolean);
@@ -126,6 +130,8 @@ interface BulkProductRow {
   factoryCode: string;
   name: string;
   category: string;
+  unitUsd: string;
+  /** Precios en Bs fijados a mano; vacío = calculado desde el precio unitario. */
   costBs: string;
   retailBs: string;
   wholesaleBs: string;
@@ -150,6 +156,7 @@ interface RowValidationResult {
   isValid: boolean;
   skuError: string | null;
   nameError: string | null;
+  unitError: string | null;
   costError: string | null;
   retailError: string | null;
   wholesaleError: string | null;
@@ -158,19 +165,6 @@ interface RowValidationResult {
   boxError: string | null;
   stockError: string | null;
 }
-
-const DEFAULT_CATEGORIES = [
-  'Bloques',
-  'Muñecas',
-  'Vehículos',
-  'Didáctico',
-  'Acción',
-  'Hogar',
-  'Bebés',
-  'Deportes',
-  'Impulso',
-  'Peluches',
-];
 
 let nextRowSeq = 1;
 function makeEmptyRow(defaultUnlimited: boolean): BulkProductRow {
@@ -181,13 +175,14 @@ function makeEmptyRow(defaultUnlimited: boolean): BulkProductRow {
     factoryCode: '',
     name: '',
     category: '',
+    unitUsd: '',
     costBs: '',
     retailBs: '',
     wholesaleBs: '',
     sellUnit: true,
     sellDozen: false,
     sellBox: false,
-    unitsPerBox: '',
+    unitsPerBox: '1',
     stockMode: defaultUnlimited ? 'unlimited' : 'controlled',
     stockQty: defaultUnlimited ? '' : '0',
     imageUrl: null,
@@ -210,6 +205,7 @@ function isRowTouched(row: BulkProductRow): boolean {
     row.factoryCode.trim() !== '' ||
     row.name.trim() !== '' ||
     row.category.trim() !== '' ||
+    row.unitUsd.trim() !== '' ||
     row.costBs.trim() !== '' ||
     row.retailBs.trim() !== '' ||
     row.wholesaleBs.trim() !== '' ||
@@ -218,6 +214,13 @@ function isRowTouched(row: BulkProductRow): boolean {
     row.sellDozen
   );
 }
+
+const BS_PRICE_COLUMNS = [
+  { field: 'costBs', key: 'cost', label: 'Compra Bs' },
+  { field: 'wholesaleBs', key: 'wholesale', label: 'Mayorista Bs' },
+  { field: 'retailBs', key: 'retail', label: 'Unidad Bs' },
+] as const;
+const BS_COLUMNS: string[] = BS_PRICE_COLUMNS.map((c) => c.field);
 
 function sanitizeMoneyCell(raw: string): string {
   // Se conserva el texto tal cual (sin "Bs."): parseMoneyInput explica el motivo si no es válido.
@@ -245,7 +248,19 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
   // null significa "Solo crear en catálogo (sin stock inicial)"
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
   const [existingSkuSet, setExistingSkuSet] = useState<Set<string>>(() => new Set());
-  const [knownCategories, setKnownCategories] = useState<string[]>(DEFAULT_CATEGORIES);
+  const [knownCategories, setKnownCategories] = useState<string[]>([]);
+
+  const [rates, setRates] = useState<RatesScaled>(FALLBACK_RATES);
+  const [minMarginCents, setMinMarginCents] = useState(DEFAULT_MIN_WHOLESALE_MARGIN_CENTS);
+  useEffect(() => {
+    // Solo para mostrar el cálculo: al guardar, el servidor usa los tipos de cambio vigentes.
+    getAdminExchangeRates(1, 1)
+      .then((res) => {
+        if (res.rates) setRates(res.rates);
+        if (res.min_wholesale_margin) setMinMarginCents(res.min_wholesale_margin.margin_cents);
+      })
+      .catch(() => {});
+  }, []);
 
   const [savingBatch, setSavingBatch] = useState(false);
   const [createdAnyInSession, setCreatedAnyInSession] = useState(false);
@@ -281,7 +296,8 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
 
       try {
         const skuKeys = new Set<string>();
-        const cats = new Set<string>(DEFAULT_CATEGORIES);
+        const managed = await listProductCategories().catch(() => []);
+        const cats = new Set<string>(Array.isArray(managed) ? managed.map((c) => c.name) : []);
         let currentPage = 1;
         let maxPages = 1;
         while (currentPage <= maxPages && currentPage <= 12) {
@@ -324,6 +340,21 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
     return map;
   }, [rows]);
 
+  const rowPrices = useCallback(
+    (row: BulkProductRow) =>
+      resolvePrices(
+        {
+          ...withUnitText(row.unitUsd),
+          costFixed: row.costBs,
+          wholesaleFixed: row.wholesaleBs,
+          retailFixed: row.retailBs,
+        },
+        rates,
+        minMarginCents,
+      ),
+    [rates, minMarginCents],
+  );
+
   const validationsByRowId = useMemo(() => {
     const result = new Map<string, RowValidationResult>();
 
@@ -334,6 +365,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
           isValid: false,
           skuError: null,
           nameError: null,
+          unitError: null,
           costError: null,
           retailError: null,
           wholesaleError: null,
@@ -352,6 +384,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
           isValid: false,
           skuError: null,
           nameError: null,
+          unitError: null,
           costError: null,
           retailError: null,
           wholesaleError: null,
@@ -387,43 +420,20 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
         nameError = 'Máximo 255 caracteres';
       }
 
-      let costError: string | null = null;
-      if (row.costBs.trim() !== '') {
-        costError = parseMoneyInput(row.costBs).error;
-      }
-
-      let retailError: string | null = null;
-      const retailParsed = parseMoneyInput(row.retailBs);
-      const retailCents = retailParsed.cents;
-      if (retailParsed.error) {
-        retailError = retailParsed.error;
-      } else if (retailCents === null) {
-        retailError = 'Escribe el precio al público';
-      } else if (retailCents === 0) {
-        retailError = 'Debe ser mayor a 0';
-      }
-
-      let wholesaleError: string | null = null;
-      const wholesaleParsed = parseMoneyInput(row.wholesaleBs);
-      const wholesaleCents = wholesaleParsed.cents;
-      if (wholesaleParsed.error) {
-        wholesaleError = wholesaleParsed.error;
-      } else if (wholesaleCents === null) {
-        wholesaleError = 'Escribe el precio mayorista';
-      } else if (retailCents !== null && wholesaleCents > retailCents) {
-        wholesaleError = 'No puede ser mayor al precio al público';
-      }
-
-      let wholesaleWarning: string | null = null;
-      const costCentsForCheck = costError === null ? parseMoneyInput(row.costBs).cents : null;
-      if (
+      const prices = rowPrices(row);
+      const needsUnit = row.retailBs.trim() === '' || row.wholesaleBs.trim() === '';
+      const unitError =
+        prices.unitError ?? (needsUnit && row.unitUsd.trim() === '' ? 'Escribe el precio unitario' : null);
+      const costError = prices.cost.error;
+      const retailError = prices.retail.error;
+      const wholesaleError = prices.wholesale.error;
+      const wholesaleWarning =
         wholesaleError === null &&
-        costCentsForCheck !== null &&
-        wholesaleCents !== null &&
-        costCentsForCheck > wholesaleCents
-      ) {
-        wholesaleWarning = 'Queda por debajo del costo';
-      }
+        prices.cost.bsCents !== null &&
+        prices.wholesale.bsCents !== null &&
+        prices.cost.bsCents > prices.wholesale.bsCents
+          ? 'Queda por debajo del costo'
+          : null;
 
       let sellByError: string | null = null;
       if (!row.sellUnit && !row.sellDozen && !row.sellBox) {
@@ -464,6 +474,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
         !row.uploadingPhoto &&
         skuError === null &&
         nameError === null &&
+        unitError === null &&
         costError === null &&
         retailError === null &&
         wholesaleError === null &&
@@ -476,6 +487,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
         isValid,
         skuError,
         nameError,
+        unitError,
         costError,
         retailError,
         wholesaleError,
@@ -487,7 +499,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
     });
 
     return result;
-  }, [existingSkuSet, firstRowNumberBySku, rows, selectedBranchId]);
+  }, [existingSkuSet, firstRowNumberBySku, rows, selectedBranchId, rowPrices]);
 
   const counts = useMemo(() => {
     let ready = 0;
@@ -676,7 +688,16 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
       if (grid.length === 0) return;
 
       // Si copiaron también la fila de títulos, se omite para no crear un producto "SKU / Nombre".
-      if (isHeaderRow(grid[0])) {
+      const headerRow = isHeaderRow(grid[0]) ? grid[0] : null;
+      // Formato anterior, con precios en Bs: leerlos como dólares multiplicaría los precios.
+      if (headerRow?.some((cell) => /p[uú]blico|mayorista|costo/i.test(cell))) {
+        setBannerInfo(null);
+        setBannerError(
+          'Ese Excel trae precios en Bs (público, mayorista o costo). Ahora va una sola columna: el precio unitario en dólares. No se pegó nada.',
+        );
+        return;
+      }
+      if (headerRow) {
         grid = grid.slice(1);
         setBannerInfo('Se omitió la fila de títulos que venía en lo pegado.');
         if (grid.length === 0) return;
@@ -684,19 +705,24 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
         setBannerInfo(null);
       }
 
-      // Detectar si pegaron la hoja extendida de 7+ columnas (SKU, Cód.Fáb, Nombre, Categoría, Costo, Público, Mayorista)
-      const maxCols = Math.max(...grid.map((r) => r.length));
+      // Si los títulos traen «código de fábrica», esa columna viene en lo pegado.
       const autoEnableAdvanced =
-        (!startColKey || startColKey === 'sku') && !showAdvanced && maxCols >= 7;
+        (!startColKey || startColKey === 'sku') &&
+        !showAdvanced &&
+        Boolean(headerRow?.some((cell) => /f[aá]b/i.test(cell)));
 
       if (autoEnableAdvanced) {
         setShowAdvanced(true);
       }
 
       const effectiveAdvanced = showAdvanced || autoEnableAdvanced;
-      const orderedCols = effectiveAdvanced
-        ? ['sku', 'factoryCode', 'name', 'category', 'costBs', 'retailBs', 'wholesaleBs', 'stock']
-        : ['sku', 'name', 'category', 'retailBs', 'wholesaleBs', 'stock'];
+      // Los precios en Bs se calculan: solo se pegan si se empieza en una de sus celdas.
+      const orderedCols =
+        startColKey && BS_COLUMNS.includes(startColKey)
+          ? BS_COLUMNS
+          : effectiveAdvanced
+            ? ['sku', 'factoryCode', 'name', 'category', 'unitUsd', 'stock']
+            : ['sku', 'name', 'category', 'unitUsd', 'stock'];
 
       const startColIdx =
         startColKey && orderedCols.includes(startColKey) ? orderedCols.indexOf(startColKey) : 0;
@@ -729,6 +755,8 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
               patched.name = trimmed;
             } else if (colName === 'category') {
               patched.category = trimmed;
+            } else if (colName === 'unitUsd') {
+              patched.unitUsd = trimmed.replace(/^(usd|us\$|\$)\s*/i, '');
             } else if (colName === 'costBs') {
               patched.costBs = sanitizeMoneyCell(rawCell);
             } else if (colName === 'retailBs') {
@@ -854,11 +882,6 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
         let productId = row.savedProductId;
 
         if (productId === null) {
-          const retailCents = parseMoneyInput(row.retailBs).cents;
-          const wholesaleCents = parseMoneyInput(row.wholesaleBs).cents;
-          if (retailCents === null || wholesaleCents === null) continue;
-
-          const costCents = row.costBs.trim() !== '' ? parseMoneyInput(row.costBs).cents : null;
           const unitsPerBox =
             row.sellBox && /^\d+$/.test(row.unitsPerBox.trim())
               ? Number.parseInt(row.unitsPerBox.trim(), 10)
@@ -870,10 +893,9 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
             name: row.name.trim(),
             description: null,
             category: row.category.trim() ? row.category.trim() : null,
-            brand: null,
-            cost_cents: costCents,
-            retail_cents: retailCents,
-            wholesale_cents: wholesaleCents,
+            brand: DEFAULT_BRAND,
+            pricing_mode: 'usd',
+            ...toPricePayload(rowPrices(row)),
             image_urls: row.imageUrl ? [row.imageUrl] : [],
             sell_unit: row.sellUnit,
             sell_dozen: row.sellDozen,
@@ -1176,7 +1198,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
             <span className={`mj-bulk-switch-track ${showAdvanced ? 'is-on-blue' : ''}`}>
               <span className="mj-bulk-switch-thumb" />
             </span>
-            <span>Mostrar costo y código de fábrica</span>
+            <span>Mostrar código de fábrica</span>
           </button>
         </div>
 
@@ -1226,29 +1248,32 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
           <table className="mj-bulk-table">
             {showAdvanced ? (
               <colgroup>
-                <col style={{ width: '28px' }} />
-                <col style={{ width: '52px' }} />
-                <col style={{ width: '126px' }} />
+                <col style={{ width: '26px' }} />
+                <col style={{ width: '46px' }} />
+                <col style={{ width: '100px' }} />
                 <col style={{ width: '86px' }} />
-                <col style={{ width: '216px' }} />
-                <col style={{ width: '94px' }} />
-                <col style={{ width: '72px' }} />
-                <col style={{ width: '78px' }} />
-                <col style={{ width: '78px' }} />
-                <col style={{ width: '198px' }} />
-                <col style={{ width: '150px' }} />
+                <col style={{ width: '130px' }} />
+                <col style={{ width: '74px' }} />
+                <col style={{ width: '80px' }} />
+                <col style={{ width: '84px' }} />
+                <col style={{ width: '88px' }} />
+                <col style={{ width: '84px' }} />
+                <col style={{ width: '178px' }} />
+                <col style={{ width: '156px' }} />
               </colgroup>
             ) : (
               <colgroup>
-                <col style={{ width: '28px' }} />
-                <col style={{ width: '54px' }} />
-                <col style={{ width: '132px' }} />
-                <col style={{ width: '234px' }} />
-                <col style={{ width: '104px' }} />
-                <col style={{ width: '84px' }} />
-                <col style={{ width: '84px' }} />
-                <col style={{ width: '200px' }} />
-                <col style={{ width: '152px' }} />
+                <col style={{ width: '26px' }} />
+                <col style={{ width: '44px' }} />
+                <col style={{ width: '96px' }} />
+                <col style={{ width: '116px' }} />
+                <col style={{ width: '70px' }} />
+                <col style={{ width: '78px' }} />
+                <col style={{ width: '80px' }} />
+                <col style={{ width: '86px' }} />
+                <col style={{ width: '80px' }} />
+                <col style={{ width: '176px' }} />
+                <col style={{ width: '158px' }} />
               </colgroup>
             )}
 
@@ -1256,13 +1281,14 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
               <tr>
                 <th className="is-center">#</th>
                 <th className="is-center">Foto</th>
-                <th className="mj-bulk-sticky-col">Código / SKU *</th>
+                <th className="mj-bulk-sticky-col">SKU *</th>
                 {showAdvanced && <th>Código de fábrica</th>}
-                <th>Nombre del juguete *</th>
+                <th>Nombre *</th>
                 <th>Categoría</th>
-                {showAdvanced && <th className="is-num">Costo Bs.</th>}
-                <th className="is-num">Precio público *</th>
-                <th className="is-num">Precio mayorista *</th>
+                <th className="is-num" title="Precio unitario en dólares">Precio USD *</th>
+                <th className="is-num">Compra Bs</th>
+                <th className="is-num">Mayorista Bs</th>
+                <th className="is-num">Unidad Bs</th>
                 <th>Se vende por</th>
                 <th>Stock inicial</th>
               </tr>
@@ -1273,6 +1299,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                 // Los errores se muestran recién al salir de la fila (o al pegarla / intentar guardar).
                 const v = row.revealed ? validationsByRowId.get(row.rowId) : undefined;
                 const isSaved = row.saveState === 'saved';
+                const prices = rowPrices(row);
                 const isProductLocked =
                   isSaved || row.saveState === 'product_created_stock_pending' || savingBatch;
                 const hasRowError =
@@ -1464,79 +1491,53 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
                       />
                     </td>
 
-                    {/* COSTO BS. (OPCIONAL) */}
-                    {showAdvanced && (
-                      <td>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          data-bulk-row={rowIndex}
-                          data-bulk-col="costBs"
-                          aria-label={`Costo fila ${rowIndex + 1}`}
-                          className={`mj-bulk-input is-money ${v?.costError ? 'has-error' : ''}`}
-                          placeholder="0.00"
-                          value={row.costBs}
-                          onChange={(e) =>
-                            updateRow(row.rowId, (prev) => ({ ...prev, costBs: e.target.value }))
-                          }
-                          onPaste={(e) => handleCellPaste(e, rowIndex, 'costBs')}
-                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'costBs')}
-                          disabled={isProductLocked}
-                        />
-                        {v?.costError && <div className="mj-bulk-human-err">{v.costError}</div>}
-                      </td>
-                    )}
-
-                    {/* PRECIO PÚBLICO * */}
+                    {/* PRECIO UNITARIO EN USD: de aquí salen los precios en Bs */}
                     <td>
                       <input
                         type="text"
                         inputMode="decimal"
                         data-bulk-row={rowIndex}
-                        data-bulk-col="retailBs"
-                        aria-label={`Precio público fila ${rowIndex + 1}`}
-                        className={`mj-bulk-input is-money ${v?.retailError ? 'has-error' : ''}`}
+                        data-bulk-col="unitUsd"
+                        aria-label={`Precio unitario USD fila ${rowIndex + 1}`}
+                        className={`mj-bulk-input is-money ${v?.unitError ? 'has-error' : ''}`}
                         placeholder="0.00"
-                        value={row.retailBs}
+                        value={row.unitUsd}
                         onChange={(e) =>
-                          updateRow(row.rowId, (prev) => ({ ...prev, retailBs: e.target.value }))
+                          updateRow(row.rowId, (prev) => ({ ...prev, unitUsd: e.target.value }))
                         }
-                        onPaste={(e) => handleCellPaste(e, rowIndex, 'retailBs')}
-                        onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'retailBs')}
+                        onPaste={(e) => handleCellPaste(e, rowIndex, 'unitUsd')}
+                        onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'unitUsd')}
                         disabled={isProductLocked}
                       />
-                      {v?.retailError && <div className="mj-bulk-human-err">{v.retailError}</div>}
+                      {v?.unitError && <div className="mj-bulk-human-err">{v.unitError}</div>}
                     </td>
 
-                    {/* PRECIO MAYORISTA * */}
-                    <td>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        data-bulk-row={rowIndex}
-                        data-bulk-col="wholesaleBs"
-                        aria-label={`Precio mayorista fila ${rowIndex + 1}`}
-                        className={`mj-bulk-input is-money ${
-                          v?.wholesaleError ? 'has-error' : v?.wholesaleWarning ? 'has-warn' : ''
-                        }`}
-                        placeholder="0.00"
-                        value={row.wholesaleBs}
-                        onChange={(e) =>
-                          updateRow(row.rowId, (prev) => ({
-                            ...prev,
-                            wholesaleBs: e.target.value,
-                          }))
-                        }
-                        onPaste={(e) => handleCellPaste(e, rowIndex, 'wholesaleBs')}
-                        onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'wholesaleBs')}
-                        disabled={isProductLocked}
-                      />
-                      {v?.wholesaleError ? (
-                        <div className="mj-bulk-human-err">{v.wholesaleError}</div>
-                      ) : v?.wholesaleWarning ? (
-                        <div className="mj-bulk-human-warn">{v.wholesaleWarning}</div>
-                      ) : null}
-                    </td>
+                    {/* PRECIOS EN BS: calculados, se pueden fijar a mano */}
+                    {BS_PRICE_COLUMNS.map(({ field, key, label }) => {
+                      const error = v?.[`${key}Error`];
+                      const warning = key === 'wholesale' ? v?.wholesaleWarning : null;
+                      return (
+                        <td key={field}>
+                          <BsPriceInput
+                            label={`${label} fila ${rowIndex + 1}`}
+                            data-bulk-row={rowIndex}
+                            data-bulk-col={field}
+                            className={`mj-bulk-input is-money ${error ? 'has-error' : warning ? 'has-warn' : ''}`}
+                            fixed={row[field]}
+                            price={prices[key]}
+                            onFixedChange={(text) => updateRow(row.rowId, (prev) => ({ ...prev, [field]: text }))}
+                            onPaste={(e) => handleCellPaste(e, rowIndex, field)}
+                            onKeyDown={(e) => handleCellKeyDown(e, rowIndex, field)}
+                            disabled={isProductLocked}
+                          />
+                          {error ? (
+                            <div className="mj-bulk-human-err">{error}</div>
+                          ) : warning ? (
+                            <div className="mj-bulk-human-warn">{warning}</div>
+                          ) : null}
+                        </td>
+                      );
+                    })}
 
                     {/* SE VENDE POR (PALABRAS CLARAS + UNID. POR CAJA SOLO SI MARCA CAJA) */}
                     <td>
@@ -1762,11 +1763,11 @@ function BulkPasteModal({ showAdvanced, value, onChange, onCancel, onConfirm }: 
           <strong>Orden de columnas</strong>
           <div style={{ marginTop: 4 }}>
             {showAdvanced
-              ? 'Código · Código de fábrica · Nombre · Categoría · Costo · Precio público · Precio mayorista · Stock'
-              : 'Código · Nombre · Categoría · Precio público · Precio mayorista · Stock'}
+              ? 'Código · Código de fábrica · Nombre · Categoría · Precio unitario USD · Stock'
+              : 'Código · Nombre · Categoría · Precio unitario USD · Stock'}
           </div>
           <div className="mj-field-hint" style={{ marginTop: 4 }}>
-            Si copias también la fila de títulos, se omite sola.
+            El precio va en dólares: compra, mayorista y unidad se calculan solos. Si copias la fila de títulos, se omite.
           </div>
         </div>
 
@@ -1775,7 +1776,7 @@ function BulkPasteModal({ showAdvanced, value, onChange, onCancel, onConfirm }: 
           rows={7}
           aria-label="Filas copiadas desde Excel"
           placeholder={
-            'Ejemplo:\n589-210A\tSet de bloques Dinosaurio\tBloques\t55,00\t48,00\n00489120\tAuto a control remoto 4x4\tVehículos\t110,00\t95,00\t24'
+            'Ejemplo:\n589-210A\tSet de bloques Dinosaurio\tBloques\t4,00\n00489120\tAuto a control remoto 4x4\tVehículos\t8,50\t24'
           }
           value={value}
           onChange={(e) => onChange(e.target.value)}

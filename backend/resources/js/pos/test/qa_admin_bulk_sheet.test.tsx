@@ -53,10 +53,10 @@ describe('QA — hoja de varios productos', () => {
     paste(
       screen.getByLabelText('Código SKU fila 1'),
       [
-        'SKU\tNombre\tCategoría\tPrecio público\tPrecio mayorista\tStock',
-        'QA-1\tPelota\tDeportes\t10,50\t9\t-5',
-        'QA-2\tMuñeca\tMuñecas\t20\t18\tabc',
-        'QA-3\tAuto\tVehículos\t1.234\t10\t5 u',
+        'SKU\tNombre\tCategoría\tPrecio unitario USD\tStock',
+        'QA-1\tPelota\tDeportes\t10,50\t-5',
+        'QA-2\tMuñeca\tMuñecas\t20\tabc',
+        'QA-3\tAuto\tVehículos\t1.234\t5 u',
       ].join('\n'),
     );
 
@@ -66,7 +66,7 @@ describe('QA — hoja de varios productos', () => {
     expect(screen.getAllByText('Usa solo números enteros, por ejemplo 24')).toHaveLength(2);
     // Motivo real del precio, no un genérico "Precio requerido".
     expect(
-      screen.getByText('Escribe el monto sin separador de miles, por ejemplo 1234 o 1234,50.'),
+      screen.getByText('Usa un monto válido en USD con hasta 2 decimales (por ejemplo 9.00).'),
     ).toBeInTheDocument();
     expect(screen.queryByText('Precio requerido')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Guardar productos/i })).toBeDisabled();
@@ -80,15 +80,24 @@ describe('QA — hoja de varios productos', () => {
     expect(screen.queryByText('Escribe el nombre del juguete')).not.toBeInTheDocument();
     fireEvent.blur(sku, { relatedTarget: screen.getByLabelText('Código SKU fila 2') });
     expect(screen.getByText('Escribe el nombre del juguete')).toBeInTheDocument();
-    expect(screen.getByText('Escribe el precio al público')).toBeInTheDocument();
+    expect(screen.getByText('Escribe el precio unitario')).toBeInTheDocument();
   });
 
-  it('bloquea mayorista mayor al público y precio público 0', async () => {
+  it('no pega un Excel del formato anterior, con precios en Bs', () => {
     stubApi();
     render(<BulkProductSheet onBackToCatalog={() => {}} />);
-    paste(screen.getByLabelText('Código SKU fila 1'), 'QA-5\tTren\tJuguetes\t0\t0\nQA-6\tTren 2\tJuguetes\t10\t12');
-    expect(screen.getByText('Debe ser mayor a 0')).toBeInTheDocument();
-    expect(screen.getByText('No puede ser mayor al precio al público')).toBeInTheDocument();
+    paste(screen.getByLabelText('Código SKU fila 1'), 'SKU\tNombre\tCategoría\tPrecio público\tPrecio mayorista\nQA-1\tPelota\tDeportes\t55\t48');
+    expect(screen.getByText(/Ese Excel trae precios en Bs/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Código SKU fila 1')).toHaveValue('');
+  });
+
+  it('bloquea un mayorista fijado por encima del de unidad y precio unitario 0', async () => {
+    stubApi();
+    render(<BulkProductSheet onBackToCatalog={() => {}} />);
+    paste(screen.getByLabelText('Código SKU fila 1'), 'QA-5\tTren\tJuguetes\t0\nQA-6\tTren 2\tJuguetes\t10');
+    fireEvent.change(screen.getByLabelText('Mayorista Bs fila 2'), { target: { value: '150' } });
+    expect(screen.getByText(/Debe ser mayor a USD 0\.00/)).toBeInTheDocument();
+    expect(screen.getByText('El precio mayorista no puede ser mayor que el de unidad.')).toBeInTheDocument();
   });
 
   it('pide confirmar antes de volver con filas sin guardar y registra el aviso de navegación', async () => {

@@ -357,18 +357,15 @@ describe('Edición masiva de precios — Grilla tipo Excel, pegado, paginación 
 
     expect(await screen.findByText('Bloques Dinosaurio')).toBeInTheDocument();
 
-    // 1) Pegado directo desde Excel en la fila de 001A (9.00 \t 9.00 \t 9.00 -> Bs 109.80, Bs 123.00, Bs 112.00)
-    const costInput001 = screen.getByLabelText('Costo de compra USD 001A');
-    fireEvent.paste(costInput001, {
-      clipboardData: {
-        getData: (t: string) => (t === 'text/plain' ? '9.00\t9.00\t9.00' : ''),
-      },
+    // 1) Pegar SKU + precio unitario (9.00 -> compra 109.80, mayorista 112, unidad 123) y fijar a mano el de unidad
+    fireEvent.paste(screen.getByLabelText('Precio unitario USD 001A'), {
+      clipboardData: { getData: (t: string) => (t === 'text/plain' ? '001A\t9.00' : '') },
     });
-
-    expect(screen.getByLabelText('Precio público USD 001A')).toHaveValue('9.00');
-    expect(screen.getByLabelText('Precio mayorista USD 001A')).toHaveValue('9.00');
-    expect(screen.getByText('Bs. 123.00')).toBeInTheDocument();
-    expect(screen.getByText('Bs. 112.00')).toBeInTheDocument();
+    expect(screen.getByLabelText('Precio unitario USD 001A')).toHaveValue('9.00');
+    expect(screen.getByLabelText('Compra Bs 001A')).toHaveValue('109.80');
+    expect(screen.getByLabelText('Mayorista Bs 001A')).toHaveValue('112.00');
+    expect(screen.getByLabelText('Unidad Bs 001A')).toHaveValue('123.00');
+    fireEvent.change(screen.getByLabelText('Unidad Bs 001A'), { target: { value: '130' } });
 
     // 2) Seleccionar 002B y aplicar +10% sobre todos sus precios USD (10.00 -> 11.00)
     fireEvent.click(screen.getByLabelText('Seleccionar 002B'));
@@ -376,7 +373,7 @@ describe('Edición masiva de precios — Grilla tipo Excel, pegado, paginación 
       target: { value: '10' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Aplicar %' }));
-    expect(screen.getByLabelText('Precio público USD 002B')).toHaveValue('11.00');
+    expect(screen.getByLabelText('Precio unitario USD 002B')).toHaveValue('11.00');
 
     // 3) Cambiar a página 2 y volver a página 1: los 2 cambios pendientes se conservan en memoria
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
@@ -385,7 +382,7 @@ describe('Edición masiva de precios — Grilla tipo Excel, pegado, paginación 
 
     fireEvent.click(screen.getByRole('button', { name: 'Anterior' }));
     expect(await screen.findByText('Bloques Dinosaurio')).toBeInTheDocument();
-    expect(screen.getByLabelText('Precio público USD 001A')).toHaveValue('9.00');
+    expect(screen.getByLabelText('Precio unitario USD 001A')).toHaveValue('9.00');
 
     // 4) Abrir vista previa y confirmar guardado masivo
     fireEvent.click(screen.getByRole('button', { name: /Vista previa y guardar \(2\)/i }));
@@ -400,8 +397,9 @@ describe('Edición masiva de precios — Grilla tipo Excel, pegado, paginación 
         product_id: 101,
         expected_pricing_version: 1,
         cost_usd_cents: 900,
-        retail_usd_cents: 900,
+        retail_usd_cents: null,
         wholesale_usd_cents: 900,
+        retail_fixed_cents: 13000,
       },
       {
         product_id: 102,

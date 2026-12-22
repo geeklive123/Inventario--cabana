@@ -88,38 +88,27 @@ afterEach(() => {
 });
 
 describe('Productos — validaciones del formulario USD y precios pendientes', () => {
-  it('bloquea precio público USD 0, mayorista Bs mayor que público Bs y muestra cálculo Bs en solo lectura', async () => {
+  it('al crear pide un solo precio unitario y bloquea USD 0 o montos inválidos', async () => {
     const posts: unknown[] = [];
     renderScreen(posts);
     await screen.findByText('No se encontraron productos');
 
     fireEvent.click(screen.getByRole('button', { name: /Nuevo producto/i }));
     const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByLabelText(/Precio mayorista/i)).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/Costo de compra USD/i)).not.toBeInTheDocument();
 
     fireEvent.change(within(dialog).getByLabelText(/^SKU/i), { target: { value: '  QA-1  ' } });
     fireEvent.change(within(dialog).getByLabelText(/^Nombre/i), { target: { value: 'Pelota' } });
-    fireEvent.change(within(dialog).getByLabelText(/Precio público USD/i), { target: { value: '0' } });
-    fireEvent.change(within(dialog).getByLabelText(/Precio mayorista USD/i), { target: { value: '10,50' } });
+    fireEvent.change(within(dialog).getByLabelText(/Precio unitario USD/i), { target: { value: '0' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Crear producto' }));
+    expect((await within(dialog).findAllByText(/Debe ser mayor a USD 0\.00/i)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(document.activeElement?.id).toBe('prod-unit-usd'));
 
-    expect(
-      await within(dialog).findByText(/Debe ser mayor a USD 0\.00/i),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(document.activeElement?.id).toBe('prod-retail-usd'));
-
-    // 8.00 USD * 13.60 = Bs 109 < 10.50 USD * 12.40 = Bs 131
-    fireEvent.change(within(dialog).getByLabelText(/Precio público USD/i), { target: { value: '8' } });
+    fireEvent.change(within(dialog).getByLabelText(/Precio unitario USD/i), { target: { value: 'abc' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Crear producto' }));
-    expect(
-      await within(dialog).findByText(
-        'El Precio mayorista calculado en Bs no puede ser mayor que el Precio público en Bs.',
-      ),
-    ).toBeInTheDocument();
+    expect((await within(dialog).findAllByText(/Usa un monto válido en USD/)).length).toBeGreaterThan(0);
     expect(posts).toHaveLength(0);
-
-    fireEvent.change(within(dialog).getByLabelText(/Precio público USD/i), { target: { value: 'abc' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Crear producto' }));
-    expect(await within(dialog).findByText(/Usa un monto válido en USD/)).toBeInTheDocument();
   });
 
   it('permite crear producto sin precios (null pendientes, nunca 0) y calcula vista previa exacta al escribir USD', async () => {
@@ -132,7 +121,7 @@ describe('Productos — validaciones del formulario USD y precios pendientes', (
     fireEvent.change(within(dialog).getByLabelText(/^SKU/i), { target: { value: 'SIN-PRECIO-1' } });
     fireEvent.change(within(dialog).getByLabelText(/^Nombre/i), { target: { value: 'Juguete Pendiente' } });
 
-    expect(within(dialog).getByLabelText(/Precio público Bs \(calculado\)/i)).toHaveValue('Sin configurar');
+    expect(within(dialog).getByLabelText('Unidad Bs')).toHaveValue('');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Crear producto' }));
 
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -145,7 +134,7 @@ describe('Productos — validaciones del formulario USD y precios pendientes', (
     });
   });
 
-  it('recorta el SKU, calcula 9.00 USD -> Bs 123 / Bs 112 / Bs 109.80 y pide confirmar si el costo supera el precio', async () => {
+  it('recorta el SKU y del precio unitario 9.00 USD salen compra Bs 109.80, mayorista Bs 112 y unidad Bs 123', async () => {
     const posts: Array<Record<string, unknown>> = [];
     renderScreen(posts);
     await screen.findByText('No se encontraron productos');
@@ -155,29 +144,20 @@ describe('Productos — validaciones del formulario USD y precios pendientes', (
     fireEvent.change(within(dialog).getByLabelText(/^SKU/i), { target: { value: '  QA 1 ' } });
     expect(within(dialog).getByText(/espacios en medio/)).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText(/^Nombre/i), { target: { value: 'Pelota' } });
-    fireEvent.change(within(dialog).getByLabelText(/Precio público USD/i), { target: { value: '9.00' } });
-    fireEvent.change(within(dialog).getByLabelText(/Precio mayorista USD/i), { target: { value: '9.00' } });
-    fireEvent.change(within(dialog).getByLabelText(/Costo de compra USD/i), { target: { value: '9.00' } });
+    fireEvent.change(within(dialog).getByLabelText(/Precio unitario USD/i), { target: { value: '9.00' } });
 
-    expect(within(dialog).getByLabelText(/Precio público Bs \(calculado\)/i)).toHaveValue('Bs. 123.00');
-    expect(within(dialog).getByLabelText(/Precio mayorista Bs \(calculado\)/i)).toHaveValue('Bs. 112.00');
-    expect(within(dialog).getByLabelText(/Costo de compra Bs \(calculado\)/i)).toHaveValue('Bs. 109.80');
+    expect(within(dialog).getByLabelText('Compra Bs')).toHaveValue('109.80');
+    expect(within(dialog).getByLabelText(/^Mayorista Bs/)).toHaveValue('112.00');
+    expect(within(dialog).getByLabelText('Unidad Bs')).toHaveValue('123.00');
 
-    // Con USD 1.00 en costo y mayorista (Costo Bs 12.20, TC mayorista 12.40 -> Bs 13), el margen mínimo de Bs 1.00 eleva Mayorista a Bs 14.00
-    fireEvent.change(within(dialog).getByLabelText(/Costo de compra USD/i), { target: { value: '1.00' } });
-    fireEvent.change(within(dialog).getByLabelText(/Precio mayorista USD/i), { target: { value: '1.00' } });
-    expect(within(dialog).getByLabelText(/Costo de compra Bs \(calculado\)/i)).toHaveValue('Bs. 12.20');
-    expect(within(dialog).getByLabelText(/Precio mayorista Bs \(calculado\)/i)).toHaveValue('Bs. 14.00');
-
-    // Si el costo supera al precio público configurado (con mayorista aún pendiente), pide confirmación de pérdida
-    fireEvent.change(within(dialog).getByLabelText(/Precio mayorista USD/i), { target: { value: '' } });
-    fireEvent.change(within(dialog).getByLabelText(/Costo de compra USD/i), { target: { value: '12.00' } });
-    expect(within(dialog).getByLabelText(/Costo de compra Bs \(calculado\)/i)).toHaveValue('Bs. 146.40');
-
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Crear producto' }));
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
-    expect(posts).toHaveLength(0);
+    // Se fija a mano, el precio unitario deja de moverlo, y puede volver a automático
+    fireEvent.change(within(dialog).getByLabelText('Unidad Bs'), { target: { value: '130' } });
+    fireEvent.change(within(dialog).getByLabelText(/Precio unitario USD/i), { target: { value: '8' } });
+    expect(within(dialog).getByLabelText('Unidad Bs')).toHaveValue('130');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Volver a automático: Unidad Bs' }));
+    expect(within(dialog).getByLabelText('Unidad Bs')).toHaveValue('109.00');
+    fireEvent.change(within(dialog).getByLabelText(/Precio unitario USD/i), { target: { value: '9.00' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Mayorista Bs/), { target: { value: '115,50' } });
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Crear producto' }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -186,7 +166,8 @@ describe('Productos — validaciones del formulario USD y precios pendientes', (
       pricing_mode: 'usd',
       retail_usd_cents: 900,
       wholesale_usd_cents: null,
-      cost_usd_cents: 1200,
+      wholesale_fixed_cents: 11550,
+      cost_usd_cents: 900,
     });
   });
 

@@ -126,6 +126,30 @@ class ReportController extends Controller
         });
     }
 
+    /** Productos activos sin ninguna venta en el período en esta sucursal. Solo lectura. */
+    public function stagnantProducts(Request $request, int $branch)
+    {
+        $this->access($request,$branch,true);
+        $p=$this->params($request);
+        return $this->snapshot(function () use ($request,$branch,$p) {
+            $sold=$this->salesQuery($branch,$p)->join('sale_lines as l','l.sale_id','=','sales.id')->select('l.product_id')->whereNotNull('l.product_id');
+            $lastSale=DB::table('sale_lines as ll')->join('sales as s','ll.sale_id','=','s.id')
+                ->join('register_sessions as lrs','s.register_session_id','=','lrs.id')->join('registers as lr','lrs.register_id','=','lr.id')
+                ->where('lr.branch_id',$branch)->whereColumn('ll.product_id','p.id')->selectRaw('MAX(s.created_at)');
+            $base=DB::table('products as p')
+                ->leftJoin('stocks as st',fn($j)=>$j->on('st.product_id','=','p.id')->where('st.branch_id','=',$branch))
+                ->where('p.active',true)->whereNotIn('p.id',$sold);
+            $total=(clone $base)->selectRaw("COUNT(*) AS products, COALESCE(SUM(CASE WHEN st.mode='controlled' THEN st.units ELSE 0 END),0) AS units, COALESCE(SUM(CASE WHEN st.mode='controlled' THEN st.units * COALESCE(p.cost_cents,0) ELSE 0 END),0) AS cost_cents")->first();
+            $query=(clone $base)->select('p.id as product_id','p.sku','p.name','p.category','p.retail_cents')
+                ->selectRaw("CASE WHEN st.mode='controlled' THEN st.units ELSE NULL END AS units")
+                ->selectSub($lastSale,'last_sale_at')
+                ->orderByRaw("CASE WHEN st.mode='controlled' THEN st.units ELSE -1 END DESC")->orderBy('p.name')->orderBy('p.id');
+            return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
+                'summary'=>['products'=>$this->integer($total->products),'units'=>$this->integer($total->units),'cost_cents'=>$this->integer($total->cost_cents)],
+                'details'=>$this->page($query,$request,$p,['product_id','retail_cents','units'])]);
+        });
+    }
+
     private function cashEvents(int $branch)
     {
         $sessions=fn()=>DB::table('register_sessions as rs')->join('registers as r','rs.register_id','=','r.id')

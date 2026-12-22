@@ -68,6 +68,7 @@ Route::middleware(['auth', EnsureActiveUser::class, 'throttle:escrituras'])->pre
     Route::get('/branches/{branch}/inventory', [InventoryController::class, 'index']);
     Route::get('/branches/{branch}/reports/sales', [ReportController::class, 'sales']);
     Route::get('/branches/{branch}/reports/products', [ReportController::class, 'products']);
+    Route::get('/branches/{branch}/reports/stagnant-products', [ReportController::class, 'stagnantProducts']);
     Route::get('/branches/{branch}/reports/cash', [ReportController::class, 'cash']);
     Route::get('/branches/{branch}/reports/inventory-movements', [ReportController::class, 'inventoryMovements']);
     Route::get('/branches/{branch}/stocks/{product}', [InventoryController::class, 'show']);
@@ -94,6 +95,10 @@ Route::middleware(['auth', EnsureActiveUser::class, 'throttle:escrituras'])->pre
         Route::post('/product-prices/import/preview', [\App\Http\Controllers\AdminPriceExcelController::class, 'previewImport']);
         Route::post('/product-prices/import/confirm', [\App\Http\Controllers\AdminPriceExcelController::class, 'confirmImport']);
         Route::get('/product-categories', [ProductController::class, 'categories']);
+        Route::get('/product-labels/{type}', [\App\Http\Controllers\ProductLabelController::class, 'index'])->whereIn('type',['category','brand']);
+        Route::post('/product-labels/{type}', [\App\Http\Controllers\ProductLabelController::class, 'store'])->whereIn('type',['category','brand']);
+        Route::put('/product-labels/{type}', [\App\Http\Controllers\ProductLabelController::class, 'rename'])->whereIn('type',['category','brand']);
+        Route::post('/product-labels/{type}/remove', [\App\Http\Controllers\ProductLabelController::class, 'remove'])->whereIn('type',['category','brand']);
         Route::get('/products', [ProductController::class, 'index']);
         Route::get('/products/{product}', [ProductController::class, 'show']);
         Route::get('/products/{product}/stocks', [ProductController::class, 'stocks']);

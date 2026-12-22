@@ -32,16 +32,13 @@ class AdminBulkPriceController extends Controller
     {
         $q->where(function (Builder $outer) {
             $outer->where(function (Builder $usd) {
-                $usd->whereNotNull('products.cost_usd_cents')
-                    ->where('products.cost_usd_cents', '>', 0)
-                    ->whereNotNull('products.retail_usd_cents')
-                    ->where('products.retail_usd_cents', '>', 0)
-                    ->whereNotNull('products.wholesale_usd_cents')
-                    ->where('products.wholesale_usd_cents', '>', 0)
-                    ->whereNotNull('products.retail_cents')
-                    ->where('products.retail_cents', '>', 0)
-                    ->whereNotNull('products.wholesale_cents')
-                    ->where('products.wholesale_cents', '>', 0);
+                $usd->where(fn (Builder $q) => $q->whereNotNull('products.cost_usd_cents')
+                    ->orWhereNotNull('products.retail_usd_cents')
+                    ->orWhereNotNull('products.wholesale_usd_cents'))
+                    // whereNotNull explícito: con NULL > 0 el producto tampoco saldría en «incompletos».
+                    ->whereNotNull('products.cost_cents')->where('products.cost_cents', '>', 0)
+                    ->whereNotNull('products.retail_cents')->where('products.retail_cents', '>', 0)
+                    ->whereNotNull('products.wholesale_cents')->where('products.wholesale_cents', '>', 0);
             })->orWhere(function (Builder $legacy) {
                 $legacy->whereNull('products.cost_usd_cents')
                     ->whereNull('products.retail_usd_cents')
@@ -215,7 +212,12 @@ class AdminBulkPriceController extends Controller
                     true,
                 );
 
-                $bs = $this->pricing->calculateProductBsPrices($costUsd, $retailUsd, $wholesaleUsd, $rates, $minMarginCents);
+                $fixed = $this->pricing->parseFixedBsCents($item, "items.{$idx}.");
+                if ($fixed['cost'] !== null) $costUsd = null;
+                if ($fixed['retail'] !== null) $retailUsd = null;
+                if ($fixed['wholesale'] !== null) $wholesaleUsd = null;
+
+                $bs = $this->pricing->calculateProductBsPrices($costUsd, $retailUsd, $wholesaleUsd, $rates, $minMarginCents, $fixed);
                 if (
                     $bs['retail_cents'] !== null
                     && $bs['wholesale_cents'] !== null
@@ -234,6 +236,7 @@ class AdminBulkPriceController extends Controller
                     'cost_usd_cents' => $costUsd,
                     'retail_usd_cents' => $retailUsd,
                     'wholesale_usd_cents' => $wholesaleUsd,
+                    'fixed' => $fixed,
                 ];
             } catch (ValidationException $e) {
                 foreach ($e->errors() as $k => $msgs) {
@@ -305,6 +308,7 @@ class AdminBulkPriceController extends Controller
                     $item['wholesale_usd_cents'],
                     $lockedRates,
                     $lockedMarginCents,
+                    $item['fixed'],
                 );
 
                 if (

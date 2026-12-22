@@ -55,6 +55,8 @@ import type {
   BranchAttention,
   CreateStockTransferPayload,
   ProductCategory,
+  ProductLabel,
+  ProductLabelType,
   ProductSort,
   StockCountPayload,
   StockCountProgress,
@@ -872,6 +874,32 @@ export function getBranchSalesReport({
   );
 }
 
+export interface StagnantProductRow {
+  product_id: number;
+  sku: string;
+  name: string;
+  category: string | null;
+  retail_cents: number | null;
+  units: number | null;
+  last_sale_at: string | null;
+}
+
+export interface StagnantProductsResponse {
+  summary: { products: number; units: number; cost_cents: number };
+  details: PaginatedResponse<StagnantProductRow>;
+}
+
+export function getBranchStagnantProducts(
+  branchId: number,
+  from: string,
+  to: string,
+  page = 1,
+  perPage = 25,
+): Promise<StagnantProductsResponse> {
+  const qs = new URLSearchParams({ from, to, page: String(page), per_page: String(perPage) });
+  return apiRequest<StagnantProductsResponse>(`/api/branches/${branchId}/reports/stagnant-products?${qs}`);
+}
+
 export function getBranchProductsReport({
   branchId,
   from,
@@ -1341,6 +1369,44 @@ export function createPurchaseReceipt(
 
 export function listProductCategories(): Promise<ProductCategory[]> {
   return apiRequest<ProductCategory[]>('/api/admin/product-categories');
+}
+
+export function listProductLabels(type: ProductLabelType): Promise<ProductLabel[]> {
+  return apiRequest<ProductLabel[]>(`/api/admin/product-labels/${type}`);
+}
+
+export function createProductLabel(type: ProductLabelType, name: string): Promise<ProductLabel[]> {
+  return apiRequest<ProductLabel[]>(`/api/admin/product-labels/${type}`, { method: 'POST', body: { name } });
+}
+
+export interface ProductLabelChange {
+  /** Productos que cambiaron. */
+  moved: number;
+  labels: ProductLabel[];
+}
+
+export function renameProductLabel(
+  type: ProductLabelType,
+  name: string,
+  newName: string,
+  merge: boolean,
+): Promise<ProductLabelChange> {
+  return apiRequest<ProductLabelChange>(`/api/admin/product-labels/${type}`, {
+    method: 'PUT',
+    body: { name, new_name: newName, merge },
+  });
+}
+
+/** `moveTo`: a dónde pasan sus productos; null los deja sin asignar, undefined si no los tiene. */
+export function removeProductLabel(
+  type: ProductLabelType,
+  name: string,
+  moveTo?: string | null,
+): Promise<ProductLabelChange> {
+  return apiRequest<ProductLabelChange>(`/api/admin/product-labels/${type}/remove`, {
+    method: 'POST',
+    body: moveTo === undefined ? { name } : { name, move_to: moveTo },
+  });
 }
 
 export function getBranchAttention(branchId: number): Promise<BranchAttention> {

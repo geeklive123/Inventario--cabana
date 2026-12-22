@@ -149,6 +149,16 @@ export interface ProductCategory {
   products: number;
 }
 
+export type ProductLabelType = 'category' | 'brand';
+
+export interface ProductLabel extends ProductCategory {
+  /** La marca por defecto no se renombra ni elimina. */
+  is_default: boolean;
+}
+
+/** Marca que llevan los productos nuevos si no se elige otra. */
+export const DEFAULT_BRAND = 'Genérico';
+
 export type ProductStockFilter = 'all' | 'controlled' | 'unlimited' | 'unconfigured' | 'out';
 
 export interface AdminProduct extends ProductBase {
@@ -177,6 +187,10 @@ export interface AdminProductPayload {
   cost_usd_cents?: number | null;
   retail_usd_cents?: number | null;
   wholesale_usd_cents?: number | null;
+  /** Importes en Bs fijados a mano: reemplazan al cálculo y no cambian con el tipo de cambio. */
+  cost_fixed_cents?: number;
+  retail_fixed_cents?: number;
+  wholesale_fixed_cents?: number;
   cost_cents?: number | null;
   retail_cents?: number | null;
   wholesale_cents?: number | null;
@@ -749,6 +763,7 @@ export type AppScreen =
   | 'admin-products'
   | 'admin-exchange-rates'
   | 'admin-bulk-prices'
+  | 'admin-product-labels'
   | 'admin-catalog-imports'
   | 'admin-qr-incidents'
   | 'admin-print'
@@ -929,6 +944,9 @@ export interface BulkPriceUpdateItemPayload {
   cost_usd_cents: number | null;
   retail_usd_cents: number | null;
   wholesale_usd_cents: number | null;
+  cost_fixed_cents?: number;
+  retail_fixed_cents?: number;
+  wholesale_fixed_cents?: number;
 }
 
 export interface BulkPriceUpdateResponse {

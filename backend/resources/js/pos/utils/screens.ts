@@ -14,6 +14,7 @@ import type { AppScreen, MeResponse } from '../types/api';
 export const INVENTORY_ALLOWED_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
   'admin-bulk-prices',
+  'admin-product-labels',
 ]);
 
 export function normalizeScreen(
@@ -61,6 +62,7 @@ export function navOwner(screen: AppScreen, isAdmin: boolean): AppScreen {
     case 'admin-assignments':
       return 'admin-users';
     case 'admin-bulk-prices':
+    case 'admin-product-labels':
       return 'admin-products';
     case 'admin-bank-settings':
       return 'admin-qr-incidents';
