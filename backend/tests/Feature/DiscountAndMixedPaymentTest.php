@@ -783,4 +783,109 @@ class DiscountAndMixedPaymentTest extends TestCase
             config(['baneco.real_pilot_authorized' => false, 'app.debug' => true]);
         }
     }
+
+    /** Banco ficticio que confirma cada QR por el importe con que se generó. */
+    private function simulatePayingBank(): void
+    {
+        config([
+            'baneco.enabled' => true,
+            'baneco.pos_enabled' => true,
+            'baneco.base_url' => 'https://bank.simulated.test/',
+            'baneco.username' => 'sim-user',
+            'baneco.password' => 'sim-pass',
+            'baneco.aes_key' => str_repeat('S', 32),
+            'baneco.account_credit' => '000111222',
+        ]);
+        $amounts = [];
+        Http::preventStrayRequests();
+        Http::fake(function (Request $request) use (&$amounts) {
+            $url = $request->url();
+            if (str_contains($url, 'authentication/encrypt')) return Http::response('"sim-encrypted"', 200);
+            if (str_contains($url, 'authentication/authenticate')) return Http::response(['responseCode' => 0, 'token' => 'sim-token'], 200);
+            if (str_contains($url, 'generateQR')) {
+                $qrId = 'sim-qr-min-' . (count($amounts) + 1);
+                $amounts[$qrId] = number_format((float) json_decode($request->body(), true)['amount'], 2, '.', '');
+                $png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=';
+                return Http::response(['responseCode' => 0, 'qrId' => $qrId, 'qrImage' => $png], 200);
+            }
+            if (str_contains($url, 'statusQR/')) {
+                $qrId = basename(parse_url($url, PHP_URL_PATH));
+                return Http::response(['responseCode' => 0, 'statusQRCode' => '1', 'paymentQR' => [[
+                    'qrId' => $qrId, 'transactionId' => 'tx-' . $qrId, 'currency' => 'BOB', 'amount' => $amounts[$qrId],
+                    'senderName' => 'PAGADOR SIMULADO', 'senderBankCode' => '1014', 'senderAccount' => '9988776655',
+                    'paymentDate' => now()->timezone('America/La_Paz')->format('Y-m-d'), 'paymentTime' => '14:20:00',
+                ]]], 200);
+            }
+            return Http::response([], 404);
+        });
+    }
+
+    /** Cobra por QR el producto A con 10% de descuento; $editLine altera la línea guardada antes de confirmar el pago. */
+    private function payDiscountedQr(array $f, int $quantity, int $expectedCents, ?callable $editLine = null): \Illuminate\Testing\TestResponse
+    {
+        $id = $this->actingAs($f['cashier'])->json('POST', '/api/qr-attempts', [
+            'session_id' => $f['session'],
+            'items' => [['sku' => 'JUG-1500', 'presentation' => 'unit', 'quantity' => $quantity, 'apply_discount' => true]],
+        ], $this->key())->assertCreated()->assertJsonPath('total_cents', $expectedCents)->json('id');
+        $this->postJson("/api/qr-attempts/{$id}/generate")->assertOk()->assertJsonPath('status', 'pending');
+        if ($editLine) {
+            $attempt = QrPaymentAttempt::where('public_id', $id)->firstOrFail();
+            $snapshot = $attempt->cart_snapshot;
+            $snapshot['lines'][0] = $editLine($snapshot['lines'][0]);
+            $attempt->cart_snapshot = $snapshot;
+            $attempt->save();
+        }
+        return $this->postJson("/api/qr-attempts/{$id}/check")->assertOk();
+    }
+
+    private function assertDiscountedQrRejected(array $f, \Illuminate\Testing\TestResponse $response, int $salesBefore, int $unitsBefore): void
+    {
+        $response->assertJsonPath('status', 'review')->assertJsonPath('issue_code', 'sale_finalize_failed');
+        $this->assertDatabaseHas('qr_attempt_events', ['event' => 'sale_finalize_failed', 'reason' => 'Carrito guardado inválido.']);
+        $this->assertDatabaseCount('sales', $salesBefore);
+        $this->assertDatabaseHas('stocks', ['branch_id' => $f['branch'], 'product_id' => $f['productA'], 'units' => $unitsBefore]);
+    }
+
+    public function test_discounted_qr_sale_respects_the_product_wholesale_minimum(): void
+    {
+        $f = $this->setupSimulatedFixture();
+        DB::table('products')->where('id', $f['productA'])->update(['wholesale_min_units' => 5]);
+        $this->simulatePayingBank();
+
+        // 4 x Bs. 15.00 = Bs. 60.00, menos 10% = Bs. 54.00: bajo el mínimo de 5 sigue siendo precio público.
+        $sale = $this->payDiscountedQr($f, 4, 5400)->assertJsonPath('status', 'completed')->json('sale_id');
+
+        $this->assertDatabaseHas('sales', ['id' => $sale, 'payment_method' => 'qr', 'discount_cents' => 600, 'total_cents' => 5400]);
+        $this->assertDatabaseHas('stocks', ['branch_id' => $f['branch'], 'product_id' => $f['productA'], 'units' => 16]);
+    }
+
+    public function test_discounted_qr_sale_is_rejected_at_the_saved_wholesale_minimum(): void
+    {
+        $f = $this->setupSimulatedFixture();
+        DB::table('products')->where('id', $f['productA'])->update(['wholesale_min_units' => 5]);
+        $this->simulatePayingBank();
+
+        // La cotización ya impide llegar aquí: solo una línea guardada incoherente alcanza el mínimo con descuento.
+        $response = $this->payDiscountedQr($f, 4, 5400, fn (array $line) => ['wholesale_min_units' => 4] + $line);
+
+        $this->assertDiscountedQrRejected($f, $response, 0, 20);
+    }
+
+    public function test_discounted_qr_attempt_without_saved_minimum_uses_three_units(): void
+    {
+        $f = $this->setupSimulatedFixture();
+        DB::table('products')->where('id', $f['productA'])->update(['wholesale_min_units' => 5]);
+        $this->simulatePayingBank();
+        $withoutMinimum = function (array $line): array {
+            $this->assertArrayHasKey('wholesale_min_units', $line);
+            unset($line['wholesale_min_units']);
+            return $line;
+        };
+
+        $this->payDiscountedQr($f, 2, 2700, $withoutMinimum)->assertJsonPath('status', 'completed');
+        $this->assertDatabaseCount('sales', 1);
+        $this->assertDatabaseHas('stocks', ['branch_id' => $f['branch'], 'product_id' => $f['productA'], 'units' => 18]);
+
+        $this->assertDiscountedQrRejected($f, $this->payDiscountedQr($f, 3, 4050, $withoutMinimum), 1, 18);
+    }
 }

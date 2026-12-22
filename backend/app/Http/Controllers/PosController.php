@@ -19,7 +19,9 @@ class PosController extends Controller {
         $data=$request->validate(['email'=>'required|string|email|max:255','password'=>'required|string|max:1024']);
         // Correos sin distinguir mayúsculas; filas antiguas con mayúsculas siguen pudiendo entrar.
         $email=mb_strtolower($data['email'],'UTF-8');
-        $candidates=User::whereRaw('LOWER(email) = LOWER(?)',[$email])->where('active',true)->orderByRaw('CASE WHEN email = ? THEN 0 ELSE 1 END',[$email])->orderBy('id')->limit(5)->get();
+        $candidates=User::whereRaw('LOWER(email) = LOWER(?)',[$email])->where('active',true)->orderByRaw('CASE WHEN email = ? THEN 0 ELSE 1 END',[$email])->orderBy('id')->limit(5)->get()
+            // La colación de MySQL iguala «á» con «a»: sin esto, cada variante del correo estrenaría su propio contador de intentos.
+            ->filter(fn($candidate)=>mb_strtolower($candidate->email,'UTF-8') === $email);
         $user=$candidates->first(fn($candidate)=>Hash::check($data['password'],$candidate->password));
         if ($candidates->isEmpty()) password_verify($data['password'],'$2y$12$'.str_repeat('a',53)); // tiempo similar con o sin usuario
         if (!$user) {
