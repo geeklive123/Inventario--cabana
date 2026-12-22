@@ -116,6 +116,8 @@ function isHeaderRow(cells: string[]): boolean {
 
 interface BulkProductSheetProps {
   onBackToCatalog: (createdAny: boolean) => void;
+  /** Rol sin permiso de stock: los productos se crean solo en el catálogo. */
+  catalogOnly?: boolean;
 }
 
 type RowSaveState = 'draft' | 'product_created_stock_pending' | 'saved';
@@ -233,7 +235,7 @@ function parseTsvClipboard(rawText: string): string[][] {
   return lines.map((line) => line.split('\t'));
 }
 
-export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
+export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkProductSheetProps) {
   const [defaultUnlimited, setDefaultUnlimited] = useState(true);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [batchSizeChoice, setBatchSizeChoice] = useState<10 | 20 | 50>(10);
@@ -268,7 +270,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
     let cancelled = false;
     async function loadInitialContext() {
       try {
-        const assignedBranches = await listAssignedBranches();
+        const assignedBranches = catalogOnly ? [] : await listAssignedBranches();
         if (!cancelled) {
           setBranches(assignedBranches);
           if (assignedBranches.length > 0) {
@@ -308,7 +310,7 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [catalogOnly]);
 
   // Mapa de primera aparición de cada SKU normalizado dentro de la tabla para marcar duplicados
   const firstRowNumberBySku = useMemo(() => {
@@ -1109,27 +1111,29 @@ export function BulkProductSheet({ onBackToCatalog }: BulkProductSheetProps) {
       {/* BARRA SENCILLA DE OPCIONES GENERALES (OPCIÓN 2 APROBADA) */}
       <div className="mj-bulk-config-bar">
         <div className="mj-bulk-config-left">
-          <div className="mj-bulk-config-item">
-            <label className="mj-bulk-config-label" htmlFor="bulk-branch-select">
-              Sucursal
-            </label>
-            <select
-              id="bulk-branch-select"
-              className="mj-bulk-select"
-              value={selectedBranchId === null ? 'none' : String(selectedBranchId)}
-              onChange={(e) =>
-                setSelectedBranchId(e.target.value === 'none' ? null : Number(e.target.value))
-              }
-              disabled={savingBatch}
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={String(b.id)}>
-                  {b.name}
-                </option>
-              ))}
-              <option value="none">Solo catálogo, sin stock</option>
-            </select>
-          </div>
+          {!catalogOnly && (
+            <div className="mj-bulk-config-item">
+              <label className="mj-bulk-config-label" htmlFor="bulk-branch-select">
+                Sucursal
+              </label>
+              <select
+                id="bulk-branch-select"
+                className="mj-bulk-select"
+                value={selectedBranchId === null ? 'none' : String(selectedBranchId)}
+                onChange={(e) =>
+                  setSelectedBranchId(e.target.value === 'none' ? null : Number(e.target.value))
+                }
+                disabled={savingBatch}
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={String(b.id)}>
+                    {b.name}
+                  </option>
+                ))}
+                <option value="none">Solo catálogo, sin stock</option>
+              </select>
+            </div>
+          )}
 
           <div className="mj-bulk-config-item">
             <span className="mj-bulk-config-label">Filas</span>

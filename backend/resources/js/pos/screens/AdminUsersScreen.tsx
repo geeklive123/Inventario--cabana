@@ -55,13 +55,17 @@ function RoleBadge({ role }: { role: UserRole }) {
       ? 'mj-badge-info'
       : role === 'inventory'
         ? 'mj-badge-warning'
-        : 'mj-badge-neutral';
+        : role === 'warehouse'
+          ? 'mj-badge-success'
+          : 'mj-badge-neutral';
   const label =
     role === 'admin'
       ? 'Administrador'
       : role === 'inventory'
         ? 'Encargada de inventario'
-        : 'Cajera';
+        : role === 'warehouse'
+          ? 'Almacén'
+          : 'Cajera';
   return <span className={`mj-badge ${badgeClass}`}>{label}</span>;
 }
 
@@ -273,6 +277,7 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
             <option value="all">Todos los roles</option>
             <option value="admin">Administradores</option>
             <option value="inventory">Encargadas de inventario</option>
+            <option value="warehouse">Almacén</option>
             <option value="cashier">Cajeras</option>
           </select>
 
@@ -329,7 +334,9 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
                       <StatusBadge active={u.active} />
                     </td>
                     <td data-label="Sucursales">
-                      {u.branch_ids.length === 0 ? (
+                      {u.role === 'warehouse' ? (
+                        <span className="mj-product-cell-meta">No necesita sucursal</span>
+                      ) : u.branch_ids.length === 0 ? (
                         <span className="mj-badge mj-badge-warning">Sin sucursal: no puede trabajar</span>
                       ) : (
                         <div className="mj-chip-list">
@@ -452,6 +459,8 @@ function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDia
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
 
+  // Almacén solo trabaja con el catálogo, que es igual en todas las sucursales.
+  const needsBranch = role !== 'warehouse';
   const dirty = Boolean(name.trim() || email.trim() || password);
 
   async function handleSubmit(event: React.FormEvent) {
@@ -469,7 +478,7 @@ function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDia
     }
     const passwordError = validateNewPassword(password);
     if (passwordError) errors.password = [passwordError];
-    if (branches.length > 0 && branchIds.length === 0) {
+    if (needsBranch && branches.length > 0 && branchIds.length === 0) {
       errors.branch_ids = ['Marca al menos una sucursal: sin sucursal la persona no puede trabajar.'];
     }
 
@@ -489,7 +498,7 @@ function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDia
         password,
       });
       setPassword('');
-      if (branchIds.length === 0) {
+      if (!needsBranch || branchIds.length === 0) {
         onCreated(created);
         return;
       }
@@ -584,6 +593,7 @@ function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDia
             >
               <option value="cashier">Cajera</option>
               <option value="inventory">Encargada de inventario</option>
+              <option value="warehouse">Almacén (solo productos)</option>
               <option value="admin">Administrador</option>
             </select>
             <FieldErrors messages={fieldErrors.role} />
@@ -602,16 +612,18 @@ function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDia
           hint="Mínimo 12 caracteres. Entrégala en persona; no se guarda en el navegador."
         />
 
-        <BranchPicker
-          branches={branches}
-          value={branchIds}
-          onChange={(ids) => {
-            setBranchIds(ids);
-            setFieldErrors((prev) => ({ ...prev, branch_ids: [] }));
-          }}
-          disabled={saving}
-          errors={fieldErrors.branch_ids?.length ? fieldErrors.branch_ids : undefined}
-        />
+        {role !== 'warehouse' && (
+          <BranchPicker
+            branches={branches}
+            value={branchIds}
+            onChange={(ids) => {
+              setBranchIds(ids);
+              setFieldErrors((prev) => ({ ...prev, branch_ids: [] }));
+            }}
+            disabled={saving}
+            errors={fieldErrors.branch_ids?.length ? fieldErrors.branch_ids : undefined}
+          />
+        )}
 
         <div className="mj-modal-footer is-sticky">
           <button
@@ -706,10 +718,11 @@ interface EditUserDialogProps {
 function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: EditUserDialogProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
   const [branchIds, setBranchIds] = useState<number[]>(user.branch_ids);
-  const branchesChanged = !sameIds(branchIds, user.branch_ids);
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [role, setRole] = useState<UserRole>(user.role);
+  // Almacén no usa sucursales: las que tuviera asignadas se conservan sin cambios.
+  const branchesChanged = role !== 'warehouse' && !sameIds(branchIds, user.branch_ids);
   const [active, setActive] = useState(user.active);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -848,6 +861,7 @@ function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: Edi
             >
               <option value="cashier">Cajera</option>
               <option value="inventory">Encargada de inventario</option>
+              <option value="warehouse">Almacén (solo productos)</option>
               <option value="admin">Administrador</option>
             </select>
             <FieldErrors messages={fieldErrors.role} />
@@ -871,13 +885,15 @@ function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: Edi
           </div>
         </div>
 
-        <BranchPicker
-          branches={branches}
-          value={branchIds}
-          onChange={setBranchIds}
-          disabled={saving}
-          errors={fieldErrors.branch_ids}
-        />
+        {role !== 'warehouse' && (
+          <BranchPicker
+            branches={branches}
+            value={branchIds}
+            onChange={setBranchIds}
+            disabled={saving}
+            errors={fieldErrors.branch_ids}
+          />
+        )}
 
         <span className="mj-field-hint">
           Si la persona tiene una caja abierta, ciérrala antes de cambiar su rol, desactivarla o

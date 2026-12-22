@@ -38,6 +38,8 @@ export function normalizeScreen(
     if (screen === 'admin-catalog-imports') return 'admin-products';
     return screen;
   }
+  // Almacén solo crea y edita productos.
+  if (role === 'warehouse') return 'admin-products';
   if (role === 'inventory') {
     if (screen === 'inventory' || screen === 'catalog-products') return 'admin-products';
     return INVENTORY_ALLOWED_SCREENS.has(screen) ? screen : 'admin-products';

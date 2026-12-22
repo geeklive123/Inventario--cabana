@@ -100,6 +100,8 @@ class ProductController extends Controller {
         $scope=$request->validate(['branch_id'=>'sometimes|integer|min:1','stock'=>'sometimes|in:controlled,unlimited,unconfigured,out',
             'category'=>'sometimes|nullable|string|max:255','sort'=>'sometimes|in:name,newest,price_asc,price_desc,stock_asc,stock_desc']);
         $branch=$scope['branch_id'] ?? null;
+        // Almacén trabaja solo con el catálogo: no consulta stock, aunque tenga una sucursal asignada.
+        abort_if($branch !== null && $request->user()->role === 'warehouse',403);
         if ($branch !== null)
             abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
         $query=DB::table('products'); $this->search($query,$params['q'] ?? null);

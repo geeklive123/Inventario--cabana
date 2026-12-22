@@ -269,6 +269,7 @@ export function AdminProductsScreen({
   onOpenProductChange,
 }: AdminProductsScreenProps) {
   // Sucursal activa del menú: su stock se muestra junto a cada producto.
+  const isWarehouse = user?.role === 'warehouse';
   const branchScope = useAdminBranch();
   const branchId = branchScope?.branchId ?? null;
   const branchName = branchScope?.branch?.name ?? null;
@@ -816,6 +817,7 @@ export function AdminProductsScreen({
   if (viewMode === 'bulk-excel') {
     return (
       <BulkProductSheet
+        catalogOnly={isWarehouse}
         onBackToCatalog={(createdAny) => {
           setViewMode('catalog');
           if (createdAny) {
@@ -860,22 +862,26 @@ export function AdminProductsScreen({
         </div>
 
         <div className="mj-page-actions">
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('admin-exchange-rates')}
-          >
-            <TagIcon size={16} />
-            <span>Tipos de cambio</span>
-          </button>
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('admin-bulk-prices')}
-          >
-            <TableIcon />
-            <span>Edición masiva de precios</span>
-          </button>
+          {!isWarehouse && (
+            <>
+              <button
+                type="button"
+                className="mj-btn mj-btn-secondary mj-btn-sm"
+                onClick={() => onNavigate('admin-exchange-rates')}
+              >
+                <TagIcon size={16} />
+                <span>Tipos de cambio</span>
+              </button>
+              <button
+                type="button"
+                className="mj-btn mj-btn-secondary mj-btn-sm"
+                onClick={() => onNavigate('admin-bulk-prices')}
+              >
+                <TableIcon />
+                <span>Edición masiva de precios</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"

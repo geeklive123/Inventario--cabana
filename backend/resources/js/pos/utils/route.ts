@@ -44,6 +44,8 @@ export function hashToRoute(hash: string, role: MeResponse['role']): AppRoute | 
   if (!match) return null;
   const [, path, id] = match;
   if (path === 'productos') {
+    // Almacén no abre la ficha con stock y kárdex: solo la lista y el formulario.
+    if (role === 'warehouse') return { screen: 'admin-products', productId: null };
     return role === 'admin' || role === 'inventory'
       ? { screen: 'admin-products', productId: id ? Number(id) : null }
       : { screen: 'catalog-products', productId: null };
