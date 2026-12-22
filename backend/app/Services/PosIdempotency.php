@@ -17,7 +17,8 @@ class PosIdempotency {
         if ($operation === 'open') {
             $branch=DB::table('registers')->where('id',$payload['register_id'])->value('branch_id');
         } elseif (in_array($operation,['inventory_movement','receipt','stock_count','stock_transfer'],true)) {
-            if (!$admin()) abort(403);
+            // Mismos roles que pueden hacer la operación original (InventoryService, ReceiptService, StockTransferService).
+            if (!in_array(DB::table('users')->where('id',$user)->value('role'),['admin','inventory'],true)) abort(403);
             $branch=$payload['branch_id'];
         } elseif ($operation === 'force_close') {
             if (!$admin()) abort(403);
