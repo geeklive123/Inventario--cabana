@@ -38,7 +38,7 @@ import type {
   StockMode,
   StockModeChangeRecord,
 } from '../types/api';
-import { formatCentsToBolivianos } from '../utils/money';
+import { formatCentsToBolivianos, formatUnits } from '../utils/money';
 import { formatServerDateTime } from '../utils/datetime';
 import { resolveIdempotentSlot, type PendingIdempotentSlot } from '../utils/idempotency';
 import { setNavigationGuard } from '../utils/navigationGuard';
@@ -59,6 +59,15 @@ interface InventoryScreenProps {
   initialTarget: InitialInventoryTarget | null;
   onConsumeInitialTarget: () => void;
   onNavigate: (screen: AppScreen) => void;
+  /**
+   * Dentro de la ficha de Productos: muestra solo el stock y el kárdex del producto de
+   * `initialTarget`, sin encabezado, pestañas de sucursal ni listado.
+   */
+  embedded?: boolean;
+  /** Se llama cada vez que se lee o cambia el stock del producto abierto. */
+  onStockChanged?: () => void;
+  /** En la ficha: reemplaza el encabezado del panel (por ejemplo, las pestañas de sucursal). */
+  embeddedHeader?: React.ReactNode;
 }
 
 type HistoryTab = 'movements' | 'sales' | 'mode-changes';
@@ -223,6 +232,18 @@ function movementTypeMeta(type: InventoryMovementRecord['type']): {
         origin: 'Corrección manual',
         badgeClass: 'mj-badge-warning',
       };
+    case 'transfer_in':
+      return {
+        label: 'Traslado recibido',
+        origin: 'Llegó de otra sucursal',
+        badgeClass: 'mj-badge-success',
+      };
+    case 'transfer_out':
+      return {
+        label: 'Traslado enviado',
+        origin: 'Salió a otra sucursal',
+        badgeClass: 'mj-badge-warning',
+      };
     case 'count':
       return {
         label: 'Conteo',
@@ -250,6 +271,9 @@ export function InventoryScreen({
   initialTarget,
   onConsumeInitialTarget,
   onNavigate,
+  embedded = false,
+  onStockChanged,
+  embeddedHeader,
 }: InventoryScreenProps) {
   const isAdmin = user.role === 'admin';
   // Administración usa la sucursal activa del menú.
@@ -331,6 +355,9 @@ export function InventoryScreen({
   const mvSlotRef = useRef<PendingIdempotentSlot<unknown> | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [mvReason, setMvReason] = useState('');
+  // En la ficha los formularios empiezan cerrados: se abren al elegir qué registrar.
+  const [mvOpen, setMvOpen] = useState(!embedded);
+  const [chgOpen, setChgOpen] = useState(!embedded);
   const [mvSaving, setMvSaving] = useState(false);
   const [mvFieldErrors, setMvFieldErrors] = useState<Record<string, string[]>>({});
 
@@ -530,7 +557,7 @@ export function InventoryScreen({
 
       setSelectedBranchId(chosenBranchId);
       await Promise.all([
-        fetchInventoryPage(chosenBranchId, '', 'all', 1, 25),
+        embedded ? Promise.resolve() : fetchInventoryPage(chosenBranchId, '', 'all', 1, 25),
         loadBranchRegistersLookup(chosenBranchId),
       ]);
 
@@ -554,6 +581,7 @@ export function InventoryScreen({
       setLoadingBranches(false);
     }
   }, [
+    embedded,
     fetchInventoryPage,
     initialTarget,
     isAdmin,
@@ -567,6 +595,12 @@ export function InventoryScreen({
   }, [loadInitialContext]);
 
   const activeBranch = branches.find((b) => b.id === selectedBranchId) ?? null;
+
+  const onStockChangedRef = useRef(onStockChanged);
+  onStockChangedRef.current = onStockChanged;
+  useEffect(() => {
+    if (stockState) onStockChangedRef.current?.();
+  }, [stockState]);
 
   // Conjunto de eventos mode_change ya visibles en `movements` para señalarlos en `mode-changes` sin sumarlos dos veces
   const modeChangeSignaturesInMovements = useMemo(() => {
@@ -582,7 +616,8 @@ export function InventoryScreen({
   }, [movements]);
 
   useEffect(() => {
-    if (scopedBranchId === null || loadingBranches) return;
+    // En la ficha la sucursal la elige la propia ficha, no el menú.
+    if (embedded || scopedBranchId === null || loadingBranches) return;
     if (scopedBranchId !== selectedBranchId && branches.some((b) => b.id === scopedBranchId)) {
       handleSelectBranch(scopedBranchId);
     }
@@ -744,7 +779,7 @@ export function InventoryScreen({
     const resulting = mvType === 'count' ? qty : currentUnits + qty;
     let confirmMessage: string | null = null;
     if (mvType === 'entry' && qty >= LARGE_ENTRY_UNITS) {
-      confirmMessage = `Vas a registrar una entrada de ${qty.toLocaleString('es-BO')} unidades. ¿Es correcto?`;
+      confirmMessage = `Vas a registrar una entrada de ${formatUnits(qty)} unidades. ¿Es correcto?`;
     } else if (resulting === 0 && currentUnits > 0) {
       confirmMessage = `El stock quedará en 0 y el producto no se podrá vender en esta sucursal. ¿Continuar?`;
     } else if (mvType !== 'entry' && Math.abs(resulting - currentUnits) >= LARGE_MOVEMENT_UNITS) {
@@ -774,6 +809,7 @@ export function InventoryScreen({
       mvSlotRef.current = null;
       setMvQuantityInput('');
       setMvReason('');
+      if (embedded) setMvOpen(false);
       const unitsWord = (n: number) => (Math.abs(n) === 1 ? 'unidad' : 'unidades');
       const actionLabel =
         mvType === 'entry'
@@ -857,6 +893,7 @@ export function InventoryScreen({
         payload,
       );
       setChgReason('');
+      if (embedded) setChgOpen(false);
       await refreshAfterMutation(
         nextMode === 'controlled'
           ? `Ahora se controla el stock: ${parsedUnits} ${parsedUnits === 1 ? 'unidad' : 'unidades'}.`
@@ -917,7 +954,8 @@ export function InventoryScreen({
   }
 
   return (
-    <div className="mj-inventory-screen">
+    <div className={`mj-inventory-screen${embedded ? ' is-embedded' : ''}`}>
+      {!embedded && (
       <div className="mj-page-header">
         <div>
           <h1 className="mj-page-title">{isAdmin ? 'Inventario' : 'Stock e historial'}</h1>
@@ -943,7 +981,7 @@ export function InventoryScreen({
           {(isAdmin || !selectedProductMeta) && (
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() =>
               selectedBranchId !== null
                 ? void fetchInventoryPage(selectedBranchId, appliedQuery, modeFilter, page, perPage)
@@ -957,6 +995,7 @@ export function InventoryScreen({
           )}
         </div>
       </div>
+      )}
 
       <FeedbackBanner kind="error" message={pageError} onDismiss={() => setPageError(null)} />
       <FeedbackBanner kind="success" message={pageSuccess} onDismiss={() => setPageSuccess(null)} />
@@ -991,7 +1030,7 @@ export function InventoryScreen({
       ) : (
         <>
           {/* SELECTOR DE SUCURSAL */}
-          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas" style={{ display: branchScope || branches.length === 1 ? 'none' : undefined }}>
+          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas" style={{ display: embedded || branchScope || branches.length === 1 ? 'none' : undefined }}>
             {branches.map((b) => {
               const isSelected = b.id === selectedBranchId;
               return (
@@ -1023,29 +1062,37 @@ export function InventoryScreen({
               }}
               aria-label={`Inventario de ${selectedProductMeta.name}`}
             >
+              {embedded ? (
+                <div className="mj-inv-embedded-header">
+                  <h2 className="mj-card-title">Stock</h2>
+                  {embeddedHeader}
+                </div>
+              ) : (
               <div className="mj-card-header mj-inv-panel-header">
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                    <span className="mj-sku-pill" title={selectedProductMeta.sku}>
-                      {selectedProductMeta.sku}
-                    </span>
+                    {!embedded && (
+                      <span className="mj-sku-pill" title={selectedProductMeta.sku}>
+                        {selectedProductMeta.sku}
+                      </span>
+                    )}
                     <span className="mj-badge mj-badge-neutral">
                       <BranchIcon size={14} />
                       {activeBranch.name}
                     </span>
-                    {!selectedProductMeta.active && (
+                    {!selectedProductMeta.active && !embedded && (
                       <span className="mj-badge mj-badge-danger">Producto inactivo</span>
                     )}
                   </div>
                   <h2 className="mj-card-title" style={{ fontSize: 21, marginTop: 8 }}>
-                    {selectedProductMeta.name}
+                    {embedded ? 'Stock y kárdex' : selectedProductMeta.name}
                   </h2>
                 </div>
 
                 <div className="mj-inv-panel-actions">
                   <button
                     type="button"
-                    className="mj-btn mj-btn-ghost mj-btn-sm"
+                    className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
                     onClick={() =>
                       void openProductDetail(activeBranch.id, selectedProductMeta, false)
                     }
@@ -1054,7 +1101,7 @@ export function InventoryScreen({
                     <RefreshIcon />
                     <span>Actualizar</span>
                   </button>
-                  {isAdmin && (
+                  {isAdmin && !embedded && (
                     <button
                       type="button"
                       className="mj-btn mj-btn-ghost mj-btn-sm"
@@ -1066,6 +1113,7 @@ export function InventoryScreen({
                   )}
                 </div>
               </div>
+              )}
 
               <FeedbackBanner
                 kind="error"
@@ -1086,6 +1134,32 @@ export function InventoryScreen({
               ) : (
                 <>
                   {/* RESUMEN ACTUAL DEL STOCK (sin inventar cantidad en Ilimitado o Sin configurar) */}
+                  {embedded ? (
+                    <div className="mj-stock-hero" aria-live="polite">
+                      <div
+                        className={`mj-stock-hero-value ${
+                          stockState.configured && stockState.mode === 'controlled' && (stockState.units ?? 0) === 0
+                            ? 'is-empty'
+                            : ''
+                        }`}
+                      >
+                        {!stockState.configured
+                          ? 'Sin configurar'
+                          : stockState.mode === 'unlimited'
+                            ? 'Ilimitado'
+                            : `${stockState.units ?? 0} ${stockState.units === 1 ? 'unidad' : 'unidades'}`}
+                      </div>
+                      <div className="mj-stock-hero-meta">
+                        {!stockState.configured
+                          ? `No se puede vender en ${activeBranch.name} hasta configurar su stock.`
+                          : stockState.mode === 'unlimited'
+                            ? `Se vende sin tope en ${activeBranch.name}.`
+                            : (stockState.units ?? 0) === 0
+                              ? `Agotado en ${activeBranch.name}: no se puede vender.`
+                              : `Disponibles en ${activeBranch.name}. Se descuentan al vender.`}
+                      </div>
+                    </div>
+                  ) : (
                   <div className="mj-detail-grid mj-inv-summary" style={{ marginTop: 0 }}>
                     <div className="mj-detail-box">
                       <div className="mj-detail-box-label">Control de stock</div>
@@ -1105,6 +1179,7 @@ export function InventoryScreen({
                       </div>
                     </div>
                   </div>
+                  )}
 
                   {/* OPERACIONES DE ESCRITURA (SOLO ADMIN ASIGNADO) */}
                   {!isAdmin ? (
@@ -1115,11 +1190,15 @@ export function InventoryScreen({
                   ) : !stockState.configured ? (
                     /* FORMULARIO CONFIGURAR INVENTARIO INICIAL */
                     <div className="mj-form-section" style={{ marginBottom: 18 }}>
-                      <h3 className="mj-form-section-title">Configurar stock inicial</h3>
-                      <p className="mj-field-hint" style={{ marginTop: 0, marginBottom: 12 }}>
-                        Este producto no se puede vender en {activeBranch.name} hasta configurar su
-                        stock.
-                      </p>
+                      <h3 className="mj-form-section-title">
+                        Configurar stock{embedded ? ` en ${activeBranch.name}` : ' inicial'}
+                      </h3>
+                      {!embedded && (
+                        <p className="mj-field-hint" style={{ marginTop: 0, marginBottom: 12 }}>
+                          Este producto no se puede vender en {activeBranch.name} hasta configurar su
+                          stock.
+                        </p>
+                      )}
 
                       <form className="mj-form-grid" onSubmit={handleConfigureSubmit} noValidate>
                         <div className="mj-form-row-2">
@@ -1202,10 +1281,12 @@ export function InventoryScreen({
                     </div>
                   ) : (
                     /* FORMULARIOS PARA STOCK YA CONFIGURADO: MOVIMIENTOS + CAMBIO DE MODALIDAD */
-                    <div className="mj-inventory-split">
+                    <div className={embedded ? 'mj-inv-ops' : 'mj-inventory-split'}>
                       {/* COLUMNA A: MOVIMIENTOS MANUALES (solo si es controlado) */}
-                      <div className="mj-form-section">
-                        <h3 className="mj-form-section-title">Registrar movimiento</h3>
+                      <div className={embedded ? 'mj-inv-ops-moves' : 'mj-form-section'}>
+                        <h3 className="mj-form-section-title">
+                          {embedded ? '¿Qué quieres registrar?' : 'Registrar movimiento'}
+                        </h3>
 
                         {stockState.mode === 'unlimited' ? (
                           <p style={{ margin: 0, fontSize: 13.5, color: 'var(--mj-ink-secondary)' }}>
@@ -1226,11 +1307,15 @@ export function InventoryScreen({
                                   key={opt.type}
                                   type="button"
                                   role="radio"
-                                  aria-checked={mvType === opt.type}
-                                  className={`mj-op-pill ${mvType === opt.type ? 'is-active' : ''}`}
+                                  aria-checked={mvOpen && mvType === opt.type}
+                                  className={`mj-op-pill ${mvOpen && mvType === opt.type ? 'is-active' : ''}`}
                                   onClick={() => {
                                     setMvType(opt.type);
                                     setMvFieldErrors({});
+                                    setMvOpen(true);
+                                    if (embedded) {
+                                      window.requestAnimationFrame(() => document.getElementById('mv-quantity')?.focus());
+                                    }
                                   }}
                                 >
                                   {opt.icon}
@@ -1239,6 +1324,14 @@ export function InventoryScreen({
                               ))}
                             </div>
 
+                            {!mvOpen && (
+                              <p className="mj-field-hint" style={{ margin: 0 }}>
+                                Entrada: llegó mercadería. Ajuste: daño, pérdida o hallazgo. Conteo:
+                                contaste lo que hay y quieres dejar ese número.
+                              </p>
+                            )}
+
+                            {mvOpen && (<>
                             {mvType === 'adjustment' && (
                               <div className="mj-inv-sign" role="radiogroup" aria-label="Sentido del ajuste">
                                 <button
@@ -1349,7 +1442,7 @@ export function InventoryScreen({
                               ))}
                             </div>
 
-                            <div>
+                            <div className="mj-inv-form-actions">
                               <button
                                 type="submit"
                                 className="mj-btn mj-btn-primary"
@@ -1357,12 +1450,45 @@ export function InventoryScreen({
                               >
                                 {mvSaving ? 'Guardando…' : 'Guardar movimiento'}
                               </button>
+                              {embedded && (
+                                <button
+                                  type="button"
+                                  className="mj-btn mj-btn-ghost"
+                                  disabled={mvSaving}
+                                  onClick={() => {
+                                    setMvOpen(false);
+                                    setMvQuantityInput('');
+                                    setMvReason('');
+                                    setMvFieldErrors({});
+                                    mvSlotRef.current = null;
+                                  }}
+                                >
+                                  Cancelar
+                                </button>
+                              )}
                             </div>
+                            </>)}
                           </form>
                         )}
                       </div>
 
-                      {/* COLUMNA B: CAMBIAR MODALIDAD */}
+                      {/* COLUMNA B: CAMBIAR MODALIDAD (en la ficha, opción poco frecuente y plegada) */}
+                      {embedded && !chgOpen ? (
+                        <div className="mj-inv-mode-line">
+                          <span>
+                            {stockState.mode === 'controlled'
+                              ? 'Control de stock: controlado, descuenta al vender.'
+                              : 'Control de stock: ilimitado, se vende sin tope.'}
+                          </span>
+                          <button
+                            type="button"
+                            className="mj-btn mj-btn-ghost mj-btn-sm"
+                            onClick={() => setChgOpen(true)}
+                          >
+                            {stockState.mode === 'controlled' ? 'Cambiar a ilimitado…' : 'Cambiar a controlado…'}
+                          </button>
+                        </div>
+                      ) : (
                       <div className="mj-form-section">
                         <h3 className="mj-form-section-title">Cambiar control de stock</h3>
 
@@ -1426,7 +1552,7 @@ export function InventoryScreen({
                             ))}
                           </div>
 
-                          <div>
+                          <div className="mj-inv-form-actions">
                             <button
                               type="submit"
                               className="mj-btn mj-btn-secondary"
@@ -1438,17 +1564,37 @@ export function InventoryScreen({
                                   ? 'Cambiar a Ilimitado'
                                   : 'Cambiar a Controlado'}
                             </button>
+                            {embedded && (
+                              <button
+                                type="button"
+                                className="mj-btn mj-btn-ghost"
+                                disabled={chgSaving}
+                                onClick={() => {
+                                  setChgOpen(false);
+                                  setChgReason('');
+                                  setChgFieldErrors({});
+                                }}
+                              >
+                                Cancelar
+                              </button>
+                            )}
                           </div>
                         </form>
                       </div>
+                      )}
                     </div>
                   )}
 
                   {/* HISTORIAL SEPARADO EN 3 VISTAS (sin sumar dos veces cambios de modalidad) */}
-                  <div>
-                    <h3 className="mj-card-title" style={{ fontSize: 17, marginBottom: 10 }}>
-                      Historial en {activeBranch.name}
+                  <div className={embedded ? 'mj-inv-kardex' : undefined}>
+                    <h3 className="mj-card-title" style={{ fontSize: 17, marginBottom: embedded ? 4 : 10 }}>
+                      {embedded ? 'Kárdex' : `Historial en ${activeBranch.name}`}
                     </h3>
+                    {embedded && (
+                      <p className="mj-field-hint" style={{ margin: '0 0 12px' }}>
+                        Todo lo que movió el stock en {activeBranch.name}: entradas, ajustes, conteos y ventas.
+                      </p>
+                    )}
 
                     <div className="mj-subtabs" role="tablist" aria-label="Vistas históricas">
                       <button
@@ -1932,7 +2078,7 @@ export function InventoryScreen({
 
           {/* TABLA PRINCIPAL DE INVENTARIO POR SUCURSAL.
               La cajera llega aquí desde Productos para ver un producto: la lista ya la tiene allí. */}
-          {!isAdmin && selectedProductMeta ? null : !activeBranch ? (
+          {embedded || (!isAdmin && selectedProductMeta) ? null : !activeBranch ? (
             <div className="mj-card mj-empty-state">
               <BranchIcon size={28} />
               <h3>Elige una sucursal</h3>

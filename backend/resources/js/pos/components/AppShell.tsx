@@ -13,9 +13,11 @@ import {
   ChevronRightIcon,
   CloseIcon,
   ChartBarIcon,
+  ClipboardCheckIcon,
   HomeIcon,
-  ImportReviewIcon,
+  HistoryIcon,
   InventoryIcon,
+  ReceiptIcon,
   LogoutIcon,
   MoreIcon,
   PackageIcon,
@@ -23,6 +25,7 @@ import {
   RegisterIcon,
   SidebarCollapseIcon,
   TagIcon,
+  TransferIcon,
   UsersIcon,
 } from './Icons';
 
@@ -96,33 +99,36 @@ const CASHIER_ITEMS: NavItem[] = [
 /** Administración supervisa: no vende ni tiene turno de caja propio. */
 const ADMIN_OPERATION_ITEMS: NavItem[] = [
   { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
-  { screen: 'inventory', label: 'Inventario', icon: <InventoryIcon /> },
+  { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
   { screen: 'admin-reports', label: 'Reportes', icon: <ChartBarIcon /> },
+];
+
+/** Todo lo que mueve unidades fuera de una venta. */
+const ADMIN_STOCK_ITEMS: NavItem[] = [
+  { screen: 'admin-receipts', label: 'Recepciones', icon: <ReceiptIcon /> },
+  { screen: 'admin-stock-count', label: 'Conteo físico', icon: <ClipboardCheckIcon size={20} /> },
+  { screen: 'admin-transfers', label: 'Traslados', icon: <TransferIcon /> },
 ];
 
 /** Breve descripción de cada sección en la hoja "Más" del móvil. */
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'admin-exchange-rates': 'Tipos de cambio Compra, Público y Mayorista',
   'admin-bulk-prices': 'Edición masiva e importación Excel de precios USD',
-  'admin-catalog-imports': 'Importar y revisar el catálogo',
-  'admin-qr-incidents': 'Cobros QR por revisar',
-  'admin-bank-settings': 'Conexión y activación de Banco Económico',
+  'admin-receipts': 'Mercadería que llega por contenedor',
+  'admin-stock-count': 'Contar lo que hay y corregir el stock',
+  'admin-transfers': 'Enviar mercadería a otra sucursal',
+  'admin-qr-incidents': 'Cobros por revisar y conexión del banco',
   'admin-users': 'Cuentas del personal',
   'admin-branches': 'Sucursales, cajas y asignaciones',
+  'admin-audit-log': 'Quién cambió qué y cuándo',
 };
 
 const ADMIN_ITEMS: NavItem[] = [
-  { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
   { screen: 'admin-bulk-prices', label: 'Edición masiva de precios', icon: <InventoryIcon /> },
   { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
   {
-    screen: 'admin-catalog-imports',
-    label: 'Migración de catálogo',
-    icon: <ImportReviewIcon />,
-  },
-  {
     screen: 'admin-qr-incidents',
-    label: 'Incidencias QR',
+    label: 'Cobros QR',
     icon: <QrCodeIcon />,
   },
   { screen: 'admin-users', label: 'Usuarios', icon: <UsersIcon /> },
@@ -131,6 +137,7 @@ const ADMIN_ITEMS: NavItem[] = [
     label: 'Sucursales y cajas',
     icon: <BranchIcon />,
   },
+  { screen: 'admin-audit-log', label: 'Bitácora', icon: <HistoryIcon /> },
 ];
 
 interface RailTip {
@@ -183,19 +190,9 @@ export function AppShell({
       ]
     : ADMIN_OPERATION_ITEMS;
 
-  const adminManageNavItems: NavItem[] = user.can_manage_bank_settings
-    ? [
-        ...ADMIN_ITEMS.slice(0, 5),
-        {
-          screen: 'admin-bank-settings',
-          label: 'Configuración · Pagos QR',
-          icon: <QrCodeIcon />,
-        },
-        ...ADMIN_ITEMS.slice(5),
-      ]
-    : ADMIN_ITEMS;
-
   const currentNav = navOwner(activeScreen, isAdmin);
+  // «Cobros QR» incluye la configuración del banco para quien tiene ese permiso.
+  const adminItems = ADMIN_ITEMS;
 
   const quickItems: {
     screen: AppScreen;
@@ -205,19 +202,19 @@ export function AppShell({
     ? [
         { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
         {
-          screen: 'inventory',
-          label: 'Inventario',
-          icon: <InventoryIcon />,
+          screen: 'admin-products',
+          label: 'Productos',
+          icon: <PackageIcon />,
+        },
+        {
+          screen: 'admin-receipts',
+          label: 'Recepciones',
+          icon: <ReceiptIcon />,
         },
         {
           screen: 'admin-reports',
           label: 'Reportes',
           icon: <ChartBarIcon />,
-        },
-        {
-          screen: 'admin-products',
-          label: 'Productos',
-          icon: <PackageIcon />,
         },
       ]
     : cashierNavItems.map(({ screen, label, icon }) => ({
@@ -228,7 +225,9 @@ export function AppShell({
 
   // Secciones de administración que no caben en la barra inferior.
   const moreItems = isAdmin
-    ? adminManageNavItems.filter((item) => !quickItems.some((quick) => quick.screen === item.screen))
+    ? [...adminOperationNavItems, ...ADMIN_STOCK_ITEMS, ...adminItems].filter(
+        (item) => !quickItems.some((quick) => quick.screen === item.screen),
+      )
     : [];
 
   useEffect(() => {
@@ -418,9 +417,15 @@ export function AppShell({
               {compact ? (
                 <div className="mj-nav-divider" aria-hidden="true" />
               ) : (
+                <div className="mj-nav-section-label">Mercadería</div>
+              )}
+              <div className="mj-nav-list">{ADMIN_STOCK_ITEMS.map(renderNavItem)}</div>
+              {compact ? (
+                <div className="mj-nav-divider" aria-hidden="true" />
+              ) : (
                 <div className="mj-nav-section-label">Administración</div>
               )}
-              <div className="mj-nav-list">{adminManageNavItems.map(renderNavItem)}</div>
+              <div className="mj-nav-list">{adminItems.map(renderNavItem)}</div>
             </>
           ) : (
             <div className="mj-nav-list is-first">{cashierNavItems.map(renderNavItem)}</div>

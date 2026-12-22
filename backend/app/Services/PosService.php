@@ -7,6 +7,8 @@ use Illuminate\Validation\ValidationException;
 class PosService {
     public const MAX_CENTS = 100000000000000;
     public const INDIVIDUAL_DISCOUNT_PERCENT = 10;
+    /** Mínimo mayorista cuando el producto no define el suyo. */
+    public const DEFAULT_WHOLESALE_MIN_UNITS = 3;
     private const MAX_JSON_INTEGER = 9007199254740991;
     private function fail(string $message, string $field='pos'): never { throw ValidationException::withMessages([$field => $message]); }
     /** Texto corto y seguro para mensajes (sin caracteres de control). */
@@ -71,15 +73,18 @@ class PosService {
         ksort($group); $lines=[]; $total=0; $totalBeforeDiscount=0; $totalDiscount=0;
         $ratesScaled=$includeInternalSnapshot ? app(ExchangeRateService::class)->getScaledMap() : null;
         foreach ($group as $id=>$entry) {
-            $p=$entry['product']; $units=$entry['units']; $isWholesale=$units >= 3; $applyDiscount=(bool)$entry['apply_discount'];
+            $p=$entry['product']; $units=$entry['units'];
+            $minWholesale=max(1,(int)($p->wholesale_min_units ?? self::DEFAULT_WHOLESALE_MIN_UNITS));
+            $isWholesale=$units >= $minWholesale;
+            $applyDiscount=(bool)$entry['apply_discount'];
             $priceTier=$isWholesale ? 'wholesale' : 'retail';
             if ($applyDiscount && $isWholesale) {
-                $this->fail('El descuento individual del 10% no se acumula con el precio mayorista (3 o más unidades) para '.self::label($p->name).'. Quita el descuento del 10% para aplicar tarifa mayorista.','discount');
+                $this->fail('El descuento individual del 10% no se acumula con el precio mayorista ('.$minWholesale.' o más unidades) para '.self::label($p->name).'. Quita el descuento del 10% para aplicar tarifa mayorista.','discount');
             }
             $rawBasePrice=$isWholesale ? $p->wholesale_cents : $p->retail_cents;
             if ($rawBasePrice === null || (int)$rawBasePrice < 1) {
                 if ($isWholesale) {
-                    $this->fail(self::label($p->name).' (SKU '.self::label($p->sku).') no tiene Precio mayorista configurado para 3 o más unidades. Solicita a administración configurarlo antes de cobrar.','price');
+                    $this->fail(self::label($p->name).' (SKU '.self::label($p->sku).') no tiene Precio mayorista configurado para '.$minWholesale.' o más unidades. Solicita a administración configurarlo antes de cobrar.','price');
                 }
                 $this->fail(self::label($p->name).' (SKU '.self::label($p->sku).') aún no tiene Precio público configurado. Solicita a administración asignarle precio antes de vender.','price');
             }
@@ -103,6 +108,9 @@ class PosService {
                 'product_id'=>$id,'sku'=>$p->sku,'name'=>$p->name,'units'=>$units,
                 'presentation'=>$presentation,'presentation_quantity'=>$presentationQuantity,
                 'price_tier'=>$priceTier,
+                'wholesale_min_units'=>$minWholesale,
+                'retail_cents'=>$p->retail_cents === null ? null : (int)$p->retail_cents,
+                'wholesale_cents'=>$p->wholesale_cents === null ? null : (int)$p->wholesale_cents,
                 'base_unit_price_cents'=>$basePrice,'discount_percent'=>$discountPercent,'discount_cents'=>$discountCents,
                 'unit_price_cents'=>$unitPrice,'subtotal_cents'=>$subtotal,
                 'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : ($stock->units ?? 0),
@@ -123,7 +131,7 @@ class PosService {
         return DB::transaction(function () use ($user,$session,$items,$received,$expectedTotal) {
             $s=DB::table('register_sessions')->where('id',$session)->lockForUpdate()->first();
             if (!$s || (int)$s->user_id !== $user || $s->closed_at !== null) $this->fail('Sesión de caja no disponible.');
-            if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->whereIn('status',['generating','pending','unknown','review'])->exists()) $this->fail('Hay un cobro QR sin resolver en esta caja.');
+            if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->whereIn('status',['generating','pending','unknown','review'])->exists()) $this->fail('Hay un cobro QR sin resolver en esta caja. Administración puede revisarlo en Cobros QR.');
             $r=DB::table('registers')->where('id',$s->register_id)->first(); $this->authorized($user,$r->branch_id);
             $quote=$this->quote($r->branch_id,$items,true,true);
             // La excepción revierte la transacción: no se registra la venta ni se reserva la clave idempotente.
@@ -171,8 +179,12 @@ class PosService {
                 $lineBaseUnitPrice=isset($line['base_unit_price_cents']) ? (int)$line['base_unit_price_cents'] : (int)$line['unit_price_cents'];
                 $lineDiscountPercent=(int)($line['discount_percent'] ?? 0);
                 $lineDiscountCents=(int)($line['discount_cents'] ?? 0);
+                $lineMinWholesale=max(1,(int)($line['wholesale_min_units'] ?? self::DEFAULT_WHOLESALE_MIN_UNITS));
+                $linePriceTier=in_array($line['price_tier'] ?? null,['retail','wholesale'],true)
+                    ? $line['price_tier']
+                    : ($lineUnits >= $lineMinWholesale ? 'wholesale' : 'retail');
                 if (!in_array($lineDiscountPercent,[0,self::INDIVIDUAL_DISCOUNT_PERCENT],true)) $this->fail('Porcentaje de descuento inválido.','discount');
-                if ($lineDiscountPercent > 0 && $lineUnits >= 3) $this->fail('El descuento individual del 10% no se acumula con el precio mayorista.','discount');
+                if ($lineDiscountPercent > 0 && $linePriceTier === 'wholesale') $this->fail('El descuento individual del 10% no se acumula con el precio mayorista.','discount');
                 $lineBaseSubtotal=$lineUnits*$lineBaseUnitPrice;
                 $expectedDiscount=$lineDiscountPercent > 0 ? intdiv($lineBaseSubtotal*$lineDiscountPercent+50,100) : 0;
                 if ($lineDiscountCents !== $expectedDiscount || (int)$line['subtotal_cents'] !== $lineBaseSubtotal-$lineDiscountCents) {
@@ -218,9 +230,10 @@ class PosService {
                 $lineDiscountPercent=(int)($line['discount_percent'] ?? 0);
                 $lineDiscountCents=(int)($line['discount_cents'] ?? 0);
                 $lineDiscountUserId=$lineDiscountCents > 0 ? (int)($line['discount_user_id'] ?? $user) : null;
+                $lineMinWholesale=max(1,(int)($line['wholesale_min_units'] ?? self::DEFAULT_WHOLESALE_MIN_UNITS));
                 $priceTier=in_array($line['price_tier'] ?? null,['retail','wholesale'],true)
                     ? $line['price_tier']
-                    : ((int)$line['units'] >= 3 ? 'wholesale' : 'retail');
+                    : ((int)$line['units'] >= $lineMinWholesale ? 'wholesale' : 'retail');
                 $baseUsdCents=isset($line['base_usd_cents']) && is_int($line['base_usd_cents']) ? $line['base_usd_cents'] : null;
                 $exchangeRateScaled=isset($line['exchange_rate_scaled']) && is_int($line['exchange_rate_scaled']) ? $line['exchange_rate_scaled'] : null;
                 DB::table('sale_lines')->insert(['sale_id'=>$sale,'product_id'=>$line['product_id'],'sku'=>$line['sku'],'name'=>$line['name'],

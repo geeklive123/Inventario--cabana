@@ -140,7 +140,12 @@ function ProductDetailDialog({
 
         <div className="mj-detail-grid">
           <div className="mj-detail-box mj-price-box">
-            <div className="mj-detail-box-label">Precio público · 1 a 2 u.</div>
+            <div className="mj-detail-box-label">
+              Precio público
+              {(product.wholesale_min_units ?? 3) > 1
+                ? ` · 1 a ${(product.wholesale_min_units ?? 3) - 1} u.`
+                : ''}
+            </div>
             <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
               {formatNullableCents(product.retail_cents, 'Sin precio')}
             </div>
@@ -153,7 +158,8 @@ function ProductDetailDialog({
 
           <div className="mj-detail-box mj-price-box is-wholesale">
             <div className="mj-detail-box-label">
-              <span className="mj-badge mj-badge-wholesale">Mayorista</span> desde 3 u.
+              <span className="mj-badge mj-badge-wholesale">Mayorista</span> desde{' '}
+              {product.wholesale_min_units ?? 3} u.
             </div>
             <div className="mj-detail-box-value" style={{ fontSize: 19 }}>
               {formatNullableCents(product.wholesale_cents, 'Sin precio')}

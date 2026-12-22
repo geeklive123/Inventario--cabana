@@ -5,6 +5,8 @@ import type { AppScreen, MeResponse } from '../types/api';
  * internos, pantalla guardada tras recargar) pero llevan a la pantalla que cumple esa función.
  * - «Mi caja» vive dentro de «Vender»: sin caja abierta, Vender muestra las cajas para abrir una.
  * - La cajera no tiene panel ni reportes propios: empieza en Vender y consulta stock en Productos.
+ * - Para administración, «Inventario» vive dentro de «Productos»: cada producto muestra su
+ *   stock y su kárdex en la misma ficha.
  * - La administración supervisa las cajas pero no vende: si alguien de administración atiende
  *   una caja, entra con una cuenta de cajera. Solo se le deja llegar a Vender para resolver un
  *   cobro pendiente de verificar en este navegador.
@@ -18,6 +20,14 @@ export function normalizeScreen(
   if (role === 'admin') {
     if (screen === 'pos' && !hasPendingSale) return 'dashboard';
     if (screen === 'cash-sessions') return 'admin-reports';
+    // Productos e Inventario son una sola vista para administración.
+    if (screen === 'inventory') return 'admin-products';
+    // Las sucursales de cada persona se eligen en su propio formulario de Usuarios.
+    if (screen === 'admin-assignments') return 'admin-users';
+    // «Precios y stock por sucursal» quedó dentro de Productos (columna de stock y ficha).
+    if (screen === 'catalog-products') return 'admin-products';
+    // «Migración de catálogo» se eliminó: el catálogo ya está cargado; los productos se crean en Productos.
+    if (screen === 'admin-catalog-imports') return 'admin-products';
     return screen;
   }
   if (screen === 'dashboard') return 'pos';
@@ -37,8 +47,10 @@ export function navOwner(screen: AppScreen, isAdmin: boolean): AppScreen {
       return 'admin-branches';
     case 'admin-assignments':
       return 'admin-users';
+    case 'admin-bank-settings':
+      return 'admin-qr-incidents';
     case 'inventory':
-      return isAdmin ? 'inventory' : 'catalog-products';
+      return isAdmin ? 'admin-products' : 'catalog-products';
     case 'catalog-products':
       return isAdmin ? 'admin-products' : 'catalog-products';
     default:

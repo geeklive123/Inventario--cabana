@@ -239,7 +239,7 @@ Propuesta sobre la rama consolidada, sin publicar ni fusionar. Se revisaron fluj
   - desplegables con diseño propio.
 - **Navegación:**
   - la cajera tiene **Vender** (abrir caja + cobrar), **Mi turno** (efectivo, ingresos, retiros y cierre) y **Productos** (precios, stock e historial);
-  - administración supervisa y no vende: Panel con ventas del día y cajas en uso, Inventario, Reportes, Productos, Migración de catálogo, Incidencias QR, Usuarios (con asignación) y Sucursales y cajas.
+  - administración supervisa y no vende: Panel con ventas del día y cajas en uso, Inventario, Reportes, Productos, Incidencias QR, Usuarios (con asignación) y Sucursales y cajas.
 
   El servidor sigue permitiendo que un administrador asignado venda: ocultarlo es una decisión de menú pendiente de validar con el negocio.
 
@@ -251,10 +251,22 @@ Pruebas con datos ficticios y SQLite en memoria: **108 pruebas PHP (1 omitida) y
 
 Las pruebas Python no se ejecutaron en esta revisión. Quedan pendientes de acordar con el negocio: anulación y devoluciones, arqueo ciego y descuentos. La concurrencia real sigue requiriendo una base InnoDB dedicada.
 
-Propuesta de migración: usar una copia de la base del sistema anterior como fuente principal y el Excel como validación. Detalle en [PROPUESTA_MIGRACION_BD_ANTERIOR.md](../docs/PROPUESTA_MIGRACION_BD_ANTERIOR.md). Pendiente de conversar; no se implementó nada. También queda pendiente definir si los precios se calculan a partir del dólar (tipo de cambio, márgenes, redondeo y aprobación); hoy son valores fijos en bolivianos.
+Propuesta de migración: usar una copia de la base del sistema anterior como fuente principal y el Excel como validación. Detalle en [PROPUESTA_MIGRACION_BD_ANTERIOR.md](../docs/PROPUESTA_MIGRACION_BD_ANTERIOR.md). Pendiente de conversar; no se implementó nada.
+
+## 2026-12-21 — Migración de catálogo eliminada
+
+Se eliminó la pantalla «Migración de catálogo», su API `/api/admin/catalog-imports`, sus servicios, scripts Python y pruebas. La confirmación nunca estuvo habilitada y el catálogo real ya está cargado; los productos se crean en Productos y la mercadería se registra en Recepciones. Las tablas `catalog_import*` quedan sin uso y no se borraron. Detalle en [IMPORTACION.md](IMPORTACION.md).
+
+## 2026-12-21 — Flujo de venta, conteo físico y traslados
+
+Vender tiene un solo buscador (código o nombre) y sus resultados no mueven el carrito. Se añadió nota de venta imprimible desde el navegador, sin valor fiscal; no usa la cola de impresión térmica. Administración suma Recepciones de mercadería (`2026_12_21_000031_create_purchase_receipts`), Bitácora (`2026_12_21_000040_create_audit_logs`), Conteo físico, Traslados entre sucursales (`2026_12_21_000050_create_stock_transfers`), mínimo mayorista configurable por producto (`2026_12_21_000030_add_wholesale_min_units`), «Por atender» en el Panel, filtros por categoría y orden en Productos, y exportación de reportes a Excel. Cada pantalla tiene su dirección, por lo que Atrás y Adelante del navegador funcionan.
 
 ## Automatización de precios en USD, tipos de cambio y edición masiva (`feature/precios-usd-masivos`)
 
 En la rama `feature/precios-usd-masivos` (creada desde `integration/qr-pos-rodrigo` en `52dfe16`) se implementó el sistema administrativo de precios base en USD con tres tipos de cambio comerciales independientes almacenados en base de datos (`Compra = 12.20`, `Público = 13.60`, `Mayorista = 12.40` Bs/USD iniciales) y margen mínimo mayorista configurable sobre `Costo de compra Bs` (`pricing_settings.min_wholesale_margin_cents`, valor inicial `Bs 1.00`), cálculo exacto por enteros escalados sin punto flotante (`Costo de compra Bs` con dos decimales; `Precio público Bs` y `Precio mayorista Bs` redondeados siempre hacia arriba al boliviano entero sin incrementar enteros exactos y elevando automáticamente `Precio mayorista Bs` cuando el tipo de cambio produzca menos ganancia que el margen mínimo), alta/edición de productos con precios pendientes (`null`, nunca `0`), pantalla administrativa **Edición masiva de precios** (13 columnas, filtros, paginación 20/50/100 conservando cambios pendientes, navegación por teclado, pegado desde Excel, precio fijo y ajuste porcentual sobre seleccionados, control optimista `409`), exportación e importación nativa `.xlsx` (`App\Support\XlsxSpreadsheet`, sin dependencias externas), recálculo global atómico con vista previa y auditoría (`exchange_rate_logs` y `product_price_audits`), e integración con el POS preservando la regla mayorista por SKU, el descuento individual del 10%, detección `409 PRICE_CHANGED`, pagos mixtos, ocultamiento estricto de costos/USD/tipos de cambio a cajeras e inmutabilidad de ventas históricas e intentos QR existentes.
 
-Verificación automatizada en SQLite aislada: **163 pruebas PHP aprobadas (1 omitida)**, **32 suites Vitest aprobadas (156 pruebas)** y compilación de producción TypeScript/Vite satisfactoria. Detalle técnico e instrucciones de despliegue seguro en SiteGround (preservando las dos correcciones de compatibilidad del servidor sobre `52dfe16`) en [PRECIOS_USD_TIPOS_CAMBIO_Y_DESPLIEGUE_SITEGROUND.md](../docs/PRECIOS_USD_TIPOS_CAMBIO_Y_DESPLIEGUE_SITEGROUND.md).
+Verificación automatizada en SQLite aislada: **163 pruebas PHP aprobadas (1 omitida)**, **32 suites Vitest aprobadas (156 pruebas)** y compilación de producción TypeScript/Vite satisfactoria. Detalle técnico e instrucciones de despliegue seguro en SiteGround en [PRECIOS_USD_TIPOS_CAMBIO_Y_DESPLIEGUE_SITEGROUND.md](../docs/PRECIOS_USD_TIPOS_CAMBIO_Y_DESPLIEGUE_SITEGROUND.md).
+
+## Consolidación Release 01 (`integration/cabana-release-01`)
+
+Consolida `feature/precios-usd-masivos` (`a8e5a3b`) con `origin/consolidado/propuesta-rodrigo` (`d35d5f8`), incorpora las soluciones permanentes de compatibilidad MySQL/SiteGround (`local_print_jobs` sin bloqueo SQLite-only, `ReportController::sales()` compatible con `ONLY_FULL_GROUP_BY`, preservación de URLs HTTPS externas existentes y normalización controlada de precios provisionales `0` a `NULL` mediante JSON exacto de SKUs), y deja documentada la pre-integración con `feature/cabana-print-online`.

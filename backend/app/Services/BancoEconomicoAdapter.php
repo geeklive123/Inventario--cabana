@@ -59,6 +59,8 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         $this->ready();
         $key='cabana:baneco:token:'.hash('sha256',(string)$this->setting('base_url').'|'.(string)$this->setting('username').'|'.(string)$this->setting('password').'|'.(string)$this->setting('aes_key'));
         $previous=$refresh ? Cache::get($key) : null;
+        // Si otro pedido renueva el token y tarda, se responde como problema del banco (revisable), no como 500.
+        try {
         return Cache::lock($key.':lock',40)->block(5,function () use ($key,$refresh,$previous): string {
         if ($refresh && Cache::get($key)===$previous) Cache::forget($key);
         $cached=Cache::get($key);
@@ -71,6 +73,9 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         Cache::put($key,Crypt::encryptString($token),$ttl);
         return $token;
         });
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+            throw new QrBankException('bank_token_busy');
+        }
     }
     private function decode($response,bool $uncertain=false): array {
         if (!$response->successful()) throw new QrBankException('bank_http_'.$response->status(),$uncertain);
@@ -87,7 +92,9 @@ class BancoEconomicoAdapter implements QrBankAdapter {
             else $out.=$c;
         }
         $data=json_decode($out,true);
-        if (!is_array($data) || (string)($data['responseCode'] ?? $data['response_code'] ?? '')!=='0') throw new QrBankException('bank_invalid_response',$uncertain);
+        $code=is_array($data) ? ($data['responseCode'] ?? $data['response_code'] ?? null) : null;
+        // Un valor no escalar (lista u objeto) se trata como respuesta inválida, nunca como 500.
+        if (!is_scalar($code) || (string)$code!=='0') throw new QrBankException('bank_invalid_response',$uncertain);
         return $data;
     }
     public function generate(QrPaymentAttempt $attempt): array {
@@ -174,7 +181,9 @@ class BancoEconomicoAdapter implements QrBankAdapter {
         if ($response->status()===401) $response=$this->request('GET',$path,token:$this->token(true));
         $data=$this->decode($response);
         if (isset($data['statusQrCode'],$data['statusQRCode']) && $data['statusQrCode']!==$data['statusQRCode']) throw new QrBankException('conflicting_bank_status');
-        $status=(string)($data['statusQrCode'] ?? $data['statusQRCode'] ?? '');
+        $raw=$data['statusQrCode'] ?? $data['statusQRCode'] ?? '';
+        if (!is_scalar($raw)) throw new QrBankException('unknown_bank_status');
+        $status=(string)$raw;
         if ($status==='0') return ['status'=>'pending'];
         if ($status==='9') return ['status'=>'cancelled'];
         if ($status!=='1') throw new QrBankException('unknown_bank_status');

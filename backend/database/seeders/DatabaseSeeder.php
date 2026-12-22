@@ -15,7 +15,8 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
+        // Crea una cuenta con contraseña conocida: jamás fuera de una computadora de desarrollo.
+        if (! app()->environment(['local', 'testing'])) throw new \RuntimeException('El seeder de prueba no se ejecuta en producción.');
 
         User::factory()->create([
             'name' => 'Test User',

@@ -22,12 +22,20 @@ class PosController extends Controller {
         $candidates=User::whereRaw('LOWER(email) = LOWER(?)',[$email])->where('active',true)->orderByRaw('CASE WHEN email = ? THEN 0 ELSE 1 END',[$email])->orderBy('id')->limit(5)->get();
         $user=$candidates->first(fn($candidate)=>Hash::check($data['password'],$candidate->password));
         if ($candidates->isEmpty()) password_verify($data['password'],'$2y$12$'.str_repeat('a',53)); // tiempo similar con o sin usuario
-        if (!$user) throw ValidationException::withMessages(['email'=>'Credenciales inválidas.']);
+        if (!$user) {
+            // Se anota el correo escrito (nunca la contraseña) para detectar intentos repetidos.
+            \App\Services\AuditLog::record('auth.login_failed',null,[],['email'=>mb_substr($email,0,255)]);
+            throw ValidationException::withMessages(['email'=>'Credenciales inválidas.']);
+        }
         Auth::login($user);
         $request->session()->regenerate();
+        \Illuminate\Support\Facades\Cache::put(\App\Providers\AppServiceProvider::knownLoginKey($request),true,now()->addDays(30));
+        \App\Services\AuditLog::record('auth.login',['type'=>'user','id'=>(int)$user->id,'label'=>$user->name]);
         return response()->json(['user'=>['id'=>$request->user()->id,'name'=>$request->user()->name,'role'=>$request->user()->role]]);
     }
-    public function logout(Request $request) { Auth::logout(); $request->session()->invalidate(); $request->session()->regenerateToken(); return response()->noContent(); }
+    public function logout(Request $request) {
+        if ($request->user()) \App\Services\AuditLog::record('auth.logout',['type'=>'user','id'=>(int)$request->user()->id,'label'=>$request->user()->name]);
+        Auth::logout(); $request->session()->invalidate(); $request->session()->regenerateToken(); return response()->noContent(); }
     public function me(Request $request) { return response()->json(['id'=>$request->user()->id,'name'=>$request->user()->name,'email'=>$request->user()->email,'role'=>$request->user()->role,'can_manage_bank_settings'=>(bool)$request->user()->can_manage_bank_settings]); }
     private function branch(Request $request, int $branch): void {
         abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
@@ -61,6 +69,7 @@ class PosController extends Controller {
             'image_urls'=>$p->image_urls === null ? [] : json_decode($p->image_urls,true,512,JSON_THROW_ON_ERROR),
             'retail_cents'=>$p->retail_cents === null ? null : (int)$p->retail_cents,
             'wholesale_cents'=>$p->wholesale_cents === null ? null : (int)$p->wholesale_cents,
+            'wholesale_min_units'=>(int)($p->wholesale_min_units ?? PosService::DEFAULT_WHOLESALE_MIN_UNITS),
             'sell_unit'=>(bool)$p->sell_unit,'sell_dozen'=>(bool)$p->sell_dozen,'sell_box'=>(bool)$p->sell_box,
             'units_per_box'=>$p->units_per_box === null ? null : (int)$p->units_per_box,
             'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : (int)($s->units ?? 0),
@@ -86,7 +95,7 @@ class PosController extends Controller {
         return response()->json($pos->quote((int)$data['branch_id'],$data['items']));
     }
     public function open(Request $request, PosService $pos, PosIdempotency $idempotency) {
-        $data=$request->validate(['register_id'=>'required|integer','opening_cents'=>['required',$this->exactMoney()]]);
+        $data=$request->validate(['register_id'=>'required|integer','opening_cents'=>['required',$this->exactMoney(),self::countedMoney()]]);
         $payload=['register_id'=>(int)$data['register_id'],'opening_cents'=>$data['opening_cents']];
         return $idempotency->execute($request,'open',$payload,201,fn()=>['session_id'=>$pos->open($request->user()->id,$payload['register_id'],$payload['opening_cents'])]);
     }
@@ -117,7 +126,16 @@ class PosController extends Controller {
     public function forceClose(Request $request, PosService $pos, PosIdempotency $idempotency, int $session) {
         $data=$request->validate(['counted_cents'=>['required',self::countedMoney()],'reason'=>['required','string','min:5','max:255',TextInput::plain()]]);
         $payload=['session_id'=>$session,'counted_cents'=>$data['counted_cents'],'reason'=>(string)TextInput::trim($data['reason'])];
-        return $idempotency->execute($request,'force_close',$payload,200,fn()=>$pos->forceClose($request->user()->id,$session,$payload['counted_cents'],$payload['reason']));
+        return $idempotency->execute($request,'force_close',$payload,200,function () use ($request,$pos,$session,$payload) {
+            $result=$pos->forceClose($request->user()->id,$session,$payload['counted_cents'],$payload['reason']);
+            $info=DB::table('register_sessions')->join('registers','registers.id','=','register_sessions.register_id')
+                ->join('users','users.id','=','register_sessions.user_id')->where('register_sessions.id',$session)
+                ->select('registers.name as register_name','registers.branch_id','users.name as cashier_name')->first();
+            \App\Services\AuditLog::record('register_session.force_closed',['type'=>'register_session','id'=>$session,'label'=>$info?->register_name],[],
+                ['reason'=>$payload['reason'],'cashier'=>$info?->cashier_name,'counted_cents'=>$payload['counted_cents'],
+                 'difference_cents'=>$result['difference_cents'] ?? null],$info ? (int)$info->branch_id : null);
+            return $result;
+        });
     }
     public static function countedMoney(): \Closure {
         return function ($attribute,$value,$fail) {

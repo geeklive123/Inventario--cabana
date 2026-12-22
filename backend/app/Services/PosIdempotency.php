@@ -16,7 +16,7 @@ class PosIdempotency {
         $admin=fn()=>DB::table('users')->where('id',$user)->value('role') === 'admin';
         if ($operation === 'open') {
             $branch=DB::table('registers')->where('id',$payload['register_id'])->value('branch_id');
-        } elseif ($operation === 'inventory_movement') {
+        } elseif (in_array($operation,['inventory_movement','receipt','stock_count','stock_transfer'],true)) {
             if (!$admin()) abort(403);
             $branch=$payload['branch_id'];
         } elseif ($operation === 'force_close') {

@@ -35,7 +35,6 @@ if ($Accion -eq 'init') {
     [System.IO.File]::WriteAllText($passwordFile, $password)
 } else {
     $items=@($ready,$db,$keyFile,$passwordFile)
-    if (-not $SimuladorQr) { $items+=@((Join-Path $folder 'fuente_ficticia.xlsx'),(Join-Path $folder 'fuente_ficticia.sqlite')) }
     foreach ($item in $items) {
         if (-not (Test-Path -LiteralPath $item -PathType Leaf)) { throw 'Falta un archivo del entorno temporal; revise la preparación.' }
     }
@@ -68,17 +67,10 @@ $env:DB_CACHE_TABLE = 'cache'
 $env:DB_CACHE_LOCK_TABLE = 'cache_locks'
 $env:QUEUE_CONNECTION = 'sync'
 $env:MUNDO_JUGUETE_SQLITE_TEMPORAL = '1'
-$env:MUNDO_JUGUETE_IMPORT_SOURCE = Join-Path $folder 'fuente_ficticia.xlsx'
-$env:MUNDO_JUGUETE_IMPORT_STAGING = Join-Path $folder 'fuente_ficticia.sqlite'
-if (-not $env:MUNDO_JUGUETE_IMPORT_PYTHON) { $env:MUNDO_JUGUETE_IMPORT_PYTHON = 'python' }
 $phpOptions = @('-d','disable_functions=is_readable','-d',('auto_prepend_file=' + (Join-Path $base 'tests\support\readability-workaround.php')))
 Push-Location $base
 try {
     if ($Accion -eq 'init') {
-        if (-not $SimuladorQr) {
-            & $env:MUNDO_JUGUETE_IMPORT_PYTHON (Join-Path $base 'tools\crear_fuente_demo_sqlite.py')
-            if ($LASTEXITCODE -ne 0) { throw 'Falló la creación de la fuente ficticia.' }
-        }
         & php @phpOptions artisan migrate --force
         if ($LASTEXITCODE -ne 0) { throw 'Fallaron las migraciones de SQLite temporal.' }
         $env:MUNDO_JUGUETE_DEMO_PASSWORD = $password

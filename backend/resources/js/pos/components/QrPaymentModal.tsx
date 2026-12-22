@@ -6,6 +6,7 @@ import {
   RefreshIcon,
   ShieldIcon,
 } from './Icons';
+import { useEffect, useState } from 'react';
 import { useDialog } from '../hooks/useDialog';
 import type { QrAttemptSnapshotLine, QrAttemptStatus } from '../types/api';
 import { formatCentsToBolivianos } from '../utils/money';
@@ -35,6 +36,8 @@ export interface QrPaymentModalProps {
   bankPaymentConfirmed: boolean;
   bankReportedPaid: boolean;
   saleId: number | null;
+  /** Vencimiento del QR (ISO); muestra la cuenta regresiva mientras se espera el pago. */
+  expiresAt?: string | null;
   isSimulationPreview?: boolean;
   simulatedBank?: boolean;
   onCheckNow: () => void;
@@ -58,6 +61,28 @@ function issueCodeDescription(code: string | null): string {
     return 'El importe o moneda reportados por el banco no coinciden con el QR emitido.';
   }
   return `Código reportado por el servidor: ${code}`;
+}
+
+/** Referencia corta para leerla en voz alta; el id completo queda en el título. */
+function shortReference(publicId: string): string {
+  const clean = publicId.replace(/^qri_/, '');
+  return clean.length > 8 ? clean.slice(0, 8) : clean;
+}
+
+function useCountdown(expiresAt: string | null | undefined, active: boolean): string | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active || !expiresAt) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active, expiresAt]);
+  if (!active || !expiresAt) return null;
+  const end = Date.parse(expiresAt);
+  if (Number.isNaN(end)) return null;
+  const left = Math.max(0, Math.round((end - now) / 1000));
+  const minutes = Math.floor(left / 60);
+  return `${minutes}:${String(left % 60).padStart(2, '0')}`;
 }
 
 export function QrPaymentModal(props: QrPaymentModalProps) {
@@ -88,6 +113,7 @@ function QrPaymentDialog({
   bankPaymentConfirmed,
   bankReportedPaid,
   saleId,
+  expiresAt = null,
   isSimulationPreview = false,
   simulatedBank = false,
   onCheckNow,
@@ -108,6 +134,10 @@ function QrPaymentDialog({
     : totalCents;
   const showQrFrame =
     status === 'pending' || status === 'generating' || (isExpired && status !== 'review');
+  // En la espera, el monto va junto al QR; en los demás estados, arriba.
+  const showStage =
+    !isCompletedWithSale && !isCancelled && !isReview && !(status === 'prepared' && !generating);
+  const countdown = useCountdown(expiresAt, status === 'pending' && !isExpired);
   // Esc minimiza (el intento sigue bloqueado); nunca cancela ni descarta el cobro.
   const boxRef = useDialog<HTMLDivElement>({
     onClose: isCompletedWithSale || isCancelled ? onFinishCompleted : onMinimizeLocked,
@@ -122,7 +152,11 @@ function QrPaymentDialog({
       aria-label="Ventana de cobro con QR"
     >
       <div className="mj-modal mj-qr-modal" ref={boxRef} onClick={(e) => e.stopPropagation()}>
-        {simulatedBank && <div className="mj-qr-sim-ribbon">PRUEBA LOCAL — QR SIMULADO. NO ESCANEAR NI REALIZAR PAGOS.</div>}
+        {simulatedBank && (
+          <div className="mj-qr-sim-ribbon">
+            PRUEBA LOCAL — QR SIMULADO. NO ESCANEAR NI REALIZAR PAGOS.
+          </div>
+        )}
         {isSimulationPreview && (
           <div className="mj-qr-sim-ribbon">
             VISTA DE PRUEBA UI-09 — DATOS SIMULADOS (NO EJECUTA COBROS REALES NI MODIFICA STOCK)
@@ -138,14 +172,14 @@ function QrPaymentDialog({
               <h2 className="mj-modal-title" style={{ fontSize: 18.5 }}>
                 {isMixed ? 'Pago mixto · Saldo con código QR' : 'Cobro con código QR'}
               </h2>
-              <div style={{ fontSize: 12, color: 'var(--cb-text-secondary)' }}>
-                {cashierName} · {registerLabel}
+              <div className="mj-qr-subtitle">
+                {registerLabel} · {cashierName}
               </div>
             </div>
           </div>
 
-          <span className="mj-sku-pill" title="Identificador público del intento QR">
-            {publicId}
+          <span className="mj-qr-ref" title={`Referencia del cobro: ${publicId}`}>
+            Ref. {shortReference(publicId)}
           </span>
         </div>
 
@@ -164,6 +198,7 @@ function QrPaymentDialog({
         )}
 
         {/* VISOR OSCURO #263746 CON TOTAL A COBRAR GRANDE E IMPORTE BLOQUEADO */}
+        {!showStage && (
         <div className="mj-pos-total-box mj-qr-total-visor">
           <div className="mj-pos-total-head">
             <span className="mj-pos-total-label">
@@ -184,6 +219,7 @@ function QrPaymentDialog({
             </div>
           )}
         </div>
+        )}
 
         {/* 1) ESTADO COMPLETADO DEFINITIVO (SOLO CON CONFIRMACIÓN DEL BACKEND Y SALE_ID) */}
         {isCompletedWithSale ? (
@@ -368,9 +404,8 @@ function QrPaymentDialog({
                 <div>
                   <strong>Tiempo de espera del QR cumplido (QR expirado)</strong>
                   <p>
-                    No muestres este código para un escaneo nuevo. Como el cliente pudo haber
-                    autorizado el pago segundos antes, <strong>verifica el estado con el servidor</strong>{' '}
-                    antes de tomar otra decisión; el vencimiento visual no cancela un pago en curso.
+                    No lo muestres para un pago nuevo. El cliente pudo pagar justo antes:{' '}
+                    <strong>verifica el pago</strong> antes de cobrar de otra forma.
                   </p>
                 </div>
               </div>
@@ -448,12 +483,29 @@ function QrPaymentDialog({
                 </div>
 
                 <div className="mj-qr-status-column">
+                  <div className="mj-qr-amount">
+                    <span className="mj-qr-amount-label">
+                      {isMixed ? 'Saldo a cobrar por QR' : 'Total a cobrar'}
+                    </span>
+                    <strong className="mj-qr-amount-value">{formatCentsToBolivianos(totalCents)}</strong>
+                    <span className="mj-qr-amount-meta">
+                      <LockIcon size={13} />
+                      Monto fijo · {linesSummary}
+                    </span>
+                    {isMixed && (
+                      <span className="mj-qr-amount-meta">
+                        Total venta: {formatCentsToBolivianos(effectiveSaleTotalCents)} · Efectivo:{' '}
+                        {formatCentsToBolivianos(cashAmountCents)}
+                      </span>
+                    )}
+                  </div>
+
                   {checking ? (
                     <div className="mj-qr-live-status is-verifying" role="status">
                       <div className="mj-spinner mj-spinner-sm" />
                       <div>
-                        <strong>Verificando pago con el servidor...</strong>
-                        <div>Consultando confirmación oficial del banco. Espera un instante.</div>
+                        <strong>Verificando el pago…</strong>
+                        <div>Consultando al banco. Espera un instante.</div>
                       </div>
                     </div>
                   ) : isExpired ? (
@@ -461,15 +513,15 @@ function QrPaymentDialog({
                       <AlertIcon size={19} />
                       <div>
                         <strong>Código vencido para nuevos escaneos</strong>
-                        <div>Pulsa «Verificar estado en servidor» para comprobar si hubo abono.</div>
+                        <div>Pulsa «Verificar pago» para saber si el cliente alcanzó a pagar.</div>
                       </div>
                     </div>
                   ) : isUnknown || communicationError ? (
                     <div className="mj-qr-live-status is-warning" role="status">
                       <AlertIcon size={19} />
                       <div>
-                        <strong>Verificación pendiente de respuesta</strong>
-                        <div>Reintenta la consulta segura sobre este mismo intento {publicId}.</div>
+                        <strong>Sin respuesta del banco</strong>
+                        <div>Vuelve a verificar este mismo cobro. No generes otro QR.</div>
                       </div>
                     </div>
                   ) : (
@@ -478,19 +530,26 @@ function QrPaymentDialog({
                       <div>
                         <strong>{simulatedBank ? 'Esperando confirmación ficticia' : 'Esperando pago del cliente'}</strong>
                         <div>
-                          {simulatedBank ? 'Esta operación no admite pagos reales.' : <>Pide al cliente escanear el QR por{' '}
-                          <strong>{formatCentsToBolivianos(totalCents)}</strong>. La venta se
-                          confirmará automáticamente al recibir validación bancaria.</>}
+                          {simulatedBank
+                            ? 'Esta operación no admite pagos reales.'
+                            : 'Pide al cliente que escanee el código. La venta se registra sola cuando el banco confirma.'}
                         </div>
+                        {countdown && (
+                          <div className="mj-qr-countdown" aria-live="off">
+                            Vence en <strong>{countdown}</strong>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
 
                   {lockedLines.length > 0 && (
-                    <div className="mj-qr-locked-items">
-                      <div className="mj-qr-locked-items-title">Detalle fijado en este QR</div>
+                    <details className="mj-qr-locked-items">
+                      <summary className="mj-qr-locked-items-title">
+                        Ver {lockedLines.length === 1 ? 'el producto' : `los ${lockedLines.length} productos`}
+                      </summary>
                       <ul>
-                        {lockedLines.slice(0, 4).map((line) => (
+                        {lockedLines.slice(0, 6).map((line) => (
                           <li key={`${line.sku}-${line.units}`}>
                             <span>
                               {line.name ?? line.sku} ({line.units} u.)
@@ -498,45 +557,53 @@ function QrPaymentDialog({
                             <strong>{formatCentsToBolivianos(line.subtotal_cents)}</strong>
                           </li>
                         ))}
+                        {lockedLines.length > 6 && <li><span>y {lockedLines.length - 6} más</span></li>}
                       </ul>
+                    </details>
+                  )}
+                  {isMixed && (
+                    <div className="mj-qr-rule-note">
+                      <ShieldIcon size={16} />
+                      <span>
+                        Custodia de efectivo ({formatCentsToBolivianos(cashAmountCents)}):
+                        consérvalo separado sin mezclarlo en gaveta hasta que se confirme este QR
+                        por {formatCentsToBolivianos(totalCents)}.
+                      </span>
                     </div>
                   )}
-
-                  <div className="mj-qr-rule-note">
-                    <ShieldIcon size={16} />
-                    <span>
-                      {isMixed ? (
-                        <>
-                          Custodia de efectivo ({formatCentsToBolivianos(cashAmountCents)}):
-                          consérvalo separado sin mezclarlo en gaveta hasta que se confirme este QR
-                          por {formatCentsToBolivianos(totalCents)}.
-                        </>
-                      ) : (
-                        <>
-                          Seguridad Cabana: la cajera no confirma pagos manualmente y el importe de
-                          un QR emitido no puede modificarse.
-                        </>
-                      )}
-                    </span>
-                  </div>
                 </div>
               </div>
             )}
 
+            {showQrFrame && !isUnknown && (
+              <p className="mj-qr-rule-note">
+                <ShieldIcon size={15} />
+                <span>El monto no se puede cambiar y el pago no se confirma a mano: lo confirma el banco.</span>
+              </p>
+            )}
+
             {status !== 'prepared' && (
-              <div className="mj-modal-footer" style={{ marginTop: 14, paddingTop: 12 }}>
+              <div className="mj-modal-footer mj-qr-footer">
                 <button
                   type="button"
-                  className="mj-btn mj-btn-ghost mj-btn-sm"
+                  className="mj-btn mj-btn-ghost"
                   onClick={onMinimizeLocked}
                   disabled={checking || generating}
+                  title="El cobro sigue pendiente y el carrito queda bloqueado"
                 >
-                  Minimizar (mantiene intento bloqueado)
+                  Minimizar
                 </button>
-                {status === 'pending' && onCancelBank && <button type="button" className="mj-btn mj-btn-secondary"
-                  onClick={onCancelBank} disabled={checking || generating || cancelling}>
-                  {cancelling ? 'Consultando cancelación...' : 'Cancelar QR en el banco'}
-                </button>}                <button
+                {status === 'pending' && onCancelBank && (
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn-secondary"
+                    onClick={onCancelBank}
+                    disabled={checking || generating || cancelling}
+                  >
+                    {cancelling ? 'Cancelando…' : 'Cancelar QR en el banco'}
+                  </button>
+                )}
+                <button
                   type="button"
                   className="mj-btn mj-btn-primary"
                   onClick={onCheckNow}
@@ -545,10 +612,10 @@ function QrPaymentDialog({
                   <RefreshIcon size={16} />
                   <span>
                     {checking
-                      ? 'Verificando con servidor...'
+                      ? 'Verificando…'
                       : communicationError || isUnknown
-                        ? 'Reintentar verificación segura'
-                        : 'Verificar estado en servidor'}
+                        ? 'Reintentar verificación'
+                        : 'Verificar pago'}
                   </span>
                 </button>
               </div>

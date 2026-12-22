@@ -8,7 +8,6 @@ import { ApiError } from '../api/errors';
 import { useAdminBranch } from '../hooks/adminBranch';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
-  BarcodeIcon,
   BranchIcon,
   ImageIcon,
   InventoryIcon,
@@ -29,7 +28,7 @@ import type {
   MeResponse,
   SelectedWorkstation,
 } from '../types/api';
-import { formatNullableCents } from '../utils/money';
+import { formatCentsToBolivianos, formatNullableCents, formatUnits } from '../utils/money';
 
 interface BranchCatalogScreenProps {
   user: MeResponse;
@@ -68,11 +67,6 @@ export function BranchCatalogScreen({
   const [perPage, setPerPage] = useState(25);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
-
-  // Lectura por SKU exacto (sin recortar ceros ni espacios)
-  const [exactSkuInput, setExactSkuInput] = useState('');
-  const [searchingExact, setSearchingExact] = useState(false);
-  const [exactError, setExactError] = useState<string | null>(null);
 
   // Estados de carga y modal de detalle
   const [loadingBranches, setLoadingBranches] = useState(true);
@@ -160,7 +154,6 @@ export function BranchCatalogScreen({
 
   function handleSelectBranch(branchId: number) {
     setSelectedBranchId(branchId);
-    setExactError(null);
     setPage(1);
     void fetchCatalog(branchId, appliedQuery, 1, perPage);
   }
@@ -173,12 +166,31 @@ export function BranchCatalogScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopedBranchId, loadingBranches]);
 
-  function handleCatalogSearchSubmit(event: React.FormEvent) {
+  /** Un código escaneado abre su ficha; cualquier otro texto filtra la lista. */
+  async function handleCatalogSearchSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (selectedBranchId === null) return;
-    setAppliedQuery(searchInput);
+    const branchId = selectedBranchId;
+    const term = searchInput.trim();
+    if (term && !/\s/.test(term)) {
+      setLoadingCatalog(true);
+      try {
+        const found = await findBranchProductByExactSku(branchId, term);
+        setLoadingCatalog(false);
+        setSearchInput(appliedQuery);
+        setDetailProduct(found);
+        return;
+      } catch (err) {
+        if (!(err instanceof ApiError) || err.status !== 404) {
+          setLoadingCatalog(false);
+          setErrorMsg(err instanceof ApiError ? err.message : 'No se pudo buscar el código. Intenta de nuevo.');
+          return;
+        }
+      }
+    }
+    setAppliedQuery(term);
     setPage(1);
-    void fetchCatalog(selectedBranchId, searchInput, 1, perPage);
+    void fetchCatalog(branchId, term, 1, perPage);
   }
 
   function handleClearCatalogSearch() {
@@ -198,38 +210,6 @@ export function BranchCatalogScreen({
     setPerPage(nextPerPage);
     if (selectedBranchId === null) return;
     void fetchCatalog(selectedBranchId, appliedQuery, 1, nextPerPage);
-  }
-
-  async function handleExactSkuSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (selectedBranchId === null) return;
-    setExactError(null);
-
-    // No aplicar .trim() al SKU: se conserva íntegro con ceros iniciales y espacios
-    if (exactSkuInput.trim().length === 0) {
-      setExactError('Escanea o escribe un código para buscar.');
-      return;
-    }
-
-    setSearchingExact(true);
-    try {
-      const found = await findBranchProductByExactSku(selectedBranchId, exactSkuInput);
-      setDetailProduct(found);
-    } catch (err) {
-      if (err instanceof ApiError) {
-        if (err.status === 404) {
-          setExactError(
-            `No hay ningún producto activo con el código «${exactSkuInput.trim()}» en ${activeBranch?.name ?? 'esta sucursal'}.`,
-          );
-        } else {
-          setExactError(err.message);
-        }
-      } else {
-        setExactError('No se pudo buscar el código. Intenta de nuevo.');
-      }
-    } finally {
-      setSearchingExact(false);
-    }
   }
 
   return (
@@ -257,7 +237,7 @@ export function BranchCatalogScreen({
           )}
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() =>
               selectedBranchId !== null
                 ? void fetchCatalog(selectedBranchId, appliedQuery, page, perPage)
@@ -332,60 +312,13 @@ export function BranchCatalogScreen({
             })}
           </div>
 
-          {/* LECTURA RÁPIDA POR SKU EXACTO (/api/products) */}
-          <div className="mj-card">
-            <div className="mj-card-header" style={{ marginBottom: 10 }}>
-              <h2 className="mj-card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <BarcodeIcon size={20} />
-                <span>Buscar por código</span>
-              </h2>
-            </div>
-
-            <FeedbackBanner
-              kind="warning"
-              message={exactError}
-              onDismiss={() => setExactError(null)}
-            />
-
-            <form
-              onSubmit={handleExactSkuSubmit}
-              style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}
-              noValidate
-            >
-              <div style={{ flex: '1 1 240px' }}>
-                <input
-                  type="text"
-                  className="mj-input"
-                  placeholder="Escanea o escribe el SKU, p. ej. 001A"
-                  maxLength={255}
-                  autoComplete="off"
-                  aria-label="SKU exacto a consultar"
-                  value={exactSkuInput}
-                  onChange={(e) => setExactSkuInput(e.target.value)}
-                  disabled={searchingExact}
-                />
-              </div>
-              <button
-                type="submit"
-                className="mj-btn mj-btn-secondary"
-                disabled={searchingExact}
-              >
-                <BarcodeIcon size={18} />
-                <span>{searchingExact ? 'Buscando…' : 'Buscar código'}</span>
-              </button>
-            </form>
-            <p className="mj-field-hint" style={{ margin: '8px 0 0' }}>
-              Se respetan los ceros a la izquierda: 001A no es lo mismo que 1A.
-            </p>
-          </div>
-
           {/* CATÁLOGO PAGINADO (/api/catalog/products) */}
           <div className="mj-card">
             <div className="mj-card-header">
               <h2 className="mj-card-title">
                 Productos en {activeBranch?.name ?? 'sucursal'}
                 <span className="mj-inv-count">
-                  {total} {total === 1 ? 'producto' : 'productos'}
+                  {formatUnits(total)} {total === 1 ? 'producto' : 'productos'}
                 </span>
               </h2>
             </div>
@@ -395,7 +328,7 @@ export function BranchCatalogScreen({
                 <input
                   type="search"
                   className="mj-input"
-                  placeholder="Buscar por SKU, nombre, categoría o marca"
+                  placeholder="Escanea o busca por SKU, nombre, categoría o marca"
                   aria-label="Buscar productos en la sucursal"
                   maxLength={255}
                   value={searchInput}
@@ -528,7 +461,8 @@ export function BranchCatalogScreen({
                                 )}
                                 {p.wholesale_cents !== null && p.wholesale_cents > 0 ? (
                                   <span className="mj-badge mj-badge-wholesale mj-price-wholesale">
-                                    Mayorista {formatNullableCents(p.wholesale_cents, 'Sin precio')}
+                                    Mayorista {formatCentsToBolivianos(p.wholesale_cents)} · desde{' '}
+                                    {p.wholesale_min_units ?? 3} u.
                                   </span>
                                 ) : (
                                   <span className="mj-badge mj-badge-neutral">Mayorista sin configurar</span>

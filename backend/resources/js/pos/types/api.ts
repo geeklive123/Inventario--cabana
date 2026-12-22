@@ -110,6 +110,8 @@ export interface ProductBase {
   image_urls: string[];
   retail_cents: number | null;
   wholesale_cents: number | null;
+  /** Unidades del mismo producto desde las que se cobra mayorista. */
+  wholesale_min_units?: number;
   sell_unit: boolean;
   sell_dozen: boolean;
   sell_box: boolean;
@@ -125,6 +127,30 @@ export interface BranchCatalogProduct extends ProductBase {
   stock_configured: boolean;
 }
 
+/** Stock de un producto en una sucursal, tal como lo muestra InventoryStockBadge. */
+export interface ProductStockSummary {
+  branch_id: number;
+  configured: boolean;
+  mode: StockMode | null;
+  units: number | null;
+  label: string;
+}
+
+/** Stock de un producto en una de las sucursales asignadas. */
+export interface ProductBranchStockRow extends ProductStockSummary {
+  branch_name: string;
+}
+
+/** Filtro de stock del listado de Productos ('out' = controlado y agotado). */
+export type ProductSort = 'name' | 'newest' | 'price_asc' | 'price_desc' | 'stock_asc' | 'stock_desc';
+
+export interface ProductCategory {
+  name: string;
+  products: number;
+}
+
+export type ProductStockFilter = 'all' | 'controlled' | 'unlimited' | 'unconfigured' | 'out';
+
 export interface AdminProduct extends ProductBase {
   active: boolean;
   cost_cents: number | null;
@@ -135,6 +161,8 @@ export interface AdminProduct extends ProductBase {
   usd_linked?: boolean;
   price_status?: ProductPriceStatus;
   prices_updated_at?: string | null;
+  /** Solo si se pidió el listado con una sucursal. */
+  stock?: ProductStockSummary;
 }
 
 export interface AdminProductPayload {
@@ -152,6 +180,7 @@ export interface AdminProductPayload {
   cost_cents?: number | null;
   retail_cents?: number | null;
   wholesale_cents?: number | null;
+  wholesale_min_units?: number;
   image_urls: string[];
   sell_unit: boolean;
   sell_dozen: boolean;
@@ -230,6 +259,8 @@ export type InventoryMovementType =
   | 'adjustment'
   | 'count'
   | 'mode_change'
+  | 'transfer_in'
+  | 'transfer_out'
   | 'sale';
 
 export interface CreateInventoryMovementPayload {
@@ -304,6 +335,10 @@ export interface QuoteLine {
   discount_cents?: number;
   unit_price_cents: number;
   subtotal_cents: number;
+  price_tier?: 'retail' | 'wholesale';
+  wholesale_min_units?: number;
+  retail_cents?: number | null;
+  wholesale_cents?: number | null;
   stock_mode: StockMode;
   stock_units: number | null;
   stock_label: string;
@@ -429,172 +464,10 @@ export interface SaleDetailResponse {
   change_cents: number | null;
   payment_method: string;
   created_at: string;
+  branch_name?: string | null;
+  register_name?: string | null;
+  cashier_name?: string | null;
   lines: SaleDetailLine[];
-}
-
-// ============================================================================
-// Sprint 05 — Migración de Productos: Vista Previa y Conciliación (Solo Admin)
-// ============================================================================
-
-export type ImportRowClassification = 'new' | 'exact_match' | 'conflict';
-export type ImportReviewFilter = 'code' | 'price' | 'presentation' | 'image' | 'stock';
-export type ImportMatchRelation = 'exact' | 'collation' | 'possible_spaces';
-
-export interface CatalogImportBatch {
-  id: number;
-  source_name: string;
-  source_sha256: string | null;
-  staging_sha256: string | null;
-  status: string;
-  created_by: number | null;
-  created_at: string;
-}
-
-export interface StageCatalogImportResponse {
-  id: number;
-  reused: boolean;
-  status: string;
-  rows: number;
-}
-
-export interface ImportCollationInfo {
-  name: string;
-  verified: boolean;
-}
-
-export interface CatalogImportSummary {
-  rows: number;
-  new: number;
-  exact_match: number;
-  conflict: number;
-  code_review: number;
-  price_review: number;
-  presentation_review: number;
-  image_review: number;
-  stock_pending: number;
-}
-
-export interface ImportCatalogMatch {
-  id: number;
-  sku: string;
-  name: string;
-  factory_code: string | null;
-  retail_cents: number;
-  wholesale_cents: number;
-  relation: ImportMatchRelation;
-}
-
-export interface ImportStockCandidate {
-  source_branch: string;
-  quantity_text: string;
-}
-
-export interface ImportRowReview {
-  prices: {
-    issues: string[];
-    public: string | number | null;
-    wholesale: string | number | null;
-    cost: string | number | null;
-    vip: string | number | null;
-    offer: string | number | null;
-  };
-  presentations: {
-    issues: string[];
-    unit: boolean;
-    dozen: boolean;
-    box: boolean;
-    units_per_box: number | string | null;
-  };
-  images: {
-    issues: string[];
-    raw: string;
-  };
-  stock: {
-    issues: string[];
-    raw: string;
-    total: number | string | null;
-    candidates: ImportStockCandidate[];
-  };
-}
-
-export interface CatalogImportPreviewRow {
-  id: number;
-  source_row: number;
-  sku: string;
-  classification: ImportRowClassification;
-  matches: ImportCatalogMatch[];
-  conflicts: string[];
-  code_warnings: string[];
-  code_related_source_rows: number[];
-  code_related_products: Array<{ id: number; sku: string }>;
-  source_conflict_rows: number[];
-  source_conflict_count: number;
-  source_issues: string[];
-  review: ImportRowReview;
-  raw: Record<string, unknown>;
-  proposal_events?: number;
-}
-
-export interface CatalogImportPreviewResponse {
-  batch: CatalogImportBatch;
-  collation: ImportCollationInfo;
-  catalog_sha256: string;
-  result_sha256: string;
-  summary: CatalogImportSummary;
-  generated_at: string;
-  data: CatalogImportPreviewRow[];
-  current_page: number;
-  per_page: number;
-  total_filtered: number;
-  last_page: number;
-}
-
-export interface ImportStockProposalEvent {
-  id: number;
-  branch_id: number;
-  user_id: number | null;
-  quantity_units: number | null;
-  note: string;
-  created_at: string;
-}
-
-export interface CatalogImportRowDetail extends CatalogImportPreviewRow {
-  proposals: ImportStockProposalEvent[];
-}
-
-export interface CatalogImportRowDetailResponse {
-  batch: CatalogImportBatch;
-  collation: ImportCollationInfo;
-  row: CatalogImportRowDetail;
-}
-
-export interface SaveStockProposalPayload {
-  quantity_units: number | null;
-  note: string;
-}
-
-export interface SaveStockProposalResponse {
-  id: number;
-  reused: boolean;
-  status: 'pending_review';
-}
-
-export interface CatalogImportReportRecord {
-  id: number;
-  catalog_import_id: number;
-  user_id: number | null;
-  catalog_sha256: string;
-  result_sha256: string;
-  collation_name: string;
-  collation_verified: boolean;
-  summary: CatalogImportSummary;
-  created_at: string;
-}
-
-export interface SaveCatalogImportReportResponse {
-  id: number;
-  reused: boolean;
-  status: 'preview';
 }
 
 // ============================================================================
@@ -631,6 +504,8 @@ export interface BranchSalesReportResponse {
 
 export interface BranchProductsReportRow {
   sku: string;
+  /** Nombre con el que se vendió (instantánea de la línea de venta). */
+  name?: string | null;
   product_count: number;
   units: number;
   discount_cents?: number;
@@ -866,6 +741,9 @@ export type AppScreen =
   | 'cash-sessions'
   | 'catalog-products'
   | 'inventory'
+  | 'admin-receipts'
+  | 'admin-stock-count'
+  | 'admin-transfers'
   | 'admin-reports'
   | 'admin-products'
   | 'admin-exchange-rates'
@@ -876,7 +754,8 @@ export type AppScreen =
   | 'admin-users'
   | 'admin-assignments'
   | 'admin-branches'
-  | 'admin-registers';
+  | 'admin-registers'
+  | 'admin-audit-log';
 
 // ============================================================================
 // Caja — campos nuevos del contrato QA (pueden faltar en servidores antiguos)
@@ -1122,7 +1001,7 @@ export interface PriceExcelConfirmResponse {
   updated_count: number;
 }
 
-export type PriceAuditSource = 'individual' | 'bulk_grid' | 'excel_import' | 'exchange_rate';
+export type PriceAuditSource = 'individual' | 'bulk_grid' | 'excel_import' | 'exchange_rate' | 'imported_zero_cleanup';
 
 export interface ProductPriceAuditRecord {
   id: number;
@@ -1137,4 +1016,164 @@ export interface ProductPriceAuditRecord {
   new_values: PriceExcelSnapshotValues;
   exchange_rates_snapshot: Record<string, unknown> | null;
   created_at: string | null;
+}
+
+// ============================================================================
+// Recepción de mercadería (contenedores y pedidos)
+// ============================================================================
+
+export interface PurchaseReceiptSummary {
+  id: number;
+  branch_id: number;
+  supplier: string | null;
+  container: string | null;
+  document: string | null;
+  note: string | null;
+  /** manual: registrada aquí; migrated: historial del sistema anterior (no movió stock). */
+  source: 'manual' | 'migrated' | string;
+  total_units: number;
+  total_cost_cents: number | null;
+  line_count: number;
+  user_name: string | null;
+  received_at: string;
+}
+
+export interface PurchaseReceiptLine {
+  product_id: number;
+  sku: string;
+  name: string;
+  units: number;
+  unit_cost_cents: number | null;
+  image_url: string | null;
+}
+
+export interface PurchaseReceiptDetail extends PurchaseReceiptSummary {
+  lines: PurchaseReceiptLine[];
+}
+
+export interface PurchaseReceiptList extends PaginatedResponse<PurchaseReceiptSummary> {
+  totals: { receipts: number; units: number; containers: number };
+}
+
+export interface CreatePurchaseReceiptPayload {
+  supplier: string | null;
+  container: string | null;
+  document: string | null;
+  note: string | null;
+  update_cost: boolean;
+  lines: Array<{ sku: string; units: number; unit_cost_cents: number | null }>;
+}
+
+
+// ============================================================================
+// Bitácora — quién cambió qué y cuándo
+// ============================================================================
+
+export type AuditCategory = 'products' | 'users' | 'access' | 'branches' | 'cash' | 'receipts' | 'bank';
+
+export interface AuditChange {
+  field: string;
+  from: string | number | boolean | string[] | null;
+  to: string | number | boolean | string[] | null;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  /** UTC "Y-m-d H:i:s". */
+  created_at: string;
+  user_id: number | null;
+  user_name: string | null;
+  action: string;
+  subject_type: string | null;
+  subject_id: number | null;
+  subject_label: string | null;
+  branch_id: number | null;
+  branch_name: string | null;
+  changes: AuditChange[];
+  meta: Record<string, string | number | boolean | null>;
+  ip: string | null;
+}
+
+export interface AuditLogParams {
+  q?: string;
+  category?: AuditCategory | '';
+  userId?: number | null;
+  branchId?: number | null;
+  from?: string;
+  to?: string;
+  page?: number;
+  perPage?: number;
+}
+
+// ============================================================================
+// Panel, conteo físico y traslados
+// ============================================================================
+
+export interface BranchAttention {
+  qr_to_review: number;
+  out_of_stock: number;
+  /** Agotados que se vendieron en los últimos 30 días. */
+  out_of_stock_selling: number;
+  /** Cierres con diferencia en los últimos 7 días. */
+  cash_differences: { count: number; total_cents: number };
+  /** Cajas abiertas desde un día anterior. */
+  stale_open_sessions: number;
+}
+
+export interface StockCountPayload {
+  product_id: number;
+  units: number;
+  /** Stock que se mostró al contar; null si no estaba configurado. */
+  expected_units: number | null;
+}
+
+export interface StockCountPendingRow {
+  product_id: number;
+  sku: string;
+  name: string;
+  category: string | null;
+  image_url: string | null;
+  units: number | null;
+}
+
+export interface StockCountRecentRow {
+  id: number;
+  product_id: number;
+  sku: string;
+  name: string;
+  user_name: string;
+  units_before: number | null;
+  units_after: number;
+  created_at: string;
+}
+
+export interface StockCountProgress {
+  since: string;
+  total: number;
+  counted: number;
+  recent: StockCountRecentRow[];
+  pending: PaginatedResponse<StockCountPendingRow>;
+}
+
+export interface StockTransferSummary {
+  id: number;
+  from_branch_id: number;
+  from_branch_name: string;
+  to_branch_id: number;
+  to_branch_name: string;
+  user_name: string;
+  note: string | null;
+  total_units: number;
+  line_count: number;
+  created_at: string;
+}
+
+export interface StockTransferDetail extends StockTransferSummary {
+  lines: Array<{ product_id: number; sku: string; name: string; units: number; image_url: string | null }>;
+}
+
+export interface CreateStockTransferPayload {
+  to_branch_id: number;
+  note: string | null;
+  lines: Array<{ sku: string; units: number }>;
 }

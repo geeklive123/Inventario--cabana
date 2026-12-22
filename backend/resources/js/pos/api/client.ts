@@ -2,6 +2,10 @@ import type {
   AdminBulkPricesListResponse,
   AdminBulkPricesQuery,
   AdminProduct,
+  AuditLogEntry,
+  AuditLogParams,
+  ProductBranchStockRow,
+  ProductStockFilter,
   AdminProductPayload,
   AdminQrIncidentDetailResponse,
   AdminQrIncidentRetryPayload,
@@ -12,6 +16,9 @@ import type {
   BranchCashReportResponse,
   BranchCatalogProduct,
   BranchInventoryItem,
+  CreatePurchaseReceiptPayload,
+  PurchaseReceiptDetail,
+  PurchaseReceiptList,
   BranchInventoryMovementsReportResponse,
   BranchProductsReportResponse,
   BranchSalesReportResponse,
@@ -19,10 +26,6 @@ import type {
   BulkPriceUpdateResponse,
   CashMovementRecord,
   CashReportEventType,
-  CatalogImportBatch,
-  CatalogImportPreviewResponse,
-  CatalogImportReportRecord,
-  CatalogImportRowDetailResponse,
   ChangeStockModePayload,
   CloseRegisterSessionResponse,
   ConfigureStockPayload,
@@ -38,8 +41,6 @@ import type {
   ExchangeRatesPayload,
   ExchangeRatesPreviewResponse,
   IdempotentResult,
-  ImportReviewFilter,
-  ImportRowClassification,
   InventoryMovementRecord,
   InventoryMovementType,
   LoginResponse,
@@ -51,6 +52,14 @@ import type {
   PriceExcelConfirmItemPayload,
   PriceExcelConfirmResponse,
   PriceExcelPreviewResponse,
+  BranchAttention,
+  CreateStockTransferPayload,
+  ProductCategory,
+  ProductSort,
+  StockCountPayload,
+  StockCountProgress,
+  StockTransferDetail,
+  StockTransferSummary,
   ProductBranchStock,
   ProductHistoricalSaleRecord,
   ProductPriceAuditRecord,
@@ -63,12 +72,8 @@ import type {
   RegisterSessionDetail,
   RegisterSessionListItem,
   SaleDetailResponse,
-  SaveCatalogImportReportResponse,
-  SaveStockProposalPayload,
-  SaveStockProposalResponse,
   SessionSaleRecord,
   SessionStatusFilter,
-  StageCatalogImportResponse,
   StockMode,
   StockModeChangeRecord,
   UpdateExchangeRatesResponse,
@@ -507,6 +512,8 @@ export interface BranchCatalogParams {
   q?: string;
   page?: number;
   perPage?: number;
+  /** Primero lo que tiene stock para vender. */
+  availableFirst?: boolean;
 }
 
 export function listBranchCatalogProducts({
@@ -514,6 +521,7 @@ export function listBranchCatalogProducts({
   q,
   page = 1,
   perPage = 25,
+  availableFirst = false,
 }: BranchCatalogParams): Promise<PaginatedResponse<BranchCatalogProduct>> {
   const queryParts = [
     `branch_id=${encodeURIComponent(String(branchId))}`,
@@ -523,6 +531,7 @@ export function listBranchCatalogProducts({
   if (q !== undefined && q !== '') {
     queryParts.push(`q=${encodeURIComponent(q)}`);
   }
+  if (availableFirst) queryParts.push('available_first=1');
   return apiRequest<PaginatedResponse<BranchCatalogProduct>>(
     `/api/catalog/products?${queryParts.join('&')}`,
   );
@@ -540,12 +549,21 @@ export interface AdminProductsParams {
   q?: string;
   page?: number;
   perPage?: number;
+  /** Sucursal cuyo stock se incluye en cada producto. */
+  branchId?: number | null;
+  stock?: ProductStockFilter;
+  category?: string;
+  sort?: ProductSort;
 }
 
 export function listAdminProducts({
   q,
   page = 1,
   perPage = 25,
+  branchId,
+  stock,
+  category,
+  sort,
 }: AdminProductsParams = {}): Promise<PaginatedResponse<AdminProduct>> {
   const queryParts = [
     `page=${encodeURIComponent(String(page))}`,
@@ -554,7 +572,44 @@ export function listAdminProducts({
   if (q !== undefined && q !== '') {
     queryParts.push(`q=${encodeURIComponent(q)}`);
   }
+  if (branchId !== undefined && branchId !== null) {
+    queryParts.push(`branch_id=${encodeURIComponent(String(branchId))}`);
+    if (stock !== undefined && stock !== 'all') queryParts.push(`stock=${encodeURIComponent(stock)}`);
+  }
+  if (category) queryParts.push(`category=${encodeURIComponent(category)}`);
+  if (sort && sort !== 'name') queryParts.push(`sort=${sort}`);
   return apiRequest<PaginatedResponse<AdminProduct>>(`/api/admin/products?${queryParts.join('&')}`);
+}
+
+/** Stock del producto en cada sucursal asignada. */
+export function getAdminProductStocks(productId: number): Promise<ProductBranchStockRow[]> {
+  return apiRequest<ProductBranchStockRow[]>(`/api/admin/products/${productId}/stocks`);
+}
+
+export function listAuditLogs({
+  q,
+  category,
+  userId,
+  branchId,
+  from,
+  to,
+  page = 1,
+  perPage = 50,
+}: AuditLogParams = {}): Promise<PaginatedResponse<AuditLogEntry>> {
+  const params = new URLSearchParams({ page: String(page), per_page: String(perPage) });
+  if (q) params.set('q', q);
+  if (category) params.set('category', category);
+  if (userId) params.set('user_id', String(userId));
+  if (branchId) params.set('branch_id', String(branchId));
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  return apiRequest<PaginatedResponse<AuditLogEntry>>(`/api/admin/audit-logs?${params.toString()}`);
+}
+
+export function listProductAuditLogs(productId: number, page = 1, perPage = 20): Promise<PaginatedResponse<AuditLogEntry>> {
+  return apiRequest<PaginatedResponse<AuditLogEntry>>(
+    `/api/admin/products/${productId}/audit-logs?page=${page}&per_page=${perPage}`,
+  );
 }
 
 export function getAdminProduct(productId: number): Promise<AdminProduct> {
@@ -738,100 +793,6 @@ export function listProductStockModeChanges(
   );
 }
 
-
-// ============================================================================
-// Migración de Productos: Vista Previa y Conciliación — Sprint 05 (Solo Admin)
-// ============================================================================
-
-export function listCatalogImports(): Promise<CatalogImportBatch[]> {
-  return apiRequest<CatalogImportBatch[]>('/api/admin/catalog-imports');
-}
-
-export function stageCatalogImport(): Promise<StageCatalogImportResponse> {
-  return apiRequest<StageCatalogImportResponse>('/api/admin/catalog-imports', {
-    method: 'POST',
-  });
-}
-
-export interface CatalogImportPreviewParams {
-  importId: number;
-  classification?: ImportRowClassification;
-  review?: ImportReviewFilter;
-  q?: string;
-  page?: number;
-  perPage?: number;
-}
-
-export function getCatalogImportPreview({
-  importId,
-  classification,
-  review,
-  q,
-  page = 1,
-  perPage = 25,
-}: CatalogImportPreviewParams): Promise<CatalogImportPreviewResponse> {
-  const queryParts = [
-    `page=${encodeURIComponent(String(page))}`,
-    `per_page=${encodeURIComponent(String(perPage))}`,
-  ];
-  if (classification) {
-    queryParts.push(`classification=${encodeURIComponent(classification)}`);
-  }
-  if (review) {
-    queryParts.push(`review=${encodeURIComponent(review)}`);
-  }
-  if (q !== undefined && q !== '') {
-    queryParts.push(`q=${encodeURIComponent(q)}`);
-  }
-  return apiRequest<CatalogImportPreviewResponse>(
-    `/api/admin/catalog-imports/${importId}/preview?${queryParts.join('&')}`,
-  );
-}
-
-export function getCatalogImportRowDetail(
-  importId: number,
-  rowId: number,
-): Promise<CatalogImportRowDetailResponse> {
-  return apiRequest<CatalogImportRowDetailResponse>(
-    `/api/admin/catalog-imports/${importId}/rows/${rowId}`,
-  );
-}
-
-export function saveCatalogImportStockProposal(
-  importId: number,
-  rowId: number,
-  branchId: number,
-  payload: SaveStockProposalPayload,
-): Promise<SaveStockProposalResponse> {
-  return apiRequest<SaveStockProposalResponse>(
-    `/api/admin/catalog-imports/${importId}/rows/${rowId}/stock-proposals/${branchId}`,
-    {
-      method: 'PUT',
-      body: payload,
-    },
-  );
-}
-
-export function listCatalogImportReports(
-  importId: number,
-  page = 1,
-  perPage = 15,
-): Promise<PaginatedResponse<CatalogImportReportRecord>> {
-  return apiRequest<PaginatedResponse<CatalogImportReportRecord>>(
-    `/api/admin/catalog-imports/${importId}/reports?page=${page}&per_page=${perPage}`,
-  );
-}
-
-export function saveCatalogImportReport(
-  importId: number,
-): Promise<SaveCatalogImportReportResponse> {
-  return apiRequest<SaveCatalogImportReportResponse>(
-    `/api/admin/catalog-imports/${importId}/reports`,
-    {
-      method: 'POST',
-    },
-  );
-}
 
 // ============================================================================
 // Reportes por Sucursal — Sprint 06
@@ -1087,6 +1048,17 @@ export function retryAdminQrIncident(
   );
 }
 
+/** Cierra como «no cobrado» un cobro trabado que el banco no reportó pagado. */
+export function dismissAdminQrIncident(
+  publicId: string,
+  payload: { reason: string },
+): Promise<{ id: string; status: AdminQrIncidentRetryResponse['status']; issue_code: string | null }> {
+  return apiRequest(`/api/admin/qr-incidents/${encodeURIComponent(publicId)}/dismiss`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
 export function getPosCapabilities(): Promise<{
   qr_checkout_enabled: boolean;
   qr_reconciliation_enabled?: boolean;
@@ -1319,4 +1291,107 @@ export function listAdminProductPriceAudits(params: {
   return apiRequest<PaginatedResponse<ProductPriceAuditRecord>>(
     `/api/admin/product-price-audits?${qs.toString()}`,
   );
+}
+
+// ============================================================================
+// Recepción de mercadería
+// ============================================================================
+
+export function listPurchaseReceipts({
+  branchId,
+  q,
+  page = 1,
+  perPage = 25,
+}: {
+  branchId: number;
+  q?: string;
+  page?: number;
+  perPage?: number;
+}): Promise<PurchaseReceiptList> {
+  const params = new URLSearchParams({ page: String(page), per_page: String(perPage) });
+  if (q) params.set('q', q);
+  return apiRequest<PurchaseReceiptList>(
+    `/api/admin/branches/${branchId}/receipts?${params.toString()}`,
+  );
+}
+
+export function getPurchaseReceipt(
+  branchId: number,
+  receiptId: number,
+): Promise<PurchaseReceiptDetail> {
+  return apiRequest<PurchaseReceiptDetail>(`/api/admin/branches/${branchId}/receipts/${receiptId}`);
+}
+
+export function createPurchaseReceipt(
+  branchId: number,
+  payload: CreatePurchaseReceiptPayload,
+  idempotencyKey: string,
+): Promise<PurchaseReceiptDetail> {
+  return apiRequest<PurchaseReceiptDetail>(`/api/admin/branches/${branchId}/receipts`, {
+    method: 'POST',
+    body: payload,
+    idempotencyKey,
+  });
+}
+
+
+// ============================================================================
+// Panel, conteo físico y traslados
+// ============================================================================
+
+export function listProductCategories(): Promise<ProductCategory[]> {
+  return apiRequest<ProductCategory[]>('/api/admin/product-categories');
+}
+
+export function getBranchAttention(branchId: number): Promise<BranchAttention> {
+  return apiRequest<BranchAttention>(`/api/admin/branches/${branchId}/attention`);
+}
+
+export function getStockCountProgress(
+  branchId: number,
+  since: string,
+  page = 1,
+  perPage = 25,
+): Promise<StockCountProgress> {
+  return apiRequest<StockCountProgress>(
+    `/api/admin/branches/${branchId}/stock-count?since=${encodeURIComponent(since)}&page=${page}&per_page=${perPage}`,
+  );
+}
+
+export function saveStockCount(
+  branchId: number,
+  payload: StockCountPayload,
+  idempotencyKey: string,
+): Promise<ProductBranchStock> {
+  return apiRequest<ProductBranchStock>(`/api/admin/branches/${branchId}/stock-count`, {
+    method: 'POST',
+    body: payload,
+    idempotencyKey,
+  });
+}
+
+export function listStockTransfers(
+  branchId: number,
+  page = 1,
+  perPage = 25,
+): Promise<PaginatedResponse<StockTransferSummary>> {
+  return apiRequest<PaginatedResponse<StockTransferSummary>>(
+    `/api/admin/branches/${branchId}/transfers?page=${page}&per_page=${perPage}`,
+  );
+}
+
+export function getStockTransfer(branchId: number, transferId: number): Promise<StockTransferDetail> {
+  return apiRequest<StockTransferDetail>(`/api/admin/branches/${branchId}/transfers/${transferId}`);
+}
+
+export function createStockTransfer(
+  fromBranchId: number,
+  payload: CreateStockTransferPayload,
+  idempotencyKey: string,
+): Promise<StockTransferDetail> {
+  return apiRequest<StockTransferDetail>(`/api/admin/branches/${fromBranchId}/transfers`, {
+    method: 'POST',
+    body: payload,
+    idempotencyKey,
+  });
 }

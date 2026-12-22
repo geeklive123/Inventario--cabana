@@ -10,9 +10,11 @@ const urls: Record<Environment, string> = {
 
 export function BankSettingsScreen({
   simulatedBank = false,
+  embedded = false,
   onCapabilitiesChanged,
 }: {
   simulatedBank?: boolean;
+  embedded?: boolean;
   onCapabilitiesChanged?: () => void;
 }) {
   const [environment, setEnvironment] = useState<Environment>('production');
@@ -73,7 +75,7 @@ export function BankSettingsScreen({
     }
   }
   return <section className="mj-page">
-    <h1 className="mj-page-title">Configuración · Pagos QR — Banco Económico</h1>
+    {embedded ? <h2 className="mj-card-title">Banco Económico</h2> : <h1 className="mj-page-title">Configuración · Pagos QR — Banco Económico</h1>}
     <p>Solo administradores. Los campos vacíos conservan los datos existentes. Al cambiar de ambiente debes ingresar todas las credenciales correspondientes.</p>
     <p>QR: {settings?.enabled ? 'Habilitado' : 'Deshabilitado'} · Estado de validación: {settings?.validation_status === 'success' ? 'Exitosa' : settings?.validation_status === 'failed' ? 'Fallida' : 'Sin validar'} · Fecha: {settings?.validated_at ?? 'No disponible'}</p>
     <p>Guardar la configuración no prueba la conexión ni habilita cobros. La prueba usa los datos guardados y requiere autorización.</p>

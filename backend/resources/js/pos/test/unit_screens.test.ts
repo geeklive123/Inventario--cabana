@@ -31,16 +31,27 @@ describe('normalizeScreen — qué pantalla ve cada rol', () => {
   it('administración conserva sus pantallas propias', () => {
     const own: AppScreen[] = [
       'dashboard',
-      'inventory',
       'admin-reports',
       'admin-products',
       'admin-users',
-      'admin-assignments',
       'admin-branches',
       'admin-registers',
-      'catalog-products',
     ];
     for (const screen of own) expect(normalizeScreen(screen, 'admin')).toBe(screen);
+  });
+
+  it('para administración Inventario vive dentro de Productos', () => {
+    expect(normalizeScreen('inventory', 'admin')).toBe('admin-products');
+    expect(normalizeScreen('inventory', 'cashier')).toBe('inventory');
+  });
+
+  it('las sucursales de cada persona se eligen en Usuarios', () => {
+    expect(normalizeScreen('admin-assignments', 'admin')).toBe('admin-users');
+  });
+
+  it('para administración «Precios y stock por sucursal» quedó dentro de Productos', () => {
+    expect(normalizeScreen('catalog-products', 'admin')).toBe('admin-products');
+    expect(normalizeScreen('catalog-products', 'cashier')).toBe('catalog-products');
   });
 });
 
@@ -51,9 +62,9 @@ describe('navOwner — qué entrada del menú se marca', () => {
     expect(navOwner('workstation', false)).toBe('pos');
   });
 
-  it('el stock de un producto pertenece a Productos para la cajera y a Inventario para administración', () => {
+  it('el stock de un producto pertenece a Productos para los dos roles', () => {
     expect(navOwner('inventory', false)).toBe('catalog-products');
-    expect(navOwner('inventory', true)).toBe('inventory');
+    expect(navOwner('inventory', true)).toBe('admin-products');
   });
 
   it('«Precios y stock por sucursal» se abre desde Productos en administración', () => {

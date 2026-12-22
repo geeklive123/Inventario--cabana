@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  getBranchAttention,
   getBranchProductsReport,
   getBranchSalesReport,
   listAdminRegisters,
@@ -24,19 +25,24 @@ import type {
   AdminRegister,
   AppScreen,
   Branch,
+  BranchAttention,
   BranchProductsReportRow,
   MeResponse,
   SelectedWorkstation,
 } from '../types/api';
 import { formatBusinessTodayLong, formatServerTime, getBusinessTodayYmd } from '../utils/datetime';
-import { formatCentsToBolivianos } from '../utils/money';
+import { formatCentsToBolivianos, formatUnits } from '../utils/money';
 
 interface DashboardScreenProps {
   user: MeResponse;
   workstation: SelectedWorkstation | null;
   onSelectWorkstation: (ws: SelectedWorkstation) => void;
   onNavigate: (screen: AppScreen) => void;
+  /** Abre lo pendiente ya filtrado (agotados, cierres con diferencia, cajas de la sucursal). */
+  onOpenAttention?: (target: AttentionTarget, branchId: number) => void;
 }
+
+export type AttentionTarget = 'qr' | 'out-of-stock' | 'cash-differences' | 'stale-sessions';
 
 interface RegisterRow extends AdminRegister {
   branchName: string;
@@ -65,6 +71,7 @@ export function DashboardScreen({
   workstation,
   onSelectWorkstation,
   onNavigate,
+  onOpenAttention,
 }: DashboardScreenProps) {
   const [loading, setLoading] = useState(true);
   // El panel muestra la sucursal activa del menú.
@@ -82,6 +89,7 @@ export function DashboardScreen({
     active: 0,
     total: 0,
   });
+  const [attention, setAttention] = useState<BranchAttention | null>(null);
   const [mySession, setMySession] = useState<SelectedWorkstation | null>(null);
   const workstationRef = useRef(workstation);
   workstationRef.current = workstation;
@@ -226,6 +234,22 @@ export function DashboardScreen({
     };
   }, [loadSummary]);
 
+  // Los pendientes son de la sucursal activa. Si fallan, el resto del panel sigue igual.
+  useEffect(() => {
+    if (scopedBranchId === null || loading) return;
+    let cancelled = false;
+    getBranchAttention(scopedBranchId)
+      .then((res) => {
+        if (!cancelled) setAttention(res ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setAttention(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scopedBranchId, loading]);
+
   const openRegisters = registers.filter((r) => r.is_open);
   const multiBranch = branches.length > 1;
   const branchLabel =
@@ -249,7 +273,7 @@ export function DashboardScreen({
         <div className="mj-page-actions">
           <button
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() => void loadSummary()}
             disabled={loading}
           >
@@ -286,14 +310,14 @@ export function DashboardScreen({
           tone="is-sky"
           icon={<PackageIcon size={18} />}
           label="Unidades vendidas"
-          value={loading ? '…' : String(today.units)}
+          value={loading ? '…' : formatUnits(today.units)}
           note={
             loading || today.salesCount === 0
               ? 'Desde las 00:00'
               : `${(today.units / today.salesCount).toFixed(1)} por venta`
           }
-          goLabel="Ver inventario"
-          onGo={() => onNavigate('inventory')}
+          goLabel="Ver productos y stock"
+          onGo={() => onNavigate('admin-products')}
         />
         <StatTile
           tone="is-blue"
@@ -331,6 +355,10 @@ export function DashboardScreen({
           onGo={() => onNavigate('admin-users')}
         />
       </div>
+
+      {attention && scopedBranchId !== null && onOpenAttention && (
+        <AttentionList attention={attention} onOpen={(target) => onOpenAttention(target, scopedBranchId)} />
+      )}
 
       <div className="mj-fl-split">
         <section className="mj-fl-group" aria-labelledby="dash-registers-title">
@@ -432,8 +460,11 @@ export function DashboardScreen({
                     {index + 1}
                   </span>
                   <div className="mj-fl-row-main">
-                    <div className="mj-fl-row-title mj-dash-top-sku">{p.sku}</div>
-                    <div className="mj-fl-row-sub">{p.units} u.</div>
+                    <div className="mj-fl-row-title mj-dash-top-name">{p.name || p.sku}</div>
+                    <div className="mj-fl-row-sub">
+                      {p.name ? `${p.sku} · ` : ''}
+                      {formatUnits(p.units)} u.
+                    </div>
                   </div>
                   <span className="mj-fl-row-bar" aria-hidden="true">
                     <span
@@ -450,6 +481,73 @@ export function DashboardScreen({
         </section>
       </div>
     </div>
+  );
+}
+
+function AttentionList({
+  attention,
+  onOpen,
+}: {
+  attention: BranchAttention;
+  onOpen: (target: AttentionTarget) => void;
+}) {
+  const diff = attention.cash_differences;
+  const items: Array<{ target: AttentionTarget; count: number; title: string; detail: string }> = [
+    {
+      target: 'qr' as const,
+      count: attention.qr_to_review,
+      title: attention.qr_to_review === 1 ? 'cobro QR por revisar' : 'cobros QR por revisar',
+      detail: 'Confirma si el dinero entró al banco',
+    },
+    {
+      target: 'stale-sessions' as const,
+      count: attention.stale_open_sessions,
+      title: attention.stale_open_sessions === 1 ? 'caja sin cerrar' : 'cajas sin cerrar',
+      detail: 'Abiertas desde un día anterior',
+    },
+    {
+      target: 'cash-differences' as const,
+      count: diff.count,
+      title: diff.count === 1 ? 'cierre con diferencia' : 'cierres con diferencia',
+      detail: `${diff.total_cents < 0 ? 'Faltan' : 'Sobran'} ${formatCentsToBolivianos(Math.abs(diff.total_cents))} en total, últimos 7 días`,
+    },
+    {
+      target: 'out-of-stock' as const,
+      count: attention.out_of_stock,
+      title: attention.out_of_stock === 1 ? 'producto agotado' : 'productos agotados',
+      detail:
+        attention.out_of_stock_selling > 0
+          ? `${formatUnits(attention.out_of_stock_selling)} se vendieron este último mes`
+          : 'Ninguno se vendió este último mes',
+    },
+  ].filter((item) => item.count > 0);
+
+  return (
+    <section className="mj-fl-group mj-attention" aria-labelledby="dash-attention-title">
+      <div className="mj-fl-group-head">
+        <h2 id="dash-attention-title" className="mj-fl-group-title">
+          Por atender
+        </h2>
+      </div>
+      {items.length === 0 ? (
+        <p className="mj-fl-empty">Todo al día en esta sucursal.</p>
+      ) : (
+        <ul className="mj-attention-list">
+          {items.map((item) => (
+            <li key={item.target}>
+              <button type="button" onClick={() => onOpen(item.target)}>
+                <strong>{formatUnits(item.count)}</strong>
+                <span className="mj-attention-text">
+                  <span>{item.title}</span>
+                  <small>{item.detail}</small>
+                </span>
+                <ChevronRightIcon size={16} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

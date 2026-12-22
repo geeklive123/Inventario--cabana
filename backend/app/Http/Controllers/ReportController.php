@@ -96,8 +96,15 @@ class ReportController extends Controller
             if ($driver === 'sqlite') { $dateExpr="date(sales.created_at, ?)"; $offset=$p['offset_seconds'].' seconds'; }
             elseif (in_array($driver,['mysql','mariadb'],true)) { $dateExpr='DATE(DATE_ADD(sales.created_at, INTERVAL ? SECOND))'; $offset=$p['offset_seconds']; }
             else throw ValidationException::withMessages(['report'=>'Motor de reportes no compatible.']);
-            $query=(clone $base)->selectRaw("$dateExpr AS sale_date, r.id AS register_id, r.name AS register_name, u.id AS cashier_id, u.name AS cashier_name, COUNT(*) AS sales_count, COALESCE(SUM(sales.discount_cents),0) AS discount_cents, COALESCE(SUM($cashExpr),0) AS cash_cents, COALESCE(SUM($qrExpr),0) AS qr_cents, SUM(sales.total_cents) AS total_cents",[$offset])
-                ->groupByRaw("$dateExpr, r.id, r.name, u.id, u.name",[$offset])->orderBy('sale_date')->orderBy('register_id')->orderBy('cashier_id');
+            // Subconsulta proyectando sale_date con un solo enlace de parámetro: compatible con ONLY_FULL_GROUP_BY estricto en MySQL 8 y con SQLite.
+            $rowsSub=(clone $base)->selectRaw(
+                "$dateExpr AS sale_date, r.id AS register_id, r.name AS register_name, u.id AS cashier_id, u.name AS cashier_name, COALESCE(sales.discount_cents,0) AS discount_cents, ($cashExpr) AS cash_cents, ($qrExpr) AS qr_cents, sales.total_cents AS total_cents",
+                [$offset]
+            );
+            $query=DB::query()->fromSub($rowsSub,'sr')
+                ->selectRaw('sr.sale_date, sr.register_id, sr.register_name, sr.cashier_id, sr.cashier_name, COUNT(*) AS sales_count, COALESCE(SUM(sr.discount_cents),0) AS discount_cents, COALESCE(SUM(sr.cash_cents),0) AS cash_cents, COALESCE(SUM(sr.qr_cents),0) AS qr_cents, SUM(sr.total_cents) AS total_cents')
+                ->groupBy('sr.sale_date','sr.register_id','sr.register_name','sr.cashier_id','sr.cashier_name')
+                ->orderBy('sr.sale_date')->orderBy('sr.register_id')->orderBy('sr.cashier_id');
             return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
                 'summary'=>['sales_count'=>$this->integer($total->sales_count),'total_cents'=>$this->integer($total->total_cents),'discount_cents'=>$this->integer($total->discount_cents),'cash_cents'=>$this->integer($total->cash_cents),'qr_cents'=>$this->integer($total->qr_cents)],
                 'details'=>$this->page($query,$request,$p,['register_id','cashier_id','sales_count','discount_cents','cash_cents','qr_cents','total_cents'])]);
@@ -111,8 +118,8 @@ class ReportController extends Controller
         return $this->snapshot(function () use ($request,$branch,$p) {
             $base=$this->salesQuery($branch,$p)->join('sale_lines as l','l.sale_id','=','sales.id');
             $total=(clone $base)->selectRaw('COALESCE(SUM(l.units),0) AS units, COALESCE(SUM(l.discount_cents),0) AS discount_cents, COALESCE(SUM(l.subtotal_cents),0) AS total_cents')->first();
-            $query=(clone $base)->selectRaw('l.sku, COUNT(DISTINCT l.product_id) AS product_count, SUM(l.units) AS units, COALESCE(SUM(l.discount_cents),0) AS discount_cents, SUM(l.subtotal_cents) AS total_cents')
-                ->groupBy('l.sku')->orderBy('l.sku');
+            $query=(clone $base)->selectRaw('l.sku, MAX(l.name) AS name, COUNT(DISTINCT l.product_id) AS product_count, SUM(l.units) AS units, COALESCE(SUM(l.discount_cents),0) AS discount_cents, SUM(l.subtotal_cents) AS total_cents')
+                ->groupBy('l.sku')->orderByDesc('units')->orderByDesc('total_cents')->orderBy('l.sku');
             return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
                 'summary'=>['units'=>$this->integer($total->units),'discount_cents'=>$this->integer($total->discount_cents),'total_cents'=>$this->integer($total->total_cents)],
                 'details'=>$this->page($query,$request,$p,['product_count','units','discount_cents','total_cents'])]);
@@ -168,7 +175,7 @@ class ReportController extends Controller
     {
         $this->access($request,$branch);
         $p=$this->params($request,['product_id'=>'sometimes|integer|min:1','user_id'=>'sometimes|integer|min:1',
-            'type'=>'sometimes|in:initial,mode_change,entry,adjustment,count,sale']);
+            'type'=>'sometimes|in:initial,mode_change,entry,adjustment,count,sale,transfer_in,transfer_out']);
         $query=DB::table('inventory_movements as m')->join('products as p','m.product_id','=','p.id')->join('users as u','m.user_id','=','u.id')
             ->where('m.branch_id',$branch)->where('m.created_at','>=',$p['start'])->where('m.created_at','<',$p['end']);
         if ($request->user()->role !== 'admin') $query->where('p.active',true);

@@ -108,6 +108,9 @@ class RegisterSessionController extends Controller {
     public function sale(Request $request, PosService $pos, int $sale) {
         $row=DB::table('sales')->where('id',$sale)->first(); abort_unless($row,404);
         $pos->sessionForRead($request->user()->id,(int)$row->register_session_id);
+        // Datos del encabezado de la nota de venta impresa.
+        $place=DB::table('register_sessions as s')->join('registers as r','r.id','=','s.register_id')->join('branches as b','b.id','=','r.branch_id')
+            ->join('users as u','u.id','=','s.user_id')->where('s.id',$row->register_session_id)->select('b.name as branch','r.name as register','u.name as cashier')->first();
         $isAdmin=$request->user()->role === 'admin';
         $lines=$this->lines([$sale],$isAdmin)->map(function ($line) { unset($line->sale_id); return $line; })->values();
         $discountUserId=$row->discount_user_id === null ? null : (int)$row->discount_user_id;
@@ -121,6 +124,6 @@ class RegisterSessionController extends Controller {
             'qr_amount_cents'=>$row->qr_amount_cents === null ? null : (int)$row->qr_amount_cents,
             'received_cents'=>$row->received_cents === null ? null : (int)$row->received_cents,
             'change_cents'=>$row->change_cents === null ? null : (int)$row->change_cents,'payment_method'=>$row->payment_method,'created_at'=>$row->created_at,
-            'lines'=>$lines]);
+            'branch_name'=>$place->branch ?? null,'register_name'=>$place->register ?? null,'cashier_name'=>$place->cashier ?? null,'lines'=>$lines]);
     }
 }

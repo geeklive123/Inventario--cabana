@@ -56,6 +56,8 @@ class BankSettingController extends Controller {
             $s->environment=$data['environment']; $s->base_url=$data['base_url']; $s->credentials=$creds;
             $s->enabled=false; $s->validation_status=null; $s->validated_at=null; $s->save();
             DB::table('bank_settings_audits')->insert(['user_id'=>$request->user()->id,'action'=>'configuration_saved','created_at'=>now()]);
+            // Solo el ambiente: nunca usuario, contraseña ni clave del banco.
+            \App\Services\AuditLog::record('bank.settings_saved',null,[],['environment'=>$data['environment']]);
             $legacy=['username'=>config('baneco.username'),'password'=>config('baneco.password'),'aes_key'=>config('baneco.aes_key')];
             foreach ([[$oldUrl,$previousCredentials],[$s->base_url,$creds],[config('baneco.base_url'),$legacy]] as [$url,$c]) {
                 if ($url && isset($c['username'],$c['password'],$c['aes_key'])) {

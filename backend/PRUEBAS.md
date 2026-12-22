@@ -18,7 +18,7 @@ En el sandbox de esta ejecución, `is_readable` devolvió falso para archivos qu
 php -d disable_functions=is_readable -d auto_prepend_file=tests/support/readability-workaround.php vendor/phpunit/phpunit/phpunit --configuration phpunit.xml
 ```
 
-Usar primero las cuatro variables del ejemplo anterior. La adaptación no cambia PHP, dependencias ni configuración de producción y no es necesaria donde `is_readable` funcione. Las pruebas Python requieren `openpyxl`: `python -m unittest discover -s tests -p 'test_*.py' -v` y `python -m unittest discover -s ../cabana-inicio/tests -v`.
+Usar primero las cuatro variables del ejemplo anterior. La adaptación no cambia PHP, dependencias ni configuración de producción y no es necesaria donde `is_readable` funcione. Las pruebas Python de `../cabana-inicio` se ejecutan con `python -m unittest discover -s ../cabana-inicio/tests -v`.
 
 Los datos utilizados por PHPUnit se crean y desaparecen en memoria. El usuario informó que el seeder para datos ficticios persistentes ya se ejecutó en MySQL local; la comprobación del flujo en ese motor sigue pendiente. Ver [DESARROLLO_LOCAL.md](DESARROLLO_LOCAL.md). No ejecutar migraciones ni sembradores contra una base cuya identidad no se haya comprobado.
 
@@ -42,8 +42,6 @@ En cada escenario un proceso coordinador bloquea la fila correspondiente, inicia
 
 La ejecución registrada usó MariaDB 10.4.32 de XAMPP, InnoDB y aislamiento `REPEATABLE-READ`: los cuatro escenarios pasaron. Las pruebas siguen siendo un conjunto limitado de intercalados, no una prueba exhaustiva. Faltan pruebas en otras versiones de MySQL y bajo carga, transporte HTTP real, aperturas simultáneas de caja, venta frente a cambio de precio o modalidad, venta o egreso frente a cierre, y recuperación tras abortos, pérdida de conexión y bloqueos prolongados. No apuntar estas pruebas a la base de desarrollo ni modificar el guard de PHPUnit para hacerlo.
 
-## Sprint 05 — verificación de fuente y colación
+## Sprint 05 — verificación de fuente y colación (eliminado)
 
-Las pruebas Python (`python -m unittest discover -s tests -p 'test_*.py' -v`, con `openpyxl`) crean libros y SQLite ficticios, verifican integridad y detección de cambios y rechazan filas con datos sin SKU. PHPUnit prueba preparación repetible, permisos, vista previa, conflictos, propuestas, reportes y que no se escriben productos ni stock; las pruebas usan fuentes ficticias. La prueba de integración adicional ejecuta el verificador Python real si `MUNDO_JUGUETE_IMPORT_PYTHON` identifica un Python con `openpyxl`; de lo contrario se marca como omitida. Por separado se verificaron anteriormente las 814 filas reales y sus hashes con el verificador Python de solo lectura.
-
-`php tests/mysql_catalog_import/run.php` crea una base MySQL nueva y usa solo datos ficticios para probar colisiones de colación. Comparte el mismo guard de instancia dedicada descrito arriba; no ejecutarlo en el XAMPP compartido. Antes del incidente pasaron las pruebas de mayúsculas, acentos y espacios con MariaDB `utf8mb4_unicode_ci`; la ampliación de reportes no pudo repetirse porque el servidor dejó de estar disponible. Las bases sintéticas creadas quedaron para revisión; no se borraron.
+Las pruebas del importador de catálogo (Python, PHPUnit y `tests/mysql_catalog_import`) se eliminaron con la funcionalidad el 2026-12-21. Ver [IMPORTACION.md](IMPORTACION.md).

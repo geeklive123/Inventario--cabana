@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 
+use App\Services\AuditLog;
 use App\Services\ExchangeRateService;
 use App\Services\UsdPricingService;
 use App\Support\TextInput;
@@ -28,6 +29,7 @@ class ProductController extends Controller {
             'image_urls'=>$p->image_urls === null ? [] : json_decode($p->image_urls,true,512,JSON_THROW_ON_ERROR),
             'retail_cents'=>$p->retail_cents === null ? null : (int)$p->retail_cents,
             'wholesale_cents'=>$p->wholesale_cents === null ? null : (int)$p->wholesale_cents,
+            'wholesale_min_units'=>(int)($p->wholesale_min_units ?? \App\Services\PosService::DEFAULT_WHOLESALE_MIN_UNITS),
             'sell_unit'=>(bool)$p->sell_unit,
             'sell_dozen'=>(bool)$p->sell_dozen,
             'sell_box'=>(bool)$p->sell_box,
@@ -72,6 +74,10 @@ class ProductController extends Controller {
         abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
         $query=DB::table('products')->where('products.active',true);
         $this->search($query,$params['q'] ?? null);
+        // En caja conviene ver primero lo que se puede vender ahora.
+        if ($request->boolean('available_first'))
+            $query->leftJoin('stocks',fn($join)=>$join->on('stocks.product_id','=','products.id')->where('stocks.branch_id','=',$branch))
+                ->orderByRaw("CASE WHEN stocks.mode = 'unlimited' OR stocks.units > 0 THEN 0 ELSE 1 END");
         $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($params['per_page'] ?? 25),['products.*'],'page',(int)($params['page'] ?? 1));
         $page->appends($request->query());
         $stocks=DB::table('stocks')->where('branch_id',$branch)->whereIn('product_id',$page->getCollection()->pluck('id'))->get()->keyBy('product_id');
@@ -90,12 +96,66 @@ class ProductController extends Controller {
 
     public function index(Request $request) {
         $params=$this->filters($request);
-        $query=DB::table('products');
-        $this->search($query,$params['q'] ?? null);
-        $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($params['per_page'] ?? 25),['products.*'],'page',(int)($params['page'] ?? 1));
+        // Stock opcional de una sucursal asignada: Productos e Inventario son una sola vista.
+        $scope=$request->validate(['branch_id'=>'sometimes|integer|min:1','stock'=>'sometimes|in:controlled,unlimited,unconfigured,out',
+            'category'=>'sometimes|nullable|string|max:255','sort'=>'sometimes|in:name,newest,price_asc,price_desc,stock_asc,stock_desc']);
+        $branch=$scope['branch_id'] ?? null;
+        if ($branch !== null)
+            abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
+        $query=DB::table('products'); $this->search($query,$params['q'] ?? null);
+        $columns=['products.*'];
+        if ($branch !== null) {
+            $query->leftJoin('stocks',function ($join) use ($branch) {
+                $join->on('stocks.product_id','=','products.id')->where('stocks.branch_id','=',$branch);
+            });
+            $columns=['products.*','stocks.mode as stock_mode','stocks.units as stock_units','stocks.product_id as stock_product_id'];
+            $filter=$scope['stock'] ?? null;
+            if ($filter === 'unconfigured') $query->whereNull('stocks.product_id');
+            elseif ($filter === 'out') $query->where('stocks.mode','controlled')->where('stocks.units','<=',0);
+            elseif ($filter !== null) $query->where('stocks.mode',$filter);
+        }
+        if (($scope['category'] ?? '') !== '') $query->where('products.category',$scope['category']);
+        $sort=$scope['sort'] ?? 'name';
+        if ($sort === 'newest') $query->orderByDesc('products.created_at')->orderByDesc('products.id');
+        elseif ($sort === 'price_asc') $query->orderBy('products.retail_cents');
+        elseif ($sort === 'price_desc') $query->orderByDesc('products.retail_cents');
+        elseif (in_array($sort,['stock_asc','stock_desc'],true) && $branch !== null)
+            // Lo que no lleva unidades (ilimitado o sin configurar) va al final en ambos sentidos.
+            $query->orderByRaw("CASE WHEN stocks.mode = 'controlled' THEN 0 ELSE 1 END")->orderBy('stocks.units',$sort === 'stock_asc' ? 'asc' : 'desc');
+        $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($params['per_page'] ?? 25),$columns,'page',(int)($params['page'] ?? 1));
         $page->appends($request->query());
-        $page->setCollection($page->getCollection()->map(fn($p)=>$this->data($p,true)));
+        $page->setCollection($page->getCollection()->map(function ($p) use ($branch) {
+            $result=$this->data($p,true);
+            if ($branch !== null) {
+                $configured=$p->stock_product_id !== null;
+                $units=$configured && $p->stock_mode === 'controlled' ? (int)$p->stock_units : null;
+                $result['stock']=['branch_id'=>(int)$branch,'configured'=>$configured,'mode'=>$configured ? $p->stock_mode : null,'units'=>$units,
+                    'label'=>!$configured ? 'Sin configurar' : ($p->stock_mode === 'unlimited' ? 'Ilimitado' : (string)$units)];
+            }
+            return $result;
+        }));
         return response()->json($page);
+    }
+
+    /** Categorías en uso, para el filtro del listado. */
+    public function categories() {
+        return response()->json(DB::table('products')->whereNotNull('category')->where('category','!=','')
+            ->groupBy('category')->orderBy('category')->selectRaw('category as name, COUNT(*) as products')->get()
+            ->map(fn($c)=>['name'=>$c->name,'products'=>(int)$c->products]));
+    }
+
+    /** Stock de un producto en cada sucursal asignada a quien consulta. */
+    public function stocks(Request $request, int $product) {
+        abort_unless(DB::table('products')->where('id',$product)->exists(),404);
+        $branches=DB::table('branches')->join('branch_user','branches.id','=','branch_user.branch_id')
+            ->where('branch_user.user_id',$request->user()->id)->orderBy('branches.name')->orderBy('branches.id')->select('branches.id','branches.name')->get();
+        $stocks=DB::table('stocks')->where('product_id',$product)->whereIn('branch_id',$branches->pluck('id'))->get()->keyBy('branch_id');
+        return response()->json($branches->map(function ($b) use ($stocks) {
+            $s=$stocks->get($b->id); $configured=$s !== null;
+            $units=$configured && $s->mode === 'controlled' ? (int)$s->units : null;
+            return ['branch_id'=>(int)$b->id,'branch_name'=>$b->name,'configured'=>$configured,'mode'=>$configured ? $s->mode : null,'units'=>$units,
+                'label'=>!$configured ? 'Sin configurar' : ($s->mode === 'unlimited' ? 'Ilimitado' : (string)$units)];
+        })->values());
     }
 
     public function show(int $product) {
@@ -106,6 +166,8 @@ class ProductController extends Controller {
 
     /** URL de imagen propia: /media/products/<uuid>.<ext>, relativa o con cualquier host http(s) (filas de demo antiguas). */
     public const IMAGE_URL_PATTERN='~\A(?:https?://[A-Za-z0-9.\-]+(?::[0-9]{1,5})?)?/media/products/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|jpeg|png|webp)\z~D';
+    /** URL HTTPS externa segura conservada de productos importados del catálogo (ej. SiteGround). */
+    private const EXTERNAL_HTTPS_IMAGE_PATTERN='~\Ahttps://[A-Za-z0-9.\-]+(?::[0-9]{1,5})?/\S+\z~D';
 
     private function validated(Request $request, ?object $existing=null, ?array $ratesScaled=null, ?int $minWholesaleMarginCents=null): array {
         foreach (['sku','factory_code','name','category','brand'] as $field) {
@@ -115,6 +177,9 @@ class ProductController extends Controller {
         }
         $id=$existing === null ? null : (int)$existing->id;
         $currentSku=$existing === null ? null : $existing->sku;
+        $existingImages=($existing !== null && $existing->image_urls !== null)
+            ? (json_decode((string)$existing->image_urls,true) ?: [])
+            : [];
 
         $data=$request->validate([
             'sku'=>['required','string','max:255',TextInput::plain(),TextInput::uniqueCi('products','sku',$id,[],$currentSku,'Ya existe un producto con ese SKU (sin distinguir mayúsculas).')],
@@ -128,14 +193,21 @@ class ProductController extends Controller {
             'pricing_mode'=>['sometimes','nullable','string','in:usd,legacy_bs'],
             'pricing_version'=>['sometimes','nullable','integer','min:1'],
             'image_urls'=>'nullable|array|list|max:10',
-            'image_urls.*'=>['required','string','max:2048',function ($attribute,$value,$fail) {
-                if (is_string($value) && preg_match(self::IMAGE_URL_PATTERN,$value) !== 1) $fail('La imagen debe subirse desde el formulario de producto (/media/products/...).');
+            'image_urls.*'=>['required','string','max:2048',function ($attribute,$value,$fail) use ($existingImages) {
+                if (!is_string($value)) return;
+                $isOwnMedia=preg_match(self::IMAGE_URL_PATTERN,$value) === 1;
+                $isPreservedImportedUrl=in_array($value,$existingImages,true)
+                    && preg_match(self::EXTERNAL_HTTPS_IMAGE_PATTERN,$value) === 1;
+                if (!$isOwnMedia && !$isPreservedImportedUrl) {
+                    $fail('La imagen debe subirse desde el formulario de producto (/media/products/...).');
+                }
             }],
             'sell_unit'=>'required|boolean',
             'sell_dozen'=>'required|boolean',
             'sell_box'=>'required|boolean',
             'units_per_box'=>'nullable|integer|min:1|max:100000',
             'active'=>'required|boolean',
+            'wholesale_min_units'=>'sometimes|integer|min:1|max:100000',
         ]);
 
         if ($data['sell_box'] && empty($data['units_per_box'])) {
@@ -202,6 +274,14 @@ class ProductController extends Controller {
             $wholesaleCents=$bsValidated['wholesale_cents'];
         }
 
+        // Las rutas propias /media/products/... se guardan relativas; las URLs HTTPS externas del catálogo importado conservan su dominio.
+        $normalizedImages=array_map(function (string $url): string {
+            if (preg_match(self::IMAGE_URL_PATTERN,$url) === 1) {
+                return (string)preg_replace('~\A[a-z]+://[^/]+~i','',$url);
+            }
+            return $url;
+        },$data['image_urls'] ?? []);
+
         return [
             'sku'=>$data['sku'],
             'factory_code'=>$data['factory_code'] ?? null,
@@ -215,13 +295,45 @@ class ProductController extends Controller {
             'cost_cents'=>$costCents,
             'retail_cents'=>$retailCents,
             'wholesale_cents'=>$wholesaleCents,
-            // Se guardan relativas: no dependen del host/puerto con que se subieron.
-            'image_urls'=>json_encode(array_map(fn($url)=>(string)preg_replace('~\A[a-z]+://[^/]+~i','',$url),$data['image_urls'] ?? []),JSON_THROW_ON_ERROR),
+            'image_urls'=>json_encode($normalizedImages,JSON_THROW_ON_ERROR),
             'sell_unit'=>$data['sell_unit'],
             'sell_dozen'=>$data['sell_dozen'],
             'sell_box'=>$data['sell_box'],
             'units_per_box'=>$data['units_per_box'] ?? null,
             'active'=>$data['active'],
+        ] + (array_key_exists('wholesale_min_units',$data) ? ['wholesale_min_units'=>$data['wholesale_min_units']] : []);
+    }
+
+    /** Campos del producto que registra la bitácora, con tipos estables para comparar. */
+    private const AUDIT_FIELDS=['sku','factory_code','name','description','category','brand',
+        'cost_usd_cents','retail_usd_cents','wholesale_usd_cents',
+        'cost_cents','retail_cents','wholesale_cents',
+        'wholesale_min_units','sell_unit','sell_dozen','sell_box','units_per_box','active','image_count'];
+
+    private static function auditSnapshot(array|object $p): array {
+        $p=(array)$p;
+        $int=fn($v)=>$v === null ? null : (int)$v;
+        $images=is_string($p['image_urls'] ?? null) ? json_decode($p['image_urls'],true) : ($p['image_urls'] ?? []);
+        return [
+            'sku'=>$p['sku'] ?? null,
+            'factory_code'=>$p['factory_code'] ?? null,
+            'name'=>$p['name'] ?? null,
+            'description'=>$p['description'] ?? null,
+            'category'=>$p['category'] ?? null,
+            'brand'=>$p['brand'] ?? null,
+            'cost_usd_cents'=>$int($p['cost_usd_cents'] ?? null),
+            'retail_usd_cents'=>$int($p['retail_usd_cents'] ?? null),
+            'wholesale_usd_cents'=>$int($p['wholesale_usd_cents'] ?? null),
+            'cost_cents'=>$int($p['cost_cents'] ?? null),
+            'retail_cents'=>$int($p['retail_cents'] ?? null),
+            'wholesale_cents'=>$int($p['wholesale_cents'] ?? null),
+            'wholesale_min_units'=>$int($p['wholesale_min_units'] ?? null),
+            'sell_unit'=>(bool)($p['sell_unit'] ?? false),
+            'sell_dozen'=>(bool)($p['sell_dozen'] ?? false),
+            'sell_box'=>(bool)($p['sell_box'] ?? false),
+            'units_per_box'=>$int($p['units_per_box'] ?? null),
+            'active'=>(bool)($p['active'] ?? false),
+            'image_count'=>is_array($images) ? count($images) : 0,
         ];
     }
 
@@ -278,6 +390,9 @@ class ProductController extends Controller {
                 ]);
             }
 
+            AuditLog::record('product.created',['type'=>'product','id'=>(int)$id,'label'=>$created->name.' ('.$created->sku.')'],
+                AuditLog::diff([],self::auditSnapshot($created),['sku','name','cost_usd_cents','retail_usd_cents','wholesale_usd_cents','retail_cents','wholesale_cents','wholesale_min_units','cost_cents']));
+
             return response()->json($this->data($created,true),201);
         },3);
     }
@@ -320,6 +435,7 @@ class ProductController extends Controller {
             $data['updated_at']=$now;
 
             DB::table('products')->where('id',$product)->update($data);
+            $updated=DB::table('products')->where('id',$product)->first();
 
             if ($pricesChanged) {
                 DB::table('product_price_audits')->insert([
@@ -334,7 +450,13 @@ class ProductController extends Controller {
                 ]);
             }
 
-            $updated=DB::table('products')->where('id',$product)->first();
+            $changes=AuditLog::diff(self::auditSnapshot($existing),self::auditSnapshot($updated),self::AUDIT_FIELDS);
+            if ($changes !== []) {
+                $onlyActive=count($changes) === 1 && $changes[0]['field'] === 'active';
+                $action=$onlyActive ? ($updated->active ? 'product.activated' : 'product.deactivated') : 'product.updated';
+                AuditLog::record($action,['type'=>'product','id'=>$product,'label'=>$updated->name.' ('.$updated->sku.')'],$changes);
+            }
+
             return response()->json($this->data($updated,true));
         },3);
     }

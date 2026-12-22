@@ -122,7 +122,7 @@ describe('Descuento individual 10%, Pagos Mixtos y Conciliación con nuevos QR d
       />,
     );
 
-    const skuInput = await screen.findByLabelText('Código SKU exacto');
+    const skuInput = await screen.findByLabelText('Escanea o busca por nombre');
     fireEvent.change(skuInput, { target: { value: 'JUG-20' } });
     fireEvent.click(screen.getByRole('button', { name: /Agregar al carrito/i }));
 
@@ -315,7 +315,7 @@ describe('Descuento individual 10%, Pagos Mixtos y Conciliación con nuevos QR d
       />,
     );
 
-    const skuInput = await screen.findByLabelText('Código SKU exacto');
+    const skuInput = await screen.findByLabelText('Escanea o busca por nombre');
     fireEvent.change(skuInput, { target: { value: 'JUG-50' } });
     fireEvent.click(screen.getByRole('button', { name: /Agregar al carrito/i }));
     await screen.findByText('Castillo Armable');
@@ -347,7 +347,7 @@ describe('Descuento individual 10%, Pagos Mixtos y Conciliación con nuevos QR d
     expect(qrAttemptPayloads[0].cash_amount_cents).toBe(2000);
 
     // Verificar pago en servidor -> registra Venta #777 mixta
-    fireEvent.click(screen.getByRole('button', { name: /Verificar estado en servidor/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Verificar pago/i }));
     expect(
       await screen.findByText(/¡Pago mixto confirmado! Venta #777 registrada/i),
     ).toBeInTheDocument();
@@ -468,7 +468,7 @@ describe('Descuento individual 10%, Pagos Mixtos y Conciliación con nuevos QR d
     ).toBeInTheDocument();
 
     // Permite verificar y completar la venta pendiente
-    fireEvent.click(screen.getByRole('button', { name: /Verificar estado en servidor/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Verificar pago/i }));
     expect(
       await screen.findByText(/¡Pago mixto confirmado! Venta #888 registrada/i),
     ).toBeInTheDocument();

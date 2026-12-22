@@ -12,4 +12,5 @@ afterEach(() => {
   setDevModeOverrideForTests(null);
   localStorage.clear();
   sessionStorage.clear();
+  window.history.replaceState(null, '', '/');
 });

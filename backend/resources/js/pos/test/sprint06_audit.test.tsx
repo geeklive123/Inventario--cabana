@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { isValidIdempotencyKey } from '../utils/idempotency';
-import { setDevModeOverrideForTests } from '../utils/env';
 
 function jsonResponse(
   body: unknown,
@@ -14,102 +13,6 @@ function jsonResponse(
     headers: { 'Content-Type': 'application/json', ...extraHeaders },
   });
 }
-
-describe('Auditoría pre-Sprint 06 — Restricción estricta de datos simulados a entorno de desarrollo', () => {
-  it('en compilación de producción NO ofrece acceso sin sesión a la vista simulada ni activa datos ficticios automáticamente', async () => {
-    setDevModeOverrideForTests(false);
-
-    // 1) Sin sesión activa (/api/me sin conexión) en modo producción
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => {
-        throw new TypeError('Failed to fetch');
-      }),
-    );
-
-    const firstRender = render(<App />);
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Ingresar/i })).toBeInTheDocument();
-    });
-
-    // El botón sin sesión para abrir la simulación del Sprint 05 NO debe existir en producción
-    expect(
-      screen.queryByRole('button', {
-        name: /Abrir vista previa simulada — Sprint 05/i,
-      }),
-    ).not.toBeInTheDocument();
-
-    firstRender.unmount();
-
-    // 2) Con sesión de administrador en producción: si /api/admin/catalog-imports falla, muestra error real y NO carga simulación
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url === '/api/me') {
-          return jsonResponse({
-            id: 1,
-            name: 'Admin Producción',
-            email: 'admin@mundo-juguete.test',
-            role: 'admin',
-          });
-        }
-        if (url === '/api/csrf') {
-          return jsonResponse({ csrf_token: 'csrf-prod-1' });
-        }
-        if (url === '/api/branches' || url === '/api/admin/branches') {
-          return jsonResponse([{ id: 1, name: 'Sucursal Central' }]);
-        }
-        if (url.startsWith('/api/registers')) {
-          return jsonResponse([]);
-        }
-        if (url === '/api/admin/users') {
-          return jsonResponse([
-            {
-              id: 1,
-              name: 'Admin Producción',
-              email: 'admin@mundo-juguete.test',
-              role: 'admin',
-              active: true,
-              branch_ids: [1],
-            },
-          ]);
-        }
-        if (url === '/api/admin/catalog-imports') {
-          return jsonResponse({ message: 'Servicio de revisión no disponible.' }, 503);
-        }
-        return jsonResponse({}, 404);
-      }),
-    );
-
-    render(<App />);
-
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Migración de catálogo$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Servicio de revisión no disponible/i)).toBeInTheDocument();
-    });
-
-    expect(
-      screen.queryByText(/MODO DE DATOS SIMULADOS CLARAMENTE IDENTIFICADO/i),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: /Ver lote simulado/i }),
-    ).not.toBeInTheDocument();
-
-    // Y la confirmación de los 814 productos sigue deshabilitada
-    expect(
-      screen.getByRole('button', {
-        name: /Confirmar importación de 814 productos/i,
-      }),
-    ).toBeDisabled();
-  });
-});
 
 describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante cobro incierto al navegar', () => {
   it('conserva clave y cuerpo exactos tras navegar a Mi turno y volver al POS, y exige vaciar carrito para salir sin reintentar', async () => {
@@ -286,10 +189,10 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled();
+      expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled();
     });
 
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'SKU-LOCK' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
@@ -382,7 +285,7 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
 
     // Segundo escenario: si vuelve a cortarse la red y tras consultar ventas decide finalizar recuperación, se vacía el carrito para impedir reenviar con nueva clave
     failSaleNetwork = true;
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'SKU-LOCK' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
@@ -532,10 +435,10 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Código SKU exacto')).not.toBeDisabled();
+      expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled();
     });
 
-    fireEvent.change(screen.getByLabelText('Código SKU exacto'), {
+    fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
       target: { value: 'SKU-RELOAD' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }));
