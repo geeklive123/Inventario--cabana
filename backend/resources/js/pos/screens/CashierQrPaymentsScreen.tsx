@@ -38,6 +38,7 @@ interface CashierQrPaymentsScreenProps {
   qrCheckoutEnabled?: boolean;
   qrReconciliationEnabled?: boolean;
   onNavigate: (screen: AppScreen) => void;
+  embedded?: boolean;
 }
 
 type QrListFilter = 'all' | 'paid' | 'unpaid' | 'review' | 'cancelled';
@@ -69,6 +70,7 @@ export function CashierQrPaymentsScreen({
   qrCheckoutEnabled = false,
   qrReconciliationEnabled = false,
   onNavigate,
+  embedded = false,
 }: CashierQrPaymentsScreenProps) {
   const canVerifyExistingQr = qrCheckoutEnabled || qrReconciliationEnabled;
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -297,29 +299,32 @@ export function CashierQrPaymentsScreen({
     });
   }, [attempts, filter, searchQuery]);
 
+  const activeSessionMeta = useMemo(
+    () => sessions.find((s) => s.id === selectedSessionId) ?? null,
+    [selectedSessionId, sessions],
+  );
 
   return (
     <section className="mj-page">
       <div className="mj-page-header">
         <div>
-          <h1 className="mj-page-title">Cobros QR</h1>
+          {!embedded && <h1 className="mj-page-title">Pagos QR de Caja</h1>}
           <p className="mj-page-subtitle">
-            {user.role === 'admin'
-              ? 'Cobros QR de cada turno y caja: quién pagó, desde qué banco y cuánto.'
-              : 'Revisa si un QR ya fue pagado.'}
+            {embedded
+              ? 'Supervisión administrativa de cobros QR autorizados y pendientes por turno y caja, con cliente pagador, banco origen, monto y transacción.'
+              : 'Verifica al instante si un QR fue pagado o sigue pendiente, con nombre del cliente, banco origen, monto y número de transacción.'}
           </p>
         </div>
 
         <div className="mj-page-actions">
-          {/* Administración sin permiso bancario no vende: no tiene a dónde ir. */}
-          {(user.role !== 'admin' || user.can_manage_bank_settings) && (
+          {!embedded && (
             <button
               type="button"
-              className="mj-btn mj-btn-secondary mj-btn-sm"
+              className="mj-btn mj-btn-primary mj-btn-sm"
               onClick={() => onNavigate('pos')}
             >
               <CartIcon size={15} />
-              <span>Ir a vender</span>
+              <span>Ir al Punto de Venta</span>
             </button>
           )}
           {selectedSessionId !== null && (
@@ -378,7 +383,8 @@ export function CashierQrPaymentsScreen({
             </label>
             <select
               id="cashier-qr-session-select"
-              className="mj-select mj-qr-session"
+              className="mj-input"
+              style={{ minWidth: 290, maxWidth: 440, height: 36, padding: '4px 10px' }}
               value={selectedSessionId ?? ''}
               disabled={loadingContext || sessions.length === 0}
               onChange={(e) => {
@@ -403,12 +409,73 @@ export function CashierQrPaymentsScreen({
             </select>
           </div>
 
-          <p className="mj-qr-total">
-            Cobrado por QR <strong>{formatCentsToBolivianos(summary.paidCents)}</strong>
-            <span>
-              {summary.paidCount} {summary.paidCount === 1 ? 'pago' : 'pagos'}
+          {activeSessionMeta && (
+            <span
+              className={`mj-badge ${activeSessionMeta.closed_at ? 'mj-badge-neutral' : 'mj-badge-green'}`}
+            >
+              {activeSessionMeta.closed_at
+                ? `Sesión #${activeSessionMeta.id} cerrada`
+                : `● Caja activa: ${activeSessionMeta.register_name} (Sesión #${activeSessionMeta.id})`}
             </span>
-          </p>
+          )}
+        </div>
+      </div>
+
+      {/* RESUMEN RÁPIDO DE COBROS QR DEL TURNO */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+          gap: 12,
+          marginBottom: 14,
+        }}
+      >
+        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #16a34a' }}>
+          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
+            QR Pagados (Confirmados)
+          </div>
+          <div style={{ fontSize: 22, fontWeight: 800, color: '#15803d', marginTop: 2 }}>
+            {formatCentsToBolivianos(summary.paidCents)}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
+            {summary.paidCount} {summary.paidCount === 1 ? 'pago acreditado' : 'pagos acreditados'}
+          </div>
+        </div>
+
+        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #007eba' }}>
+          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
+            Pendientes (Sin pagar aún)
+          </div>
+          <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--mj-ink)', marginTop: 2 }}>
+            {summary.unpaidCount}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
+            Puedes verificar si el cliente ya pagó
+          </div>
+        </div>
+
+        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #f59e0b' }}>
+          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
+            En revisión / Estado incierto
+          </div>
+          <div style={{ fontSize: 22, fontWeight: 800, color: '#b45309', marginTop: 2 }}>
+            {summary.reviewCount}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
+            Retenidos para verificación segura
+          </div>
+        </div>
+
+        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #94a3b8' }}>
+          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
+            QR Cancelados
+          </div>
+          <div style={{ fontSize: 22, fontWeight: 800, color: '#475569', marginTop: 2 }}>
+            {summary.cancelledCount}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
+            Anulados sin cobro
+          </div>
         </div>
       </div>
 

@@ -15,13 +15,11 @@ import {
   ChartBarIcon,
   HomeIcon,
   HistoryIcon,
-  InventoryIcon,
   LogoutIcon,
   MoreIcon,
   PackageIcon,
   QrCodeIcon,
   RegisterIcon,
-  SettingsIcon,
   SidebarCollapseIcon,
   TagIcon,
   UsersIcon,
@@ -85,14 +83,11 @@ interface NavItem {
   screen: AppScreen;
   label: string;
   icon: React.ReactNode;
-  /** Nombre corto dentro de un grupo desplegable. */
-  subLabel?: string;
 }
 
-/** Menú de encargada de inventario: catálogo y precios USD, sin banco ni usuarios. */
+/** Menú de encargada de inventario: solo Productos (catálogo y precios), sin banco ni usuarios. */
 const INVENTORY_CATALOG_ITEMS: NavItem[] = [
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
-  { screen: 'admin-bulk-prices', label: 'Edición masiva de precios', icon: <InventoryIcon /> },
 ];
 
 /** Administración supervisa: no vende ni tiene turno de caja propio. */
@@ -105,10 +100,7 @@ const ADMIN_OPERATION_ITEMS: NavItem[] = [
 /** Breve descripción de cada sección en la hoja "Más" del móvil. */
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'admin-exchange-rates': 'Tipos de cambio Compra, Público y Mayorista',
-  'admin-bulk-prices': 'Edición masiva e importación Excel de precios USD',
-  'qr-payments': 'Ver si un QR ya fue pagado',
-  'admin-qr-incidents': 'Cobros que quedaron por revisar',
-  'admin-bank-settings': 'Conexión con Banco Económico',
+  'admin-qr-incidents': 'Cobros por revisar y conexión del banco',
   'admin-print': 'Dispositivos y trabajos de impresión',
   'admin-users': 'Cuentas del personal',
   'admin-branches': 'Sucursales, cajas y asignaciones',
@@ -116,8 +108,8 @@ const MORE_HINTS: Partial<Record<AppScreen, string>> = {
 };
 
 const ADMIN_ITEMS: NavItem[] = [
-  { screen: 'admin-bulk-prices', label: 'Edición masiva de precios', icon: <InventoryIcon /> },
   { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
+  { screen: 'admin-qr-incidents', label: 'Cobros QR', icon: <QrCodeIcon /> },
   { screen: 'admin-users', label: 'Usuarios', icon: <UsersIcon /> },
   {
     screen: 'admin-branches',
@@ -184,19 +176,8 @@ export function AppShell({
     ? [ADMIN_OPERATION_ITEMS[0], { screen: 'pos', label: 'Caja', icon: <CartIcon /> }, ...ADMIN_OPERATION_ITEMS.slice(1)]
     : ADMIN_OPERATION_ITEMS;
 
-  // Todo lo del QR de Banco Económico va junto, en un grupo desplegable.
-  const qrItems: NavItem[] = [
-    { screen: 'qr-payments', label: 'Cobros QR por turno', subLabel: 'Cobros por turno', icon: <QrCodeIcon /> },
-    { screen: 'admin-qr-incidents', label: 'Incidencias QR', subLabel: 'Incidencias', icon: <AlertIcon size={20} /> },
-    ...(user.can_manage_bank_settings
-      ? [{ screen: 'admin-bank-settings' as const, label: 'Configuración QR', subLabel: 'Configuración', icon: <SettingsIcon /> }]
-      : []),
-  ];
 
   const currentNav = navOwner(activeScreen, usesBranchScope);
-  const qrGroupActive = qrItems.some((item) => item.screen === currentNav);
-  const [qrOpen, setQrOpen] = useState<boolean | null>(null);
-  const qrExpanded = qrOpen ?? qrGroupActive;
 
   const quickItems: {
     screen: AppScreen;
@@ -219,7 +200,6 @@ export function AppShell({
     : isInventory
       ? [
           { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
-          { screen: 'admin-bulk-prices', label: 'Precios USD', icon: <InventoryIcon /> },
         ]
       : cashierNavItems.map(({ screen, label, icon }) => ({
           screen,
@@ -229,7 +209,7 @@ export function AppShell({
 
   // Secciones que no caben en la barra inferior.
   const moreItems = isAdmin
-    ? [...adminOperationNavItems, ...ADMIN_ITEMS.slice(0, 2), ...qrItems, ...ADMIN_ITEMS.slice(2)].filter(
+    ? [...adminOperationNavItems, ...ADMIN_ITEMS].filter(
         (item) => !quickItems.some((quick) => quick.screen === item.screen),
       )
     : isInventory
@@ -428,29 +408,7 @@ export function AppShell({
                 <div className="mj-nav-section-label">Administración</div>
               )}
               <div className="mj-nav-list">
-                {ADMIN_ITEMS.slice(0, 2).map(renderNavItem)}
-                {compact ? (
-                  qrItems.map(renderNavItem)
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className={`mj-nav-btn mj-nav-group ${qrGroupActive && !qrExpanded ? 'is-active' : ''}`}
-                      aria-expanded={qrExpanded}
-                      onClick={() => setQrOpen(!qrExpanded)}
-                    >
-                      <QrCodeIcon />
-                      <span>QR Económico</span>
-                      <ChevronRightIcon size={16} />
-                    </button>
-                    {qrExpanded && (
-                      <div className="mj-nav-sub">
-                        {qrItems.map((item) => renderNavItem({ ...item, label: item.subLabel ?? item.label }))}
-                      </div>
-                    )}
-                  </>
-                )}
-                {ADMIN_ITEMS.slice(2).map(renderNavItem)}
+                {ADMIN_ITEMS.map(renderNavItem)}
               </div>
             </>
           ) : isInventory ? (

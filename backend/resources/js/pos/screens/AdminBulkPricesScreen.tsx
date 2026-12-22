@@ -29,6 +29,7 @@ import { formatServerDateTime } from '../utils/datetime';
 import { resolveImageUrl } from '../utils/imageUrl';
 import { formatNullableCents } from '../utils/money';
 import { setNavigationGuard } from '../utils/navigationGuard';
+import { ProductTabs } from '../components/ProductTabs';
 import {
   calculateCostBsCentsPreview,
   calculateSaleBsCentsPreview,
@@ -809,7 +810,7 @@ export function AdminBulkPricesScreen({
     <div className="mj-bulk-prices-screen">
       <div className="mj-page-header">
         <div>
-          <h1 className="mj-page-title">Edición masiva de precios</h1>
+          <h1 className="mj-page-title">Productos</h1>
           <p className="mj-page-subtitle">
             Escribe los precios en dólares y el sistema calcula los bolivianos.
           </p>
@@ -855,6 +856,8 @@ export function AdminBulkPricesScreen({
           </button>
         </div>
       </div>
+
+      <ProductTabs active="admin-bulk-prices" onNavigate={onNavigate} />
 
       <FeedbackBanner kind="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
       <FeedbackBanner kind="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />

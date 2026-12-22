@@ -15,6 +15,7 @@ import { AdminDialog } from '../components/AdminDialog';
 import { CameraIcon, EditIcon, LinkIcon, TableIcon, WarningIcon } from '../components/AdminIcons';
 import { AuditTimeline } from '../components/AuditTimeline';
 import { BulkProductSheet } from '../components/BulkProductSheet';
+import { ProductTabs } from '../components/ProductTabs';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   ChevronLeftIcon,
@@ -256,6 +257,7 @@ function ProductThumb({ url, onError }: { url: string | null; onError: () => voi
 }
 
 export function AdminProductsScreen({
+  onNavigate,
   initialEditProductId,
   onConsumeInitialEdit,
   user,
@@ -877,6 +879,8 @@ export function AdminProductsScreen({
           </button>
         </div>
       </div>
+
+      <ProductTabs active="admin-products" onNavigate={onNavigate} />
 
       <FeedbackBanner kind="error" message={pageError} onDismiss={() => setPageError(null)} />
       <FeedbackBanner kind="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />

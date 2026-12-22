@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../components/AppShell';
-import { CashierQrPaymentsScreen } from '../screens/CashierQrPaymentsScreen';
+import { QrPaymentsScreen } from '../screens/QrPaymentsScreen';
 import { normalizeScreen } from '../utils/screens';
 import { hashToRoute } from '../utils/route';
 import * as apiClient from '../api/client';
@@ -109,7 +109,7 @@ describe('Rol Encargada de inventario y supervisión administrativa de Cobros QR
     );
 
     expect(screen.getByText('Productos')).toBeInTheDocument();
-    expect(screen.getByText('Edición masiva de precios')).toBeInTheDocument();
+    expect(screen.queryByText('Edición masiva de precios')).not.toBeInTheDocument();
     expect(screen.queryByText('Recepciones')).not.toBeInTheDocument();
     expect(screen.queryByText('Conteo físico')).not.toBeInTheDocument();
     expect(screen.queryByText('Traslados')).not.toBeInTheDocument();
@@ -122,26 +122,23 @@ describe('Rol Encargada de inventario y supervisión administrativa de Cobros QR
   });
 
   it('permite al administrador supervisar cobros QR autorizados por turno sin exponer configuración bancaria si no tiene el permiso', async () => {
-    const admin = {
-      id: 2,
-      name: 'Admin Tienda',
-      email: 'admin.tienda@cabana.bo',
-      role: 'admin' as const,
-      can_manage_bank_settings: false,
-    };
-    const menu = render(
-      <AppShell user={admin} activeScreen="dashboard" onNavigate={() => {}} onLogout={async () => {}} workstation={null}>
-        <div />
-      </AppShell>,
+    render(
+      <QrPaymentsScreen
+        user={{
+          id: 2,
+          name: 'Admin Tienda',
+          email: 'admin.tienda@cabana.bo',
+          role: 'admin',
+          can_manage_bank_settings: false,
+        }}
+      />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /^QR Económico$/i }));
-    expect(screen.getByRole('button', { name: 'Cobros por turno' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Incidencias' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Configuración' })).not.toBeInTheDocument();
-    menu.unmount();
 
-    render(<CashierQrPaymentsScreen user={admin} workstation={null} onNavigate={() => {}} />);
-    expect(screen.queryByRole('button', { name: 'Ir a vender' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Por revisar' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Cobros autorizados por turno' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Configuración del banco' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Cobros autorizados por turno' }));
 
     expect(await screen.findByText('MARIA LOPEZ')).toBeInTheDocument();
     expect(screen.getByText('Banco Unión')).toBeInTheDocument();

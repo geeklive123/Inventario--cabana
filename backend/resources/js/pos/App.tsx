@@ -601,6 +601,9 @@ export function App() {
               initialTab={activeScreen === 'admin-bank-settings' ? 'bank' : 'review'}
               simulatedBank={qrSimulated}
               onCapabilitiesChanged={refreshPosCapabilities}
+              qrCheckoutEnabled={qrCheckoutEnabled}
+              qrReconciliationEnabled={qrReconciliationEnabled}
+              onNavigate={handleNavigate}
             />
           )}
 

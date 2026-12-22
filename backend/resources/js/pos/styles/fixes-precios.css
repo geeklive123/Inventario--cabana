@@ -78,11 +78,6 @@
 /* Avisos de valores que parecen un error. */
 .mj-sense-warning { margin: 8px 0 0; padding: 10px 14px; border: 1px solid #f59e0b; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: 13px; font-weight: 600; }
 
-/* Menú: grupo «QR Económico». */
-.mj-sidebar .mj-nav-group > svg:last-child { margin-left: auto; transition: transform 0.15s ease; }
-.mj-sidebar .mj-nav-group[aria-expanded='true'] > svg:last-child { transform: rotate(90deg); }
-.mj-sidebar .mj-nav-sub { display: flex; flex-direction: column; gap: 2px; margin-left: 20px; }
-
 /* Método de pago: tres botones iguales, icono arriba y una sola línea de nombre. */
 .mj-pay-methods-grid.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .mj-pay-methods-grid.is-three > :nth-child(3) { grid-column: auto; }
@@ -108,3 +103,6 @@
 .mj-qr-modal.is-simple .mj-qr-footer { position: sticky; bottom: 0; background: #fff; margin: 0; padding: 10px 0 4px; }
 .mj-qr-modal.is-simple .mj-modal-header { margin-bottom: 6px !important; }
 .mj-qr-modal.is-simple .mj-qr-stage-grid { gap: 8px; margin-bottom: 0; }
+
+.mj-product-tabs { margin-bottom: 14px; max-width: 100%; overflow-x: auto; }
+.mj-product-tabs .mj-subtab-btn { white-space: nowrap; }

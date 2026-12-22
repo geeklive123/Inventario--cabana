@@ -60,6 +60,10 @@ export function navOwner(screen: AppScreen, isAdmin: boolean): AppScreen {
       return 'admin-branches';
     case 'admin-assignments':
       return 'admin-users';
+    case 'admin-bulk-prices':
+      return 'admin-products';
+    case 'admin-bank-settings':
+      return 'admin-qr-incidents';
     case 'inventory':
       return isAdmin ? 'admin-products' : 'catalog-products';
     case 'catalog-products':
