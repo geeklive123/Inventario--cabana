@@ -133,8 +133,6 @@ export function AppShell({
   onLogout,
   workstation,
   hasUncertainPosSale = false,
-  qrCheckoutEnabled = false,
-  qrReconciliationEnabled = false,
   children,
 }: AppShellProps) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -159,23 +157,22 @@ export function AppShell({
       ? 'Encargada de inventario'
       : 'Cajera';
 
-  const cashierNavItems: NavItem[] = qrCheckoutEnabled || qrReconciliationEnabled
-    ? [
-        { screen: 'pos', label: 'Caja', icon: <CartIcon /> },
-        { screen: 'qr-payments', label: 'Cobros QR', icon: <QrCodeIcon /> },
-        { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
-        { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
-      ]
-    : [
-        { screen: 'pos', label: 'Caja', icon: <CartIcon /> },
-        { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
-        { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
-      ];
+  // La cajera siempre ve sus pagos QR; con el cobro deshabilitado la pantalla es solo de consulta.
+  const cashierNavItems: NavItem[] = [
+    { screen: 'pos', label: 'Punto de venta', icon: <CartIcon /> },
+    { screen: 'qr-payments', label: 'Pagos QR de caja', icon: <QrCodeIcon /> },
+    { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
+    { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
+  ];
 
   const adminOperationNavItems: NavItem[] = user.can_manage_bank_settings
-    ? [ADMIN_OPERATION_ITEMS[0], { screen: 'pos', label: 'Caja', icon: <CartIcon /> }, ...ADMIN_OPERATION_ITEMS.slice(1)]
+    ? [
+        ADMIN_OPERATION_ITEMS[0],
+        { screen: 'pos', label: 'Punto de venta', icon: <CartIcon /> },
+        { screen: 'qr-payments', label: 'Pagos QR de caja', icon: <QrCodeIcon /> },
+        ...ADMIN_OPERATION_ITEMS.slice(1),
+      ]
     : ADMIN_OPERATION_ITEMS;
-
 
   const currentNav = navOwner(activeScreen, usesBranchScope);
 

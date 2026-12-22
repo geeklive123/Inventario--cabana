@@ -169,7 +169,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
         .getAllByRole('button')
         .filter((b) => b.classList.contains('mj-nav-btn'))
         .map((b) => b.textContent?.trim()),
-    ).toEqual(['Caja', 'Mi turno', 'Productos']);
+    ).toEqual(['Punto de venta', 'Pagos QR de caja', 'Mi turno', 'Productos']);
     expect(screen.queryByText('Asignación de sucursales')).not.toBeInTheDocument();
     expect(screen.queryByText('Cajas por sucursal')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Panel$/i })).not.toBeInTheDocument();
@@ -184,7 +184,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
     expect(window.localStorage.getItem('cabana:sidebar-collapsed')).toBe('1');
     // En modo compacto los nombres siguen disponibles para lectores de pantalla.
-    expect(screen.getByRole('button', { name: /^Caja$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Punto de venta$/i })).toBeInTheDocument();
     fireEvent.click(expandBtn);
     expect(screen.getByRole('button', { name: 'Contraer menú' })).toBeInTheDocument();
     expect(window.localStorage.getItem('cabana:sidebar-collapsed')).toBe('0');

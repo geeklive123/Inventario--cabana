@@ -186,7 +186,7 @@ describe('Caja QA — Vender', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Mi turno$/i }));
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Mi turno' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /^Caja$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Punto de venta$/i }));
 
     await waitFor(() => expect(screen.getByLabelText('Cantidad de Pelota Saltarina')).toHaveValue('2'));
     expect(screen.getByText(/Recuperamos el carrito/)).toBeInTheDocument();
@@ -301,7 +301,7 @@ describe('Caja QA — llegada después de iniciar sesión', () => {
       .getAllByRole('button')
       .filter((b) => b.classList.contains('mj-nav-btn'))
       .map((b) => b.textContent?.trim());
-    expect(items).toEqual(['Caja', 'Mi turno', 'Productos']);
-    expect(within(nav).getByRole('button', { name: /^Caja$/ })).toHaveAttribute('aria-current', 'page');
+    expect(items).toEqual(['Punto de venta', 'Pagos QR de caja', 'Mi turno', 'Productos']);
+    expect(within(nav).getByRole('button', { name: /^Punto de venta$/ })).toHaveAttribute('aria-current', 'page');
   });
 });
