@@ -106,3 +106,16 @@
 
 .mj-product-tabs { margin-bottom: 14px; max-width: 100%; overflow-x: auto; }
 .mj-product-tabs .mj-subtab-btn { white-space: nowrap; }
+
+/* Cabana Print */
+.mj-print > .mj-card { margin-bottom: 14px; }
+.mj-print .mj-card-title { margin: 0 0 12px; }
+.mj-print-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; align-items: end; }
+.mj-print-form .mj-field { margin: 0; }
+.mj-print-form .mj-btn { justify-content: center; min-height: 40px; }
+.mj-print-hint { margin: 10px 0 0; font-size: 12px; color: var(--mj-ink-muted); }
+.mj-print-reason { max-width: 420px; }
+.mj-print-revoke:not(:disabled) { color: var(--mj-danger, #dc2626); }
+.mj-print-credential { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-color: #f59e0b; background: #fffbeb; }
+.mj-print-credential p { margin: 4px 0 8px; font-size: 13px; }
+.mj-print-credential code { display: block; font-size: 14px; word-break: break-all; user-select: all; }
