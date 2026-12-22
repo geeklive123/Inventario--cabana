@@ -47,6 +47,8 @@ Route::middleware(['auth', EnsureActiveUser::class, RestrictWarehouseAccess::cla
     Route::get('/registers', [PosController::class, 'registers']);
     Route::get('/products', [PosController::class, 'product']);
     Route::get('/catalog/products', [ProductController::class, 'catalog']);
+    Route::get('/pos/quick-price-preview', [\App\Http\Controllers\PosQuickPriceController::class, 'preview'])->middleware(RequireSection::class.':pos-quick-price');
+    Route::post('/pos/products/{product}/quick-price', [\App\Http\Controllers\PosQuickPriceController::class, 'assign'])->middleware(RequireSection::class.':pos-quick-price');
     Route::post('/quotes', [PosController::class, 'quote']);
     Route::post('/qr-attempts', [QrAttemptController::class, 'store']);
     Route::get('/qr-attempts/{id}', [QrAttemptController::class, 'show']);

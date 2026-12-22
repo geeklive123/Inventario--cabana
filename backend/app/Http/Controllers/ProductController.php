@@ -84,6 +84,7 @@ class ProductController extends Controller {
         $stocks=DB::table('stocks')->where('branch_id',$branch)->whereIn('product_id',$page->getCollection()->pluck('id'))->get()->keyBy('product_id');
         $page->setCollection($page->getCollection()->map(function ($p) use ($stocks) {
             $result=$this->data($p,false);
+            $result['price_status']=$this->pricing->resolvePriceStatus($p);
             $stock=$stocks->get($p->id);
             $mode=$stock->mode ?? 'controlled';
             $result['stock_mode']=$mode;

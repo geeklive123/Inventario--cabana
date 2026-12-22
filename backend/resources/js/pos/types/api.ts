@@ -149,6 +149,7 @@ export interface ProductBase {
 
 export interface BranchCatalogProduct extends ProductBase {
   active?: boolean;
+  price_status?: ProductPriceStatus;
   stock_mode: StockMode;
   stock_units: number | null;
   stock_label: string;
@@ -1055,7 +1056,13 @@ export interface PriceExcelConfirmResponse {
   updated_count: number;
 }
 
-export type PriceAuditSource = 'individual' | 'bulk_grid' | 'excel_import' | 'exchange_rate' | 'imported_zero_cleanup';
+export type PriceAuditSource =
+  | 'individual'
+  | 'bulk_grid'
+  | 'excel_import'
+  | 'exchange_rate'
+  | 'imported_zero_cleanup'
+  | 'pos_quick';
 
 export interface ProductPriceAuditRecord {
   id: number;
@@ -1230,4 +1237,29 @@ export interface CreateStockTransferPayload {
   to_branch_id: number;
   note: string | null;
   lines: Array<{ sku: string; units: number }>;
+}
+
+// ============================================================================
+// Asignación rápida de precio USD desde POS
+// ============================================================================
+
+export interface PosQuickPricePreviewResponse {
+  unit_usd_cents: number;
+  unit_usd_decimal: string | null;
+  cost_cents?: number;
+  retail_cents: number;
+  wholesale_cents: number;
+  purchase_rate_decimal?: string;
+  retail_rate_decimal: string;
+  wholesale_rate_decimal: string;
+}
+
+export interface AssignPosQuickPricePayload {
+  branch_id: number;
+  session_id?: number | null;
+  unit_usd_cents: number;
+}
+
+export interface AssignPosQuickPriceResponse {
+  product: BranchCatalogProduct;
 }

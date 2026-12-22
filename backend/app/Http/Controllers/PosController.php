@@ -77,6 +77,7 @@ class PosController extends Controller {
             'retail_cents'=>$p->retail_cents === null ? null : (int)$p->retail_cents,
             'wholesale_cents'=>$p->wholesale_cents === null ? null : (int)$p->wholesale_cents,
             'wholesale_min_units'=>(int)($p->wholesale_min_units ?? PosService::DEFAULT_WHOLESALE_MIN_UNITS),
+            'price_status'=>app(\App\Services\UsdPricingService::class)->resolvePriceStatus($p),
             'sell_unit'=>(bool)$p->sell_unit,'sell_dozen'=>(bool)$p->sell_dozen,'sell_box'=>(bool)$p->sell_box,
             'units_per_box'=>$p->units_per_box === null ? null : (int)$p->units_per_box,
             'stock_mode'=>$mode,'stock_units'=>$mode === 'unlimited' ? null : (int)($s->units ?? 0),

@@ -83,6 +83,9 @@ import type {
   UpdateExchangeRatesResponse,
   UpdateUserPayload,
   UploadProductImageResponse,
+  PosQuickPricePreviewResponse,
+  AssignPosQuickPricePayload,
+  AssignPosQuickPriceResponse,
 } from '../types/api';
 import { ApiError, buildApiError, type LaravelErrorPayload } from './errors';
 import { reportNetworkFailure } from '../utils/serverStatus';
@@ -1489,5 +1492,21 @@ export function createStockTransfer(
     method: 'POST',
     body: payload,
     idempotencyKey,
+  });
+}
+
+export function previewPosQuickPrice(unitUsdCents: number): Promise<PosQuickPricePreviewResponse> {
+  return apiRequest<PosQuickPricePreviewResponse>(
+    `/api/pos/quick-price-preview?unit_usd_cents=${encodeURIComponent(String(unitUsdCents))}`,
+  );
+}
+
+export function assignPosQuickPrice(
+  productId: number,
+  payload: AssignPosQuickPricePayload,
+): Promise<AssignPosQuickPriceResponse> {
+  return apiRequest<AssignPosQuickPriceResponse>(`/api/pos/products/${productId}/quick-price`, {
+    method: 'POST',
+    body: payload,
   });
 }

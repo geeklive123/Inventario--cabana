@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   apiRequest,
   cancelPreparedQrAttempt,
@@ -41,7 +41,13 @@ import {
   TrashIcon,
 } from '../components/Icons';
 import { QrPaymentModal } from '../components/QrPaymentModal';
-import { ProductSearchResults, canSellNow, optionId } from '../components/ProductSearchResults';
+import { PosQuickPriceModal } from '../components/PosQuickPriceModal';
+import {
+  ProductSearchResults,
+  canSelectInPos,
+  isCompletelyUnpriced,
+  optionId,
+} from '../components/ProductSearchResults';
 import { SaleDetailModal } from '../components/SaleDetailModal';
 import { printSale } from '../utils/printSale';
 import type {
@@ -69,7 +75,7 @@ import {
 } from '../utils/idempotency';
 import { clearCartDraft, readCartDraft, saveCartDraft } from '../utils/cartDraft';
 import { formatServerTime } from '../utils/datetime';
-import { useHasSection } from '../utils/roleSections';
+import { SectionsContext, sectionsOf, useHasSection } from '../utils/roleSections';
 import { clearPendingSale, savePendingSale } from '../utils/pendingSale';
 import { setSaleInProgress } from '../utils/saleInProgress';
 import { findScannedBranchProduct, notFoundMessage } from '../utils/scanLookup';
@@ -433,7 +439,15 @@ export function PosScreen({
   }, [activeQrAttempt?.expiresAt, hasActiveQrLock]);
 
   cartLockedRef.current = saleUncertain || selling || hasActiveQrLock;
-  const saleInProgress = cart.length > 0 || saleUncertain || selling || hasActiveQrLock;
+  const activeSections = useContext(SectionsContext) ?? sectionsOf(user);
+  const canAssignPendingPrice = activeSections.includes('pos-quick-price');
+  const [quickPriceTarget, setQuickPriceTarget] = useState<{
+    product: BranchCatalogProduct;
+    quantityToAdd: number;
+    focusSearch: boolean;
+  } | null>(null);
+  const saleInProgress =
+    cart.length > 0 || saleUncertain || selling || hasActiveQrLock || quickPriceTarget !== null;
   useEffect(() => {
     setSaleInProgress(saleInProgress);
     return () => setSaleInProgress(false);
@@ -550,6 +564,7 @@ export function PosScreen({
 
   useEffect(() => {
     function handlePosShortcuts(e: KeyboardEvent) {
+      if (quickPriceTarget) return;
       if (e.key === 'Escape') {
         if (previewImage) return;
         if (catalogOpen) {
@@ -584,7 +599,7 @@ export function PosScreen({
     }
     window.addEventListener('keydown', handlePosShortcuts);
     return () => window.removeEventListener('keydown', handlePosShortcuts);
-  }, [catalogOpen, checkoutMode, previewImage, quote, saleUncertain, selling]);
+  }, [catalogOpen, checkoutMode, previewImage, quickPriceTarget, quote, saleUncertain, selling]);
 
   // Recalcular cotización en el servidor cada vez que cambia el carrito (salvo cuando está bloqueado en estado incierto)
   const refreshServerQuote = useCallback(async (branchId: number, rows: PosCartRow[]) => {
@@ -863,6 +878,23 @@ export function PosScreen({
 
     const minWholesale = product.wholesale_min_units ?? 3;
 
+    if (isCompletelyUnpriced(product)) {
+      if (canAssignPendingPrice) {
+        closeSearch();
+        setQuickPriceTarget({ product, quantityToAdd, focusSearch });
+        return null;
+      }
+      return reject(
+        `«${product.name}» · ${product.sku} aún no tiene precios configurados. Solicita a administración asignarle precio antes de vender.`,
+      );
+    }
+
+    if (product.price_status === 'incomplete') {
+      return reject(
+        `«${product.name}» · ${product.sku} tiene una configuración parcial de precios. Solicita a administración completarla desde Productos.`,
+      );
+    }
+
     if (
       (product.retail_cents === null || product.retail_cents <= 0) &&
       (product.wholesale_cents === null || product.wholesale_cents <= 0)
@@ -934,8 +966,16 @@ export function PosScreen({
     if (selectedBranchId === null) return { close: true };
     const product = await findScannedBranchProduct(selectedBranchId, code);
     if (!product) return { ok: false, message: notFoundMessage(code) };
+    const willOpenQuickPrice =
+      canAssignPendingPrice &&
+      isCompletelyUnpriced(product) &&
+      product.stock_configured &&
+      (product.stock_mode !== 'controlled' || (product.stock_units ?? 0) > 0) &&
+      (product.sell_unit || product.sell_dozen || product.sell_box);
     const problem = addProductToCart(product, 1, false);
-    return problem ? { ok: false, message: problem } : { ok: true, message: `Agregado: ${product.name}` };
+    if (problem) return { ok: false, message: problem };
+    if (willOpenQuickPrice) return { close: true };
+    return { ok: true, message: `Agregado: ${product.name}` };
   }
 
   const runCatalogSearch = useCallback(async (branchId: number, queryText: string) => {
@@ -1003,7 +1043,7 @@ export function PosScreen({
     // Solo se agrega una coincidencia si la persona la eligió con las flechas.
     const chosen = catalogOpen ? catalogResults[highlighted] : undefined;
     if (chosen) {
-      if (canSellNow(chosen)) handleAddFromCatalog(chosen);
+      if (canSelectInPos(chosen, canAssignPendingPrice)) handleAddFromCatalog(chosen);
       return;
     }
 
@@ -1060,13 +1100,16 @@ export function PosScreen({
       setAddQtyError(parsed.error);
       return;
     }
+    const opensQuickPrice = canAssignPendingPrice && isCompletelyUnpriced(item);
     setAddQtyError(null);
-    addProductToCart(item, parsed.value);
+    addProductToCart(item, parsed.value, !opensQuickPrice);
     closeSearch();
     setSkuInput('');
     setAddQtyInput('1');
     setSkuInfo(null);
-    skuInputRef.current?.focus();
+    if (!opensQuickPrice) {
+      skuInputRef.current?.focus();
+    }
   }
 
   function clearQtyDraft(rowId: string) {
@@ -2140,6 +2183,7 @@ export function PosScreen({
                         loading={loadingCatalog}
                         highlighted={highlighted}
                         onPick={handleAddFromCatalog}
+                        canAssignPendingPrice={canAssignPendingPrice}
                       />
                     )}
                   </div>
@@ -3243,6 +3287,33 @@ export function PosScreen({
           onMinimizeLocked={() => setQrModalOpen(false)}
           onFinishCompleted={handleFinishCompletedOrCancelledQr}
           onViewSaleDetail={(saleId) => void handleOpenSaleLines(saleId)}
+        />
+      )}
+
+      {quickPriceTarget && selectedBranchId !== null && (
+        <PosQuickPriceModal
+          product={quickPriceTarget.product}
+          branchId={selectedBranchId}
+          sessionId={currentSession?.id ?? null}
+          onClose={() => {
+            setQuickPriceTarget(null);
+            window.setTimeout(() => skuInputRef.current?.focus(), 0);
+          }}
+          onAssigned={(updatedProduct, wasConcurrentExisting) => {
+            const qty = quickPriceTarget.quantityToAdd;
+            setQuickPriceTarget(null);
+            setCatalogResults((prev) =>
+              prev.map((item) => (item.id === updatedProduct.id ? updatedProduct : item)),
+            );
+            const problem = addProductToCart(updatedProduct, qty, true);
+            if (!problem) {
+              setSkuInfo(
+                wasConcurrentExisting
+                  ? `Se aplicó el precio vigente de «${updatedProduct.name}» y se agregó al carrito.`
+                  : `Precio guardado para «${updatedProduct.name}» y agregado al carrito.`,
+              );
+            }
+          }}
         />
       )}
 

@@ -20,6 +20,7 @@ class RoleSections {
     private const VIEWS=[
         'dashboard'=>['Panel','Resumen del día: ventas, cajas y pendientes.'],
         'pos'=>['Punto de venta','Abrir una caja y cobrar.'],
+        'pos-quick-price'=>['Asignar precios pendientes desde POS','Cargar el precio en USD de un producto sin precio al escanearlo o elegirlo en caja.'],
         'qr-payments'=>['Pagos QR de caja','Consultar los cobros QR de sus turnos.'],
         'shift'=>['Mi turno','Movimientos y cierre de su propia caja.'],
         'catalog'=>['Productos y stock','La cajera solo consulta. Administrador y Almacén crean productos y corrigen su stock.'],
@@ -36,10 +37,10 @@ class RoleSections {
     ];
     /** rol base → vista → activa al inicio */
     private const OPTIONAL=[
-        'admin'=>['dashboard'=>true,'pos'=>false,'bulk-prices'=>true,'product-labels'=>true,'reports'=>true,
+        'admin'=>['dashboard'=>true,'pos'=>false,'pos-quick-price'=>true,'bulk-prices'=>true,'product-labels'=>true,'reports'=>true,
             'exchange-rates'=>true,'qr-review'=>true,'branches'=>true,'audit-log'=>true,'print'=>true],
         'warehouse'=>['edit-prices'=>false,'bulk-prices'=>false,'product-labels'=>true,'reports'=>false,'exchange-rates'=>false,'audit-log'=>false],
-        'cashier'=>['qr-payments'=>true,'catalog'=>true,'exchange-rates'=>false,'audit-log'=>false],
+        'cashier'=>['pos-quick-price'=>false,'qr-payments'=>true,'catalog'=>true,'exchange-rates'=>false,'audit-log'=>false],
     ];
     private const FIXED=['admin'=>['catalog','edit-prices','users'],'warehouse'=>['catalog'],'cashier'=>['pos','shift']];
     private const NOTES=['admin'=>['qr-payments'=>'Ya lo ve dentro de «Cobros QR».','shift'=>'Ya lo ve dentro de «Reportes».']];

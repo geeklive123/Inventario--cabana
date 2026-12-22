@@ -29,14 +29,20 @@ class AuditLogController extends Controller {
     }
 
     private static function row(object $r): array {
+        $user=request()->user();
+        $canSeeCost=$user !== null && ($user->role !== 'cashier' || app(\App\Services\RoleSections::class)->userAllows($user, 'edit-prices'));
+        $changes=$r->changes === null ? [] : json_decode($r->changes, true);
+        if (!$canSeeCost && is_array($changes)) {
+            $changes=array_values(array_filter($changes, fn($c)=>!in_array($c['field'] ?? null, ['cost_cents', 'cost_usd_cents'], true)));
+        }
         return ['id'=>(int)$r->id, 'created_at'=>$r->created_at, 'user_id'=>$r->user_id === null ? null : (int)$r->user_id,
             'user_name'=>$r->user_name, 'action'=>$r->action, 'subject_type'=>$r->subject_type,
             'subject_id'=>$r->subject_id === null ? null : (int)$r->subject_id, 'subject_label'=>$r->subject_label,
             'branch_id'=>$r->branch_id === null ? null : (int)$r->branch_id, 'branch_name'=>$r->branch_name,
-            'changes'=>$r->changes === null ? [] : json_decode($r->changes, true),
+            'changes'=>$changes,
             'meta'=>$r->meta === null ? (object)[] : json_decode($r->meta, true),
             // Desde qué dirección IP se hizo solo lo ve administración.
-            'ip'=>request()->user()?->role === 'admin' ? $r->ip : null];
+            'ip'=>$user?->role === 'admin' ? $r->ip : null];
     }
 
     private function page(Request $request, $query, array $params) {

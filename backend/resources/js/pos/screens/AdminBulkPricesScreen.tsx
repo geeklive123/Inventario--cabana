@@ -1462,7 +1462,9 @@ export function AdminBulkPricesScreen({
                           ? 'Planilla masiva'
                           : a.source === 'excel_import'
                             ? 'Importación Excel'
-                            : 'Tipo de cambio';
+                            : a.source === 'pos_quick'
+                              ? 'Asignación rápida POS'
+                              : 'Tipo de cambio';
                     return (
                       <tr key={a.id}>
                         <td>{formatServerDateTime(a.created_at)}</td>

@@ -402,7 +402,7 @@ class AdminBulkPriceController extends Controller
     {
         $params = $request->validate([
             'sku' => 'sometimes|nullable|string|max:255',
-            'source' => 'sometimes|nullable|string|in:all,individual,bulk_grid,excel_import,exchange_rate',
+            'source' => 'sometimes|nullable|string|in:all,individual,bulk_grid,excel_import,exchange_rate,pos_quick',
             'page' => 'sometimes|integer|min:1|max:10000',
             'per_page' => 'sometimes|integer|min:1|max:100',
         ]);

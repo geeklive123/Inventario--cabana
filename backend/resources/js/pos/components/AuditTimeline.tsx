@@ -18,6 +18,7 @@ import {
 const ACTIONS: Record<string, string> = {
   'product.created': 'creó el producto',
   'product.updated': 'editó el producto',
+  'product.pos_price_assigned': 'asignó desde caja el precio de',
   'product.activated': 'activó el producto',
   'product.deactivated': 'desactivó el producto',
   'product.cost_from_receipt': 'actualizó el costo, desde una recepción, de',
@@ -110,10 +111,14 @@ const META_LABELS: Record<string, string> = {
   from_branch: 'Desde',
   to_branch: 'Hacia',
   update_cost: 'Actualizó costos',
+  unit_usd_cents: 'Precio USD',
+  register: 'Caja',
+  register_id: 'ID caja',
+  session_id: 'Turno',
 };
 
 const MONEY_FIELDS = new Set(['cost_cents', 'retail_cents', 'wholesale_cents', 'counted_cents', 'difference_cents']);
-const USD_FIELDS = new Set(['cost_usd_cents', 'retail_usd_cents', 'wholesale_usd_cents']);
+const USD_FIELDS = new Set(['cost_usd_cents', 'retail_usd_cents', 'wholesale_usd_cents', 'unit_usd_cents']);
 const PRICE_FIELDS = new Set([
   'cost_cents',
   'retail_cents',
@@ -135,7 +140,7 @@ function formatValue(field: string, value: AuditChange['from']): string {
   if (field === 'wholesale_min_units') return `${value} u.`;
   if (field === 'image_count') return `${value} ${value === 1 ? 'foto' : 'fotos'}`;
   if (field === 'environment') return value === 'production' ? 'Producción' : value === 'certification' ? 'Certificación' : String(value);
-  if (field === 'receipt_id') return `#${value}`;
+  if (field === 'receipt_id' || field === 'session_id' || field === 'register_id') return `#${value}`;
   if (typeof value === 'boolean') return value ? 'Sí' : 'No';
   return String(value);
 }
