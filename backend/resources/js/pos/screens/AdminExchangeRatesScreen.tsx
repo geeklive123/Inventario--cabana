@@ -652,7 +652,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                   style={{
                     padding: 14,
                     borderRadius: 10,
-                    border: '1px solid var(--mj-primary, #007EBA)',
+                    border: '1px solid var(--mj-primary)',
                     background: '#FFFFFF',
                   }}
                 >
@@ -672,7 +672,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                       </span>
                       <span style={{ fontSize: 14 }}>
                         Anterior: <strong>{item.previous_rate_decimal} Bs/USD</strong> → Nuevo:{' '}
-                        <strong style={{ color: 'var(--mj-primary, #007EBA)' }}>
+                        <strong style={{ color: 'var(--mj-primary)' }}>
                           {item.new_rate_decimal} Bs/USD
                         </strong>
                       </span>
@@ -705,7 +705,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                               <td>{s.name}</td>
                               <td>{formatUsdCents(s.usd_cents)}</td>
                               <td>{formatCentsToBolivianos(s.previous_bs_cents)}</td>
-                              <td style={{ fontWeight: 800, color: 'var(--mj-primary, #007EBA)' }}>
+                              <td style={{ fontWeight: 800, color: 'var(--mj-primary)' }}>
                                 {formatCentsToBolivianos(s.new_bs_cents)}
                               </td>
                             </tr>
@@ -728,7 +728,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                   style={{
                     padding: 14,
                     borderRadius: 10,
-                    border: '1px solid var(--mj-primary, #007EBA)',
+                    border: '1px solid var(--mj-primary)',
                     background: '#FFFFFF',
                   }}
                 >
@@ -748,7 +748,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                       </span>
                       <span style={{ fontSize: 14 }}>
                         Anterior: <strong>Bs {preview.margin_change.previous_margin_decimal}</strong> → Nuevo:{' '}
-                        <strong style={{ color: 'var(--mj-primary, #007EBA)' }}>
+                        <strong style={{ color: 'var(--mj-primary)' }}>
                           Bs {preview.margin_change.new_margin_decimal}
                         </strong>
                       </span>
@@ -783,7 +783,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                               <td>{s.name}</td>
                               <td>{formatUsdCents(s.usd_cents)}</td>
                               <td>{formatCentsToBolivianos(s.previous_bs_cents)}</td>
-                              <td style={{ fontWeight: 800, color: 'var(--mj-primary, #007EBA)' }}>
+                              <td style={{ fontWeight: 800, color: 'var(--mj-primary)' }}>
                                 {formatCentsToBolivianos(s.new_bs_cents)}
                               </td>
                             </tr>

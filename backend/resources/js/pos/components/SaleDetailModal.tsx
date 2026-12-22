@@ -134,7 +134,7 @@ function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose
         </div>
 
         <div className="mj-table-wrap" style={{ marginTop: 12 }}>
-          <table className="mj-table">
+          <table className="mj-table mj-stack-table">
             <thead>
               <tr>
                 <th>SKU</th>
@@ -152,21 +152,21 @@ function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose
                 const baseUnit = line.base_unit_price_cents ?? line.unit_price_cents;
                 return (
                   <tr key={`${line.product_id}-${idx}`}>
-                    <td>
+                    <td data-label="SKU">
                       <span className="mj-sku-pill">{line.sku}</span>
                     </td>
-                    <td style={{ fontWeight: 700 }}>{line.name}</td>
-                    <td>
+                    <td data-label="Producto" style={{ fontWeight: 700 }}>{line.name}</td>
+                    <td className="mj-money" data-label="Cantidad">
                       {presentation ? (
-                        <>
+                        <div>
                           <div style={{ fontWeight: 700 }}>{presentation}</div>
                           <div className="cb-muted-sm">{line.units} u.</div>
-                        </>
+                        </div>
                       ) : (
                         `${line.units} u.`
                       )}
                     </td>
-                    <td>
+                    <td className="mj-money" data-label="Precio unitario">
                       {discPct > 0 && discCents > 0 ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <span style={{ textDecoration: 'line-through', fontSize: 12, color: 'var(--cb-text-secondary)' }}>
@@ -183,7 +183,7 @@ function SaleDetailDialog({ sale, onClose }: { sale: SaleDetailResponse; onClose
                         formatCentsToBolivianos(line.unit_price_cents)
                       )}
                     </td>
-                    <td style={{ textAlign: 'right', fontWeight: 800 }}>
+                    <td className="mj-money" data-label="Subtotal" style={{ textAlign: 'right', fontWeight: 800 }}>
                       {formatCentsToBolivianos(line.subtotal_cents)}
                     </td>
                   </tr>

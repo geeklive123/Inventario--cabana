@@ -9,6 +9,7 @@ import './styles/fixes-admin.css';
 import './styles/selects.css';
 import './styles/theme-fleet.css';
 import './styles/fixes-precios.css';
+import './styles/fixes-visual.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

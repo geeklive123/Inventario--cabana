@@ -1067,7 +1067,7 @@ export function CashSessionsScreen({
                     ) : (
                       <>
                         <div className="mj-table-wrap">
-                          <table className="mj-table">
+                          <table className="mj-table mj-stack-table">
                             <thead>
                               <tr>
                                 <th>Venta</th>
@@ -1080,23 +1080,25 @@ export function CashSessionsScreen({
                             <tbody>
                               {sessionSales.map((sale) => (
                                 <tr key={sale.id}>
-                                  <td>
-                                    <div className="cb-badge-row">
-                                      <strong>Venta #{sale.id}</strong>
-                                      <span className="mj-badge mj-badge-neutral">
-                                        {sale.payment_method === 'mixed'
-                                          ? 'Mixto'
-                                          : sale.payment_method === 'qr'
-                                            ? 'QR'
-                                            : 'Efectivo'}
-                                      </span>
+                                  <td data-label="">
+                                    <div>
+                                      <div className="cb-badge-row">
+                                        <strong>Venta #{sale.id}</strong>
+                                        <span className="mj-badge mj-badge-neutral">
+                                          {sale.payment_method === 'mixed'
+                                            ? 'Mixto'
+                                            : sale.payment_method === 'qr'
+                                              ? 'QR'
+                                              : 'Efectivo'}
+                                        </span>
+                                      </div>
+                                      <div className="cb-muted-sm">{formatDateTime(sale.created_at)}</div>
                                     </div>
-                                    <div className="cb-muted-sm">{formatDateTime(sale.created_at)}</div>
                                   </td>
-                                  <td style={{ fontWeight: 800 }}>{formatCentsToBolivianos(sale.total_cents)}</td>
-                                  <td>{formatNullableCents(sale.received_cents, 'No disponible')}</td>
-                                  <td>{formatNullableCents(sale.change_cents, 'No disponible')}</td>
-                                  <td style={{ textAlign: 'right' }}>
+                                  <td className="mj-money" data-label="Total" style={{ fontWeight: 800 }}>{formatCentsToBolivianos(sale.total_cents)}</td>
+                                  <td className="mj-money" data-label="Recibido">{formatNullableCents(sale.received_cents, 'No disponible')}</td>
+                                  <td className="mj-money" data-label="Cambio">{formatNullableCents(sale.change_cents, 'No disponible')}</td>
+                                  <td className="is-stack-actions" style={{ textAlign: 'right' }}>
                                     <button
                                       type="button"
                                       className="mj-btn mj-btn-ghost mj-btn-sm"
@@ -1146,7 +1148,7 @@ export function CashSessionsScreen({
                   ) : (
                     <>
                       <div className="mj-table-wrap">
-                        <table className="mj-table">
+                        <table className="mj-table mj-stack-table">
                           <thead>
                             <tr>
                               <th>Fecha</th>
@@ -1159,19 +1161,19 @@ export function CashSessionsScreen({
                           <tbody>
                             {sessionMovements.map((mv) => (
                               <tr key={mv.id}>
-                                <td style={{ fontSize: 13 }}>{formatDateTime(mv.created_at)}</td>
-                                <td>
+                                <td className="mj-money" data-label="Fecha" style={{ fontSize: 13 }}>{formatDateTime(mv.created_at)}</td>
+                                <td data-label="Tipo">
                                   <span className={`mj-badge ${mv.type === 'in' ? 'mj-badge-success' : 'mj-badge-danger'}`}>
                                     {mv.type === 'in' ? <ArrowDownInIcon size={13} /> : <ArrowUpOutIcon size={13} />}
                                     {mv.type === 'in' ? 'Ingreso' : 'Retiro'}
                                   </span>
                                 </td>
-                                <td className={mv.type === 'in' ? 'mj-delta-pos' : 'mj-delta-neg'}>
+                                <td className={`mj-money ${mv.type === 'in' ? 'mj-delta-pos' : 'mj-delta-neg'}`} data-label="Monto">
                                   {mv.type === 'in' ? '+' : '−'}
                                   {formatCentsToBolivianos(mv.amount_cents)}
                                 </td>
-                                <td className="cb-wrap-anywhere">{mv.reason}</td>
-                                {isAdmin && <td style={{ fontSize: 13 }}>{resolveUserLabel(mv.user_id)}</td>}
+                                <td className="cb-wrap-anywhere" data-label="Motivo">{mv.reason}</td>
+                                {isAdmin && <td data-label="Responsable" style={{ fontSize: 13 }}>{resolveUserLabel(mv.user_id)}</td>}
                               </tr>
                             ))}
                           </tbody>
