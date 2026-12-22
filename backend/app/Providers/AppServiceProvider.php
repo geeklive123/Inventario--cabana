@@ -36,6 +36,14 @@ class AppServiceProvider extends ServiceProvider
             Log::critical('APP_DEBUG=true en producción: las respuestas de error pueden exponer trazas y configuración. Defina APP_DEBUG=false.');
         }
 
+        // Cada caja comparte IP de tienda; limitar por credencial sin guardar su valor.
+        // La cota de IP también frena intentos con credenciales cambiantes.
+        RateLimiter::for('print-agent', function (Request $request) {
+            $token=$request->bearerToken() ?? '';
+            return [Limit::perMinute(90)->by('device|'.hash('sha256',$token)),
+                Limit::perMinute(600)->by('ip|'.$request->ip())];
+        });
+
         RateLimiter::for('login', function (Request $request) {
             $failedKey = self::loginKey($request);
             $tooMany = fn (Request $request, array $headers) => response()->json([

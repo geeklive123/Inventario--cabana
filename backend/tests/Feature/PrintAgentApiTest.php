@@ -51,4 +51,23 @@ class PrintAgentApiTest extends TestCase {
         $this->assertDatabaseCount('sales',1); $this->assertDatabaseCount('online_print_jobs',2); $this->assertDatabaseCount('online_print_reprints',1);
     }
 
+    public function test_six_devices_share_an_ip_without_colliding_on_sixty_request_limit(): void {
+        $admin=\App\Models\User::factory()->create(['role'=>'admin']);
+        $branch=DB::table('branches')->insertGetId(['name'=>'Sucursal']);
+        DB::table('branch_user')->insert(['user_id'=>$admin->id,'branch_id'=>$branch]);
+        $security=new PrintDeviceSecurity(); $devices=[];
+        for ($i=1;$i<=6;$i++) {
+            $register=DB::table('registers')->insertGetId(['branch_id'=>$branch,'name'=>'Caja '.$i]);
+            $devices[]=$security->provision($admin->id,$register,'Equipo '.$i);
+        }
+        foreach ($devices as $device) {
+            $headers=['Authorization'=>'Bearer '.$device['credential']];
+            for ($i=0;$i<12;$i++) $this->getJson('/api/print-agent/connection',$headers)->assertOk();
+        }
+        $headers=['Authorization'=>'Bearer '.$devices[0]['credential']];
+        for ($i=0;$i<78;$i++) $this->getJson('/api/print-agent/connection',$headers)->assertOk();
+        $this->getJson('/api/print-agent/connection',$headers)->assertStatus(429);
+        $this->getJson('/api/print-agent/connection',['Authorization'=>'Bearer '.$devices[1]['credential']])->assertOk();
+    }
+
 }
