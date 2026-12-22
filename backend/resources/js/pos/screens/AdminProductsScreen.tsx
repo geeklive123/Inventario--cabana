@@ -1677,6 +1677,10 @@ function ProductWorkspace({
   const [brokenPhoto, setBrokenPhoto] = useState(false);
   // La sucursal del stock se elige aquí y no cambia la sucursal del menú. Empieza en la del menú.
   const [stockBranchId, setStockBranchId] = useState<number | null>(branchId);
+  // Al recargar en la ficha, la sucursal del menú llega después del primer dibujo.
+  useEffect(() => {
+    setStockBranchId((current) => current ?? branchId);
+  }, [branchId]);
   const [branchStocks, setBranchStocks] = useState<ProductBranchStockRow[] | null>(null);
   const loadBranchStocks = useCallback(() => {
     getAdminProductStocks(product.id)

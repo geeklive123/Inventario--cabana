@@ -383,8 +383,7 @@ export function CashierQrPaymentsScreen({
             </label>
             <select
               id="cashier-qr-session-select"
-              className="mj-input"
-              style={{ minWidth: 290, maxWidth: 440, height: 36, padding: '4px 10px' }}
+              className="mj-select mj-qr-session"
               value={selectedSessionId ?? ''}
               disabled={loadingContext || sessions.length === 0}
               onChange={(e) => {
@@ -422,14 +421,7 @@ export function CashierQrPaymentsScreen({
       </div>
 
       {/* RESUMEN RÁPIDO DE COBROS QR DEL TURNO */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-          gap: 12,
-          marginBottom: 14,
-        }}
-      >
+      <div className="mj-qr-summary">
         <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #16a34a' }}>
           <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
             QR Pagados (Confirmados)
@@ -442,7 +434,7 @@ export function CashierQrPaymentsScreen({
           </div>
         </div>
 
-        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #007eba' }}>
+        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid var(--cb-primary)' }}>
           <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
             Pendientes (Sin pagar aún)
           </div>
@@ -556,7 +548,7 @@ export function CashierQrPaymentsScreen({
           </div>
         ) : (
           <div className="mj-table-wrap">
-            <table className="mj-table mj-table-compact">
+            <table className="mj-table mj-table-compact mj-stack-table mj-qr-table">
               <thead>
                 <tr>
                   <th>Estado / Venta</th>
@@ -582,56 +574,58 @@ export function CashierQrPaymentsScreen({
 
                   return (
                     <tr key={item.public_id}>
-                      <td>
-                        {isPaid ? (
-                          <div>
-                            <span
-                              className="mj-badge mj-badge-green"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                            >
-                              <CheckCircleIcon size={13} />
-                              <span>
-                                Pagado{item.sale?.id ? ` · Venta #${item.sale.id}` : ''}
+                      <td data-label="Estado">
+                        <div>
+                          {isPaid ? (
+                            <div>
+                              <span
+                                className="mj-badge mj-badge-green"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                              >
+                                <CheckCircleIcon size={13} />
+                                <span>
+                                  Pagado{item.sale?.id ? ` · Venta #${item.sale.id}` : ''}
+                                </span>
                               </span>
+                            </div>
+                          ) : isPending ? (
+                            <span className="mj-badge mj-badge-amber">
+                              ⏳ Sin pagar ({item.status === 'pending' ? 'QR activo' : 'Preparando'})
                             </span>
-                          </div>
-                        ) : isPending ? (
-                          <span className="mj-badge mj-badge-amber">
-                            ⏳ Sin pagar ({item.status === 'pending' ? 'QR activo' : 'Preparando'})
-                          </span>
-                        ) : isReviewOrUnknown ? (
-                          <div>
-                            <span
-                              className="mj-badge mj-badge-red"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                            >
-                              <AlertIcon size={13} />
-                              <span>
-                                {item.bank_reported_paid
-                                  ? 'Abono en revisión'
-                                  : 'Estado por verificar'}
+                          ) : isReviewOrUnknown ? (
+                            <div>
+                              <span
+                                className="mj-badge mj-badge-red"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                              >
+                                <AlertIcon size={13} />
+                                <span>
+                                  {item.bank_reported_paid
+                                    ? 'Abono en revisión'
+                                    : 'Estado por verificar'}
+                                </span>
                               </span>
-                            </span>
+                            </div>
+                          ) : (
+                            <span className="mj-badge mj-badge-neutral">Cancelado</span>
+                          )}
+                          <div
+                            style={{
+                              fontSize: 11,
+                              color: 'var(--mj-ink-secondary)',
+                              marginTop: 3,
+                              fontFamily: 'monospace',
+                            }}
+                            title={item.public_id}
+                          >
+                            {item.commercial_reference
+                              ? `Ref. ${item.commercial_reference}`
+                              : item.public_id.slice(0, 13)}
                           </div>
-                        ) : (
-                          <span className="mj-badge mj-badge-neutral">Cancelado</span>
-                        )}
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: 'var(--mj-ink-secondary)',
-                            marginTop: 3,
-                            fontFamily: 'monospace',
-                          }}
-                          title={item.public_id}
-                        >
-                          {item.commercial_reference
-                            ? `Ref. ${item.commercial_reference}`
-                            : item.public_id.slice(0, 13)}
                         </div>
                       </td>
 
-                      <td>
+                      <td data-label="Cliente">
                         {payer?.sender_name ? (
                           <div>
                             <div style={{ fontWeight: 700, color: 'var(--mj-ink)' }}>
@@ -654,7 +648,7 @@ export function CashierQrPaymentsScreen({
                         )}
                       </td>
 
-                      <td>
+                      <td data-label="Banco">
                         {payer?.sender_bank_name ? (
                           <div>
                             <div style={{ fontWeight: 600, color: 'var(--mj-ink)' }}>
@@ -671,48 +665,52 @@ export function CashierQrPaymentsScreen({
                         )}
                       </td>
 
-                      <td>
-                        <strong
-                          style={{
-                            fontSize: 15,
-                            color: isPaid ? '#15803d' : 'var(--mj-ink)',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {formatCentsToBolivianos(item.total_cents)}
-                        </strong>
-                        {(item.payment_mode === 'mixed' || (item.cash_amount_cents ?? 0) > 0) && (
-                          <div style={{ fontSize: 11, color: 'var(--mj-ink-secondary)', marginTop: 2 }}>
-                            Mixto · Efectivo {formatCentsToBolivianos(item.cash_amount_cents ?? 0)}
-                          </div>
-                        )}
-                      </td>
-
-                      <td>
-                        {payer?.payment_date || payer?.payment_time ? (
-                          <div style={{ fontSize: 12, fontWeight: 600 }}>
-                            {payer.payment_date ?? ''} {payer.payment_time ?? ''}
-                          </div>
-                        ) : (
-                          <div style={{ fontSize: 12 }}>
-                            {formatLocalTimestamp(item.created_at)}
-                          </div>
-                        )}
-                        {payer?.transaction_id && (
-                          <div
+                      <td data-label="Monto">
+                        <div>
+                          <strong
                             style={{
-                              fontSize: 11.5,
-                              color: '#007eba',
-                              fontWeight: 700,
-                              fontFamily: 'monospace',
+                              fontSize: 15,
+                              color: isPaid ? '#15803d' : 'var(--mj-ink)',
+                              whiteSpace: 'nowrap',
                             }}
                           >
-                            Tx #{payer.transaction_id}
-                          </div>
-                        )}
+                            {formatCentsToBolivianos(item.total_cents)}
+                          </strong>
+                          {(item.payment_mode === 'mixed' || (item.cash_amount_cents ?? 0) > 0) && (
+                            <div style={{ fontSize: 11, color: 'var(--mj-ink-secondary)', marginTop: 2 }}>
+                              Mixto · Efectivo {formatCentsToBolivianos(item.cash_amount_cents ?? 0)}
+                            </div>
+                          )}
+                        </div>
                       </td>
 
-                      <td>
+                      <td data-label="Fecha">
+                        <div>
+                          {payer?.payment_date || payer?.payment_time ? (
+                            <div style={{ fontSize: 12, fontWeight: 600 }}>
+                              {payer.payment_date ?? ''} {payer.payment_time ?? ''}
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: 12 }}>
+                              {formatLocalTimestamp(item.created_at)}
+                            </div>
+                          )}
+                          {payer?.transaction_id && (
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                color: 'var(--cb-primary)',
+                                fontWeight: 700,
+                                fontFamily: 'monospace',
+                              }}
+                            >
+                              Tx #{payer.transaction_id}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      <td data-label="Productos">
                         {lines.length > 0 ? (
                           <div style={{ fontSize: 12, maxWidth: 230 }}>
                             {lines.slice(0, 2).map((l) => (
@@ -739,7 +737,7 @@ export function CashierQrPaymentsScreen({
                         )}
                       </td>
 
-                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <td className="is-stack-actions" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <div
                           style={{
                             display: 'inline-flex',
