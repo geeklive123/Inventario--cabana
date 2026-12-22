@@ -146,7 +146,7 @@ export function AdminRegistersScreen({ initialBranchId, onBack }: AdminRegisters
               <span>Sucursales y cajas</span>
             </button>
           )}
-          <h1 className="mj-page-title">Cajas</h1>
+          <h1 className="mj-page-title">{activeBranch ? `Cajas de ${activeBranch.name}` : 'Cajas'}</h1>
           <p className="mj-page-subtitle">
             Mira qué cajas están abiertas y quién las usa, crea cajas nuevas o cámbiales el nombre.
           </p>
@@ -183,7 +183,8 @@ export function AdminRegistersScreen({ initialBranchId, onBack }: AdminRegisters
         </div>
       ) : (
         <>
-          {!(branches.length === 1 && activeBranch) && (
+          {/* Se llega desde la lista de sucursales: para ver otra se vuelve a ella. */}
+          {!activeBranch && (
             <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales">
               {branches.map((b) => {
                 const isSelected = b.id === selectedBranchId;

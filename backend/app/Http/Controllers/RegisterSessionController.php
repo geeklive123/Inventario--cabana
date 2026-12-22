@@ -33,7 +33,7 @@ class RegisterSessionController extends Controller {
             'close_reason'=>$s->close_reason ?? null,'forced_close'=>(bool)($s->forced_close ?? false)]+$totals;
     }
     public function current(Request $request, PosService $pos) {
-        abort_if($request->user()->role === 'inventory',403);
+        abort_if($request->user()->role === 'warehouse',403);
         $branch=(int)$request->validate(['branch_id'=>'required|integer'])['branch_id']; $this->branch($request,$branch);
         $id=DB::table('register_sessions')->join('registers','register_sessions.register_id','=','registers.id')
             ->where('registers.branch_id',$branch)->where('register_sessions.user_id',$request->user()->id)
@@ -42,7 +42,7 @@ class RegisterSessionController extends Controller {
         return response()->json($this->data($pos->sessionForRead($request->user()->id,(int)$id),$pos));
     }
     public function index(Request $request,int $branch) {
-        abort_if($request->user()->role === 'inventory',403);
+        abort_if($request->user()->role === 'warehouse',403);
         $this->branch($request,$branch); $data=$this->pagination($request);
         $status=$request->validate(['status'=>'sometimes|in:open,closed,all'])['status'] ?? 'all';
         $query=DB::table('register_sessions')->join('registers','register_sessions.register_id','=','registers.id')
@@ -51,8 +51,9 @@ class RegisterSessionController extends Controller {
         if ($status==='open') $query->whereNull('register_sessions.closed_at');
         elseif ($status==='closed') $query->whereNotNull('register_sessions.closed_at');
         $page=$query->orderByDesc('register_sessions.id')->paginate((int)($data['per_page'] ?? 25),
-            ['register_sessions.id','register_sessions.register_id','register_sessions.user_id','users.name as user_name','register_sessions.opened_at','register_sessions.closed_at','registers.name as register_name'],'page',(int)($data['page'] ?? 1));
-        $page->appends($request->query()); $this->integers($page,['id','register_id','user_id']); return response()->json($page);
+            ['register_sessions.id','register_sessions.register_id','register_sessions.user_id','users.name as user_name','register_sessions.opened_at','register_sessions.closed_at','registers.name as register_name',
+                DB::raw('(select count(*) from qr_payment_attempts where qr_payment_attempts.register_session_id = register_sessions.id) as qr_count')],'page',(int)($data['page'] ?? 1));
+        $page->appends($request->query()); $this->integers($page,['id','register_id','user_id','qr_count']); return response()->json($page);
     }
     public function show(Request $request, PosService $pos, int $session) {
         return response()->json($this->data($pos->sessionForRead($request->user()->id,$session),$pos));

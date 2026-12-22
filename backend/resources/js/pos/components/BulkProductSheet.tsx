@@ -16,6 +16,7 @@ import { DEFAULT_MIN_WHOLESALE_MARGIN_CENTS } from '../utils/usdPricing';
 import { FALLBACK_RATES, resolvePrices, toPricePayload, withUnitText, type RatesScaled } from '../utils/unitPricing';
 import { BsPriceInput } from './BsPriceInput';
 import { stockQuantityError } from '../utils/stockQuantity';
+import { pickBranch, useAdminBranch } from '../hooks/adminBranch';
 import { confirmDiscard, useDialog } from '../hooks/useDialog';
 import { setNavigationGuard } from '../utils/navigationGuard';
 
@@ -121,7 +122,7 @@ function isHeaderRow(cells: string[]): boolean {
 
 interface BulkProductSheetProps {
   onBackToCatalog: (createdAny: boolean) => void;
-  /** Rol almacén: sin costo ni precios, y el stock inicial siempre como cantidad. */
+  /** Rol sin permiso de precios: no se piden, y el stock inicial va siempre como cantidad. */
   quantityOnly?: boolean;
 }
 
@@ -250,6 +251,13 @@ export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: Bulk
   const [branches, setBranches] = useState<Branch[]>([]);
   // null significa "Solo crear en catálogo (sin stock inicial)"
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
+  const menuBranchRef = useRef<number | null>(null);
+  const menuBranchId = useAdminBranch()?.branchId ?? null;
+  menuBranchRef.current = menuBranchId;
+  // Manda la sucursal del menú; solo sin ese menú (almacén) se elige aquí.
+  useEffect(() => {
+    if (menuBranchId !== null) setSelectedBranchId((prev) => (prev === null ? null : menuBranchId));
+  }, [menuBranchId]);
   const [existingSkuSet, setExistingSkuSet] = useState<Set<string>>(() => new Set());
   const [knownCategories, setKnownCategories] = useState<string[]>([]);
 
@@ -281,6 +289,9 @@ export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: Bulk
   const batchPhotosInputRef = useRef<HTMLInputElement | null>(null);
   const tableWrapRef = useRef<HTMLDivElement | null>(null);
 
+  const fixedBranch =
+    branches.find((b) => b.id === menuBranchId) ?? (branches.length === 1 ? branches[0] : null);
+
   // Cargar sucursales asignadas y SKUs actuales para detección preventiva de duplicados
   useEffect(() => {
     let cancelled = false;
@@ -289,9 +300,8 @@ export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: Bulk
         const assignedBranches = await listAssignedBranches();
         if (!cancelled) {
           setBranches(assignedBranches);
-          if (assignedBranches.length > 0) {
-            setSelectedBranchId(assignedBranches[0].id);
-          }
+          // Empieza en la sucursal del menú, para no cargar stock en otra sin darse cuenta.
+          setSelectedBranchId(pickBranch(assignedBranches, menuBranchRef.current));
         }
       } catch {
         // Si no puede listar sucursales, conserva opción de solo catálogo
@@ -423,7 +433,7 @@ export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: Bulk
         nameError = 'Máximo 255 caracteres';
       }
 
-      // Almacén no ve ni escribe precios: los asigna otra persona.
+      // Sin permiso de precios no se escriben aquí: los asigna otra persona.
       const prices = rowPrices(row);
       const needsUnit = !quantityOnly && (row.retailBs.trim() === '' || row.wholesaleBs.trim() === '');
       const unitError =
@@ -1140,7 +1150,7 @@ export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: Bulk
       {/* BARRA SENCILLA DE OPCIONES GENERALES (OPCIÓN 2 APROBADA) */}
       <div className="mj-bulk-config-bar">
         <div className="mj-bulk-config-left">
-          {branches.length > 1 && (
+          {menuBranchId === null && branches.length > 1 && (
             <div className="mj-bulk-config-item">
               <label className="mj-bulk-config-label" htmlFor="bulk-branch-select">
                 Sucursal
@@ -1182,20 +1192,20 @@ export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: Bulk
             </div>
           </div>
 
-          {/* Con una sola sucursal no hay nada que elegir: solo si se carga stock o no. */}
-          {branches.length === 1 && (
+          {/* La sucursal ya está definida: aquí solo se decide si se carga stock o no. */}
+          {fixedBranch && (
             <button
               type="button"
               role="switch"
               aria-checked={selectedBranchId !== null}
               className="mj-bulk-switch-btn"
-              onClick={() => setSelectedBranchId((prev) => (prev === null ? branches[0].id : null))}
+              onClick={() => setSelectedBranchId((prev) => (prev === null ? fixedBranch.id : null))}
               disabled={savingBatch}
             >
               <span className={`mj-bulk-switch-track ${selectedBranchId !== null ? 'is-on-blue' : ''}`}>
                 <span className="mj-bulk-switch-thumb" />
               </span>
-              <span>Cargar stock inicial</span>
+              <span>{branches.length > 1 ? `Cargar stock en ${fixedBranch.name}` : 'Cargar stock inicial'}</span>
             </button>
           )}
 
@@ -1744,7 +1754,7 @@ export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: Bulk
             <span className="mj-bulk-step">
               <span className="mj-bulk-step-num">3</span>{' '}
               {quantityOnly
-                ? 'Revisa la cantidad: el stock inicial se carga una sola vez'
+                ? 'Escribe cuántas unidades hay en la sucursal'
                 : 'Toca «Ilimitado» para escribir una cantidad'}
             </span>
           </div>

@@ -1,4 +1,5 @@
 import type { AppScreen, MeResponse } from '../types/api';
+import { sectionForScreen, sectionsOf } from './roleSections';
 
 /**
  * Pantallas que se fusionaron con otra o que un rol no usa. Se siguen aceptando (enlaces
@@ -7,28 +8,40 @@ import type { AppScreen, MeResponse } from '../types/api';
  * - La cajera no tiene panel ni reportes propios: empieza en Vender y consulta stock en Productos.
  * - Para administración, «Inventario» vive dentro de «Productos»: cada producto muestra su
  *   stock y su kárdex en la misma ficha.
- * - La administración supervisa las cajas pero no vende: si alguien de administración atiende
- *   una caja, entra con una cuenta de cajera. Solo se le deja llegar a Vender para resolver un
- *   cobro pendiente de verificar en este navegador.
+ * - La administración supervisa las cajas pero no vende, salvo que se active «Punto de venta» en
+ *   «Usuarios y roles». Sin eso solo llega a Vender para terminar un cobro pendiente o cerrar su caja.
+ * - Cada rol ve solo las vistas que tenga activas (ver roleSections.ts).
  */
-export const INVENTORY_ALLOWED_SCREENS: ReadonlySet<AppScreen> = new Set([
+const CATALOG_ROLE_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
   'admin-bulk-prices',
   'admin-product-labels',
+  'admin-reports',
+  'admin-exchange-rates',
+  'admin-audit-log',
 ]);
 
+/** `mustFinishSale`: tiene un cobro pendiente o su caja abierta; puede volver a Vender para terminarlo. */
 export function normalizeScreen(
-  screen: AppScreen,
+  requested: AppScreen,
   role: MeResponse['role'],
-  hasPendingSale = false,
+  mustFinishSale = false,
+  sections: readonly string[] = sectionsOf({ role }),
 ): AppScreen {
+  const screen = mergedScreen(requested, role);
+  const section = sectionForScreen(screen, role);
+  if (section === null || sections.includes(section) || (screen === 'pos' && mustFinishSale)) return screen;
+  if (role === 'cashier') return 'pos';
+  return role === 'admin' && sections.includes('dashboard') ? 'dashboard' : 'admin-products';
+}
+
+function mergedScreen(screen: AppScreen, role: MeResponse['role']): AppScreen {
   if (screen === 'workstation') screen = 'pos';
   // Recepciones, Conteo físico y Traslados se quitaron: el stock se corrige en la ficha del producto.
   if (screen === 'admin-receipts' || screen === 'admin-stock-count' || screen === 'admin-transfers') {
     screen = role === 'cashier' ? 'pos' : 'admin-products';
   }
   if (role === 'admin') {
-    if (screen === 'pos' && !hasPendingSale) return 'dashboard';
     if (screen === 'cash-sessions') return 'admin-reports';
     // Productos e Inventario son una sola vista para administración.
     if (screen === 'inventory') return 'admin-products';
@@ -40,12 +53,8 @@ export function normalizeScreen(
     if (screen === 'admin-catalog-imports') return 'admin-products';
     return screen;
   }
-  // Almacén solo crea y edita productos.
-  if (role === 'warehouse') return 'admin-products';
-  if (role === 'inventory') {
-    if (screen === 'inventory' || screen === 'catalog-products') return 'admin-products';
-    return INVENTORY_ALLOWED_SCREENS.has(screen) ? screen : 'admin-products';
-  }
+  // Almacén trabaja en Productos y en las vistas que tengan activas.
+  if (role === 'warehouse') return CATALOG_ROLE_SCREENS.has(screen) ? screen : 'admin-products';
   if (screen === 'dashboard') return 'pos';
   if (screen === 'admin-reports') return 'catalog-products';
   return screen;
@@ -68,6 +77,8 @@ export function navOwner(screen: AppScreen, isAdmin: boolean): AppScreen {
       return 'admin-products';
     case 'admin-bank-settings':
       return 'admin-qr-incidents';
+    case 'qr-payments':
+      return isAdmin ? 'admin-qr-incidents' : screen;
     case 'inventory':
       return isAdmin ? 'admin-products' : 'catalog-products';
     case 'catalog-products':

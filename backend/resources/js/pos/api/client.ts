@@ -55,6 +55,8 @@ import type {
   BranchAttention,
   CreateStockTransferPayload,
   ProductCategory,
+  RoleMatrix,
+  UserRole,
   ProductLabel,
   ProductLabelType,
   ProductSort,
@@ -151,7 +153,7 @@ async function safeParseJson(response: Response): Promise<LaravelErrorPayload | 
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT';
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   idempotencyKey?: string;
   suppressUnauthorizedBroadcast?: boolean;
@@ -163,7 +165,7 @@ export async function apiRequestWithMeta<T>(
   options: RequestOptions = {},
 ): Promise<IdempotentResult<T>> {
   const method = options.method ?? 'GET';
-  const needsCsrf = method === 'POST' || method === 'PUT';
+  const needsCsrf = method !== 'GET';
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -1369,6 +1371,30 @@ export function createPurchaseReceipt(
 
 export function listProductCategories(): Promise<ProductCategory[]> {
   return apiRequest<ProductCategory[]>('/api/admin/product-categories');
+}
+
+export function listRoleSections(): Promise<RoleMatrix> {
+  return apiRequest<RoleMatrix>('/api/admin/role-sections');
+}
+
+export function updateRoleSection(role: string, section: string, enabled: boolean): Promise<RoleMatrix> {
+  return apiRequest<RoleMatrix>('/api/admin/role-sections', { method: 'PUT', body: { role, section, enabled } });
+}
+
+export function resetBaseRoles(): Promise<RoleMatrix> {
+  return apiRequest<RoleMatrix>('/api/admin/role-sections/reset', { method: 'POST' });
+}
+
+export function createCustomRole(name: string, base: UserRole): Promise<RoleMatrix> {
+  return apiRequest<RoleMatrix>('/api/admin/roles', { method: 'POST', body: { name, base } });
+}
+
+export function renameCustomRole(id: number, name: string): Promise<RoleMatrix> {
+  return apiRequest<RoleMatrix>(`/api/admin/roles/${id}`, { method: 'PUT', body: { name } });
+}
+
+export function deleteCustomRole(id: number): Promise<RoleMatrix> {
+  return apiRequest<RoleMatrix>(`/api/admin/roles/${id}`, { method: 'DELETE' });
 }
 
 export function listProductLabels(type: ProductLabelType): Promise<ProductLabel[]> {

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\RoleSections;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,21 @@ class WarehouseRoleTest extends TestCase
         'GET api/admin/products/{product}/stocks',
         'GET api/admin/products/{product}/audit-logs',
         'GET api/branches',
+        'GET api/branches/{branch}/inventory',
+        'GET api/branches/{branch}/stocks/{product}',
         'PUT api/branches/{branch}/stocks/{product}/configure',
+        'PUT api/branches/{branch}/stocks/{product}/mode',
+        'GET api/branches/{branch}/stocks/{product}/movements',
+        'POST api/branches/{branch}/stocks/{product}/movements',
+        'GET api/branches/{branch}/stocks/{product}/sales',
+        'GET api/branches/{branch}/stocks/{product}/mode-changes',
+        'GET api/branches/{branch}/reports/inventory-movements',
+        'GET api/admin/branches/{branch}/receipts', 'POST api/admin/branches/{branch}/receipts',
+        'GET api/admin/branches/{branch}/receipts/{receipt}',
+        'GET api/admin/branches/{branch}/stock-count', 'POST api/admin/branches/{branch}/stock-count',
+        'GET api/admin/branches/{branch}/transfers', 'POST api/admin/branches/{branch}/transfers',
+        'GET api/admin/branches/{branch}/transfers/{transfer}',
+        'POST api/admin/product-labels/{type}', 'PUT api/admin/product-labels/{type}', 'POST api/admin/product-labels/{type}/remove',
     ];
 
     private function warehouse(?int $branch = null): User
@@ -108,22 +123,22 @@ class WarehouseRoleTest extends TestCase
         $this->assertGreaterThan(50, count($seen));
     }
 
-    public function test_warehouse_cannot_read_branch_stock_through_the_product_list(): void
+    public function test_warehouse_reads_branch_stock_in_the_product_list(): void
     {
         $branch = DB::table('branches')->insertGetId(['name' => 'Central']);
         $product = DB::table('products')->insertGetId(['sku' => '00451', 'name' => 'Camión', 'sell_unit' => true, 'active' => true]);
         DB::table('stocks')->insert(['branch_id' => $branch, 'product_id' => $product, 'mode' => 'controlled', 'units' => 77]);
 
-        foreach (['warehouse' => 403, 'inventory' => 200, 'admin' => 200] as $role => $status) {
+        foreach (['warehouse' => 200, 'cashier' => 403, 'admin' => 200] as $role => $status) {
             $user = User::factory()->create(['role' => $role]);
             DB::table('branch_user')->insert(['branch_id' => $branch, 'user_id' => $user->id]);
             $response = $this->actingAs($user)->getJson("/api/admin/products?branch_id={$branch}")->assertStatus($status);
             if ($status === 200) $response->assertJsonPath('data.0.stock.units', 77);
-            $this->getJson('/api/admin/products')->assertOk()->assertJsonMissingPath('data.0.stock');
+            if ($status === 200) $this->getJson('/api/admin/products')->assertOk()->assertJsonMissingPath('data.0.stock');
         }
     }
 
-    public function test_warehouse_sees_cost_and_prices_but_cannot_set_them(): void
+    public function test_warehouse_sees_cost_and_prices_but_sets_them_only_with_the_permission(): void
     {
         $admin = User::factory()->create(['role' => 'admin']);
         $usd = ['pricing_mode' => 'usd', 'cost_usd_cents' => 500, 'retail_usd_cents' => 900, 'wholesale_usd_cents' => 800, 'wholesale_min_units' => 6];
@@ -162,48 +177,82 @@ class WarehouseRoleTest extends TestCase
         $this->postJson('/api/admin/products', $this->productPayload(['sku' => 'NUEVO']))->assertCreated()
             ->assertJsonPath('cost_cents', null)->assertJsonPath('retail_cents', null)->assertJsonPath('wholesale_cents', null);
         $this->assertSame($audits, DB::table('product_price_audits')->count());
+
+        app(RoleSections::class)->set('warehouse', 'edit-prices', true);
+        $this->postJson('/api/admin/products', $this->productPayload($usd + ['sku' => 'CON-PRECIO']))->assertCreated()->assertJsonPath('cost_usd_cents', 500);
+        // La edición masiva es otro permiso.
+        $this->getJson('/api/admin/product-prices')->assertForbidden();
     }
 
-    public function test_warehouse_loads_initial_stock_once_and_only_in_an_assigned_branch(): void
+    public function test_warehouse_manages_stock_only_in_its_branches(): void
     {
         $own = DB::table('branches')->insertGetId(['name' => 'Central']);
         $other = DB::table('branches')->insertGetId(['name' => 'Norte']);
         $product = DB::table('products')->insertGetId(['sku' => '00451', 'name' => 'Camión', 'sell_unit' => true, 'active' => true]);
         $warehouse = $this->warehouse($own);
         $this->actingAs($warehouse);
-        $load = fn (int $branch, array $changes = []) => $this->putJson("/api/branches/{$branch}/stocks/{$product}/configure",
-            $changes + ['mode' => 'controlled', 'physical_units' => 24, 'reason' => 'Stock inicial']);
-
-        $this->getJson('/api/branches')->assertOk()->assertExactJson([['id' => $own, 'name' => 'Central']]);
-        $this->getJson("/api/admin/products/{$product}/stocks")->assertOk()->assertJsonCount(1)
-            ->assertJsonPath('0.branch_id', $own)->assertJsonPath('0.configured', false);
+        $load = fn (int $branch) => $this->putJson("/api/branches/{$branch}/stocks/{$product}/configure",
+            ['mode' => 'controlled', 'physical_units' => 24, 'reason' => 'Stock inicial']);
+        $move = fn (int $branch, array $body, string $key) => $this->json('POST',
+            "/api/branches/{$branch}/stocks/{$product}/movements", $body, ['Idempotency-Key' => $key]);
 
         $load($other)->assertForbidden();
-        // «Ilimitado» deja el producto sin control de existencias: lo decide inventario o administración.
-        $load($own, ['mode' => 'unlimited', 'physical_units' => null])->assertUnprocessable()->assertJsonValidationErrors('mode');
-        $this->assertDatabaseCount('stocks', 0);
-
-        // Mismo tope que los movimientos: almacén no puede corregir un número mal escrito.
-        $load($own, ['physical_units' => 100001])->assertUnprocessable()->assertJsonValidationErrors('physical_units');
         $load($own)->assertCreated()->assertJsonPath('units', 24);
-        $this->assertDatabaseHas('inventory_movements', ['branch_id' => $own, 'product_id' => $product, 'user_id' => $warehouse->id, 'type' => 'initial', 'units_after' => 24]);
-        $load($own, ['physical_units' => 99])->assertUnprocessable();
-        $this->postJson("/api/branches/{$own}/stocks/{$product}/movements", ['type' => 'count', 'quantity' => 5, 'reason' => 'Conteo'])->assertForbidden();
-        $this->putJson("/api/branches/{$own}/stocks/{$product}/mode", ['mode' => 'unlimited'])->assertForbidden();
-        $this->assertDatabaseHas('stocks', ['branch_id' => $own, 'product_id' => $product, 'mode' => 'controlled', 'units' => 24]);
-        $this->getJson("/api/admin/products/{$product}/stocks")->assertOk()->assertJsonPath('0.units', 24);
+        $load($own)->assertUnprocessable();
+
+        $count = ['type' => 'count', 'quantity' => 5, 'reason' => 'Conteo de estante'];
+        $move($own, $count, 'almacen-conteo-0001')->assertCreated()->assertJsonPath('units', 5);
+        // Reintento tras un corte de red: la misma respuesta, sin mover dos veces.
+        $move($own, $count, 'almacen-conteo-0001')->assertCreated()->assertHeader('Idempotent-Replay', 'true');
+        $move($own, ['type' => 'entry', 'quantity' => 10, 'reason' => 'Llegó mercadería'], 'almacen-entrada-01')->assertCreated()->assertJsonPath('units', 15);
+        $move($other, $count, 'almacen-conteo-0002')->assertForbidden();
+        $this->getJson("/api/branches/{$own}/stocks/{$product}/movements")->assertOk()->assertJsonCount(3, 'data')
+            ->assertJsonPath('data.0.user_name', $warehouse->name);
+        $this->putJson("/api/branches/{$own}/stocks/{$product}/mode", ['mode' => 'unlimited'])->assertNoContent();
+
+        // La cajera sigue solo consultando, y sin nombres de otras personas.
+        $cashier = User::factory()->create(['role' => 'cashier']);
+        DB::table('branch_user')->insert(['branch_id' => $own, 'user_id' => $cashier->id]);
+        $this->actingAs($cashier);
+        $move($own, $count, 'cajera-conteo-0001')->assertForbidden();
+        $this->getJson("/api/branches/{$own}/stocks/{$product}/movements")->assertOk()->assertJsonMissingPath('data.0.user_name');
     }
 
-    public function test_initial_stock_rules_do_not_change_for_other_roles(): void
+    public function test_receipts_change_costs_only_with_the_price_permission(): void
     {
         $branch = DB::table('branches')->insertGetId(['name' => 'Central']);
-        foreach (['admin' => 201, 'inventory' => 201, 'cashier' => 403] as $role => $status) {
-            $product = DB::table('products')->insertGetId(['sku' => $role, 'name' => 'Camión', 'sell_unit' => true, 'active' => true]);
-            $user = User::factory()->create(['role' => $role]);
-            DB::table('branch_user')->insert(['branch_id' => $branch, 'user_id' => $user->id]);
-            $this->actingAs($user)->putJson("/api/branches/{$branch}/stocks/{$product}/configure", ['mode' => 'unlimited', 'reason' => 'Stock inicial'])
-                ->assertStatus($status);
-        }
+        DB::table('products')->insert(['sku' => '00451', 'name' => 'Camión', 'cost_cents' => 500, 'sell_unit' => true, 'active' => true]);
+        $this->actingAs($this->warehouse($branch));
+        $receive = fn (bool $cost, string $key) => $this->json('POST', "/api/admin/branches/{$branch}/receipts",
+            ['update_cost' => $cost, 'lines' => [['sku' => '00451', 'units' => 3, 'unit_cost_cents' => 700]]], ['Idempotency-Key' => $key]);
+        $receive(true, 'recepcion-costo-0001')->assertForbidden();
+        $receive(false, 'recepcion-sin-costo1')->assertCreated();
+        $this->assertDatabaseHas('products', ['sku' => '00451', 'cost_cents' => 500]);
+        $this->assertDatabaseHas('stocks', ['branch_id' => $branch, 'units' => 3]);
+    }
+
+    public function test_inventory_accounts_move_to_warehouse_keeping_their_access(): void
+    {
+        $user = User::factory()->create(['role' => 'inventory']);
+        $custom = DB::table('custom_roles')->insertGetId(['name' => 'Jefa de depósito', 'base' => 'inventory']);
+        $other = User::factory()->create(['role' => 'inventory']);
+        DB::table('users')->where('id', $other->id)->update(['custom_role_id' => $custom]);
+        DB::table('role_sections')->insert(['role' => 'inventory', 'section' => 'audit-log', 'enabled' => true]);
+
+        $migration = require database_path('migrations/2026_12_22_000040_merge_inventory_role_into_warehouse.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertDatabaseMissing('users', ['role' => 'inventory']);
+        $this->assertDatabaseMissing('role_sections', ['role' => 'inventory']);
+        $this->assertDatabaseCount('custom_roles', 2);
+        $me = $this->actingAs($user->fresh())->getJson('/api/me')->assertOk()
+            ->assertJsonPath('role', 'warehouse')->assertJsonPath('role_name', 'Encargada de inventario');
+        $this->assertEqualsCanonicalizing(['catalog', 'edit-prices', 'bulk-prices', 'product-labels', 'audit-log'], $me->json('sections'));
+        $this->getJson('/api/admin/product-prices')->assertOk();
+        $this->assertContains('edit-prices', $this->actingAs($other->fresh())->getJson('/api/me')->assertJsonPath('role_name', 'Jefa de depósito')->json('sections'));
+        // Almacén, en cambio, sigue sin precios.
+        $this->assertFalse(app(RoleSections::class)->allows('warehouse', 'edit-prices'));
     }
 
     public function test_warehouse_reads_a_product_history_but_not_the_general_log(): void
@@ -225,8 +274,8 @@ class WarehouseRoleTest extends TestCase
         $this->getJson('/api/branches')->assertOk();
         $this->getJson('/api/admin/products')->assertForbidden();
 
-        $this->actingAs(User::factory()->create(['role' => 'inventory']));
-        $this->getJson('/api/admin/product-prices')->assertOk();
+        $this->actingAs(User::factory()->create(['role' => 'warehouse']));
+        $this->getJson('/api/admin/product-prices')->assertForbidden();
         $this->getJson('/api/admin/users')->assertForbidden();
 
         $this->actingAs(User::factory()->create(['role' => 'admin']));

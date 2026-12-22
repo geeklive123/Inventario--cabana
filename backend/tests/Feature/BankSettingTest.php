@@ -21,7 +21,7 @@ class BankSettingTest extends TestCase {
             ->assertJsonMissing(['password'=>'clave-banco-falsa'])->assertJsonMissingPath('credentials');
         $raw=(string)DB::table('bank_settings')->where('id',1)->value('credentials');
         foreach (['usuario-falso','clave-banco-falsa',str_repeat('K',32),'cuenta-falsa'] as $secret) $this->assertStringNotContainsString($secret,$raw);
-        $this->getJson('/api/admin/bank-settings')->assertOk()->assertJsonMissingPath('credentials')->assertJsonPath('has_password',true);
+        $this->getJson('/api/admin/bank-settings')->assertOk()->assertJsonMissingPath('credentials')->assertJsonPath('has_password',true)->assertJsonPath('can_test',true)->assertJsonPath('can_enable',false);
         $payload['password']=''; $payload['aes_key']=''; $payload['username']=''; $payload['account_credit']='';
         $this->putJson('/api/admin/bank-settings',$payload)->assertOk();
         $this->assertSame('clave-banco-falsa',BankSetting::findOrFail(1)->credentials['password']);

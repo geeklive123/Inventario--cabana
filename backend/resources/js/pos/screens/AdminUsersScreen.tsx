@@ -4,18 +4,21 @@ import {
   createAdminUser,
   listAdminBranches,
   listAdminUsers,
+  listRoleSections,
   resetAdminUserPassword,
   updateAdminUser,
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { AdminDialog, CloseIcon, KeyIcon, PencilIcon } from '../components/AdminDialog';
+import { RoleAccessTable } from '../components/RoleAccessTable';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { confirmDiscard } from '../hooks/useDialog';
 import { PlusIcon, RefreshIcon } from '../components/Icons';
-import type { AdminUser, Branch, MeResponse, UserRole } from '../types/api';
+import type { AdminUser, Branch, MeResponse, RoleMatrix, UserRole } from '../types/api';
 import { getUtf8ByteLength } from '../utils/money';
 
 interface AdminUsersScreenProps {
+  onRoleSectionsChanged?: () => void;
   currentUser: MeResponse;
   /** Ya no se usa: las sucursales se eligen en el mismo formulario del usuario. */
   onAssignBranchesForUser?: (userId: number) => void;
@@ -49,24 +52,27 @@ function sortUsers(list: AdminUser[]): AdminUser[] {
   return [...list].sort((a, b) => a.name.localeCompare(b.name, 'es') || a.id - b.id);
 }
 
-function RoleBadge({ role }: { role: UserRole }) {
-  const badgeClass =
-    role === 'admin'
-      ? 'mj-badge-info'
-      : role === 'inventory'
-        ? 'mj-badge-warning'
-        : role === 'warehouse'
-          ? 'mj-badge-success'
-          : 'mj-badge-neutral';
-  const label =
-    role === 'admin'
-      ? 'Administrador'
-      : role === 'inventory'
-        ? 'Encargada de inventario'
-        : role === 'warehouse'
-          ? 'Almacén'
-          : 'Cajera';
-  return <span className={`mj-badge ${badgeClass}`}>{label}</span>;
+const BASE_ROLES: Record<UserRole, { name: string; badge: string }> = {
+  cashier: { name: 'Cajera', badge: 'mj-badge-neutral' },
+  warehouse: { name: 'Almacén', badge: 'mj-badge-success' },
+  admin: { name: 'Administrador', badge: 'mj-badge-info' },
+};
+
+interface RoleOption {
+  key: string;
+  name: string;
+}
+
+const BASE_ROLE_OPTIONS: RoleOption[] = Object.entries(BASE_ROLES).map(([key, { name }]) => ({ key, name }));
+
+/** Los roles creados se identifican con «custom-{id}», igual que en el servidor. */
+function roleKeyOf(user: AdminUser): string {
+  return user.custom_role_id ? `custom-${user.custom_role_id}` : user.role;
+}
+
+function RoleBadge({ user }: { user: AdminUser }) {
+  const base = BASE_ROLES[user.role];
+  return <span className={`mj-badge ${base.badge}`}>{user.custom_role_id ? user.role_name : base.name}</span>;
 }
 
 function StatusBadge({ active }: { active: boolean }) {
@@ -137,7 +143,7 @@ function BranchPicker({
         </div>
       )}
       <span className="mj-field-hint">
-        Las cajeras venden en estas sucursales; administración ve sus ventas, cajas y stock.
+        Las cajeras venden en estas sucursales, almacén maneja su stock y administración ve sus ventas y cajas.
       </span>
       <FieldErrors messages={errors} />
     </fieldset>
@@ -155,7 +161,8 @@ function focusFirstError(form: HTMLFormElement | null, fields: string[]) {
   }
 }
 
-export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
+export function AdminUsersScreen({ currentUser, onRoleSectionsChanged }: AdminUsersScreenProps) {
+  const [tab, setTab] = useState<'accounts' | 'roles'>('accounts');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
@@ -163,8 +170,15 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [roleFilter, setRoleFilter] = useState('all');
+  // Las cuentas dadas de baja se conservan por su historial, pero no ocupan la lista de cada día.
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
+
+  const [roles, setRoles] = useState<RoleOption[]>(BASE_ROLE_OPTIONS);
+
+  const applyRoles = useCallback((matrix: RoleMatrix) => {
+    if (Array.isArray(matrix?.roles)) setRoles(matrix.roles.map(({ key, name }) => ({ key, name })));
+  }, []);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
@@ -177,12 +191,14 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
       const [usersList, branchesList] = await Promise.all([listAdminUsers(), listAdminBranches()]);
       setUsers(usersList);
       setBranches(branchesList);
+      // Si no se pueden leer los roles creados, quedan los 4 base.
+      listRoleSections().then(applyRoles).catch(() => {});
     } catch (err) {
       setPageError(err instanceof ApiError ? err.message : 'No se pudo cargar la lista de usuarios.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyRoles]);
 
   useEffect(() => {
     void loadData();
@@ -190,51 +206,92 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
 
   const branchMap = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches]);
 
-  const filteredUsers = useMemo(() => {
+  const inactiveCount = users.filter((u) => !u.active).length;
+  const matchingUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
-      if (roleFilter !== 'all' && u.role !== roleFilter) return false;
-      if (statusFilter === 'active' && !u.active) return false;
-      if (statusFilter === 'inactive' && u.active) return false;
+      if (roleFilter !== 'all' && roleKeyOf(u) !== roleFilter) return false;
       if (q && !u.name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [users, search, roleFilter, statusFilter]);
+  }, [users, search, roleFilter]);
+  const filteredUsers = matchingUsers.filter((u) => statusFilter === 'all' || u.active === (statusFilter === 'active'));
+  // Quien busca a alguien dado de baja se entera de que la cuenta existe.
+  const hiddenInactive =
+    statusFilter === 'active' && search.trim() !== '' ? matchingUsers.length - filteredUsers.length : 0;
 
   return (
     <div>
       <div className="mj-page-header">
         <div>
-          <h1 className="mj-page-title">Usuarios</h1>
+          <h1 className="mj-page-title">Usuarios y roles</h1>
           <p className="mj-page-subtitle">
-            Crea cuentas para cajeras y administradores, elige sus sucursales, edita sus datos o
-            desactiva el acceso sin perder su historial.
+            {tab === 'accounts'
+              ? 'Crea cuentas para cajeras y administradores, elige sus sucursales, edita sus datos o desactiva el acceso sin perder su historial.'
+              : 'Elige qué vistas tiene cada rol, o crea uno a tu medida.'}
           </p>
         </div>
 
-        <div className="mj-page-actions">
+        {tab === 'accounts' && (
+          <div className="mj-page-actions">
+            <button
+              type="button"
+              className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
+              onClick={() => void loadData()}
+              disabled={loading}
+            >
+              <RefreshIcon />
+              <span>Actualizar</span>
+            </button>
+            <button
+              type="button"
+              className="mj-btn mj-btn-primary"
+              onClick={() => {
+                setSuccessMsg(null);
+                setCreateOpen(true);
+              }}
+            >
+              <PlusIcon />
+              <span>Nuevo usuario</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="mj-subtabs" role="tablist" aria-label="Secciones de Usuarios y roles" style={{ marginBottom: 16 }}>
+        {(
+          [
+            ['accounts', 'Cuentas'],
+            ['roles', 'Roles'],
+          ] as const
+        ).map(([key, label]) => (
           <button
+            key={key}
             type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
-            onClick={() => void loadData()}
-            disabled={loading}
-          >
-            <RefreshIcon />
-            <span>Actualizar</span>
-          </button>
-          <button
-            type="button"
-            className="mj-btn mj-btn-primary"
+            role="tab"
+            aria-selected={tab === key}
+            className={`mj-subtab-btn ${tab === key ? 'is-active' : ''}`}
             onClick={() => {
               setSuccessMsg(null);
-              setCreateOpen(true);
+              setTab(key);
+              // Un rol pudo cambiar de nombre: la lista de cuentas lo muestra.
+              if (key === 'accounts' && tab !== key) void loadData();
             }}
           >
-            <PlusIcon />
-            <span>Nuevo usuario</span>
+            {label}
           </button>
-        </div>
+        ))}
       </div>
+
+      {tab === 'roles' && (
+        <RoleAccessTable
+          onChanged={(matrix) => {
+            applyRoles(matrix);
+            if (!matrix.roles.some((r) => r.key === roleFilter)) setRoleFilter('all');
+            onRoleSectionsChanged?.();
+          }}
+        />
+      )}
 
       <FeedbackBanner kind="error" message={pageError} onDismiss={() => setPageError(null)} />
 
@@ -254,7 +311,7 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
         </div>
       )}
 
-      <div className="mj-card">
+      <div className="mj-card" hidden={tab !== 'accounts'}>
         <div className="mj-toolbar">
           <div className="mj-toolbar-search">
             <input
@@ -272,13 +329,14 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
             className="mj-select mj-people-filter"
             aria-label="Filtrar por rol"
             value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
+            onChange={(e) => setRoleFilter(e.target.value)}
           >
             <option value="all">Todos los roles</option>
-            <option value="admin">Administradores</option>
-            <option value="inventory">Encargadas de inventario</option>
-            <option value="warehouse">Almacén</option>
-            <option value="cashier">Cajeras</option>
+            {roles.map((r) => (
+              <option key={r.key} value={r.key}>
+                {r.name}
+              </option>
+            ))}
           </select>
 
           <select
@@ -287,9 +345,9 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
           >
-            <option value="all">Todos los estados</option>
-            <option value="active">Activos</option>
-            <option value="inactive">Inactivos</option>
+            <option value="active">Activos ({users.length - inactiveCount})</option>
+            <option value="inactive">Inactivos ({inactiveCount})</option>
+            <option value="all">Todos ({users.length})</option>
           </select>
         </div>
 
@@ -301,7 +359,11 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
         ) : filteredUsers.length === 0 ? (
           <div className="mj-empty-state">
             <h3>No se encontraron usuarios</h3>
-            <p>Cambia los filtros o crea una cuenta nueva.</p>
+            <p>
+              {statusFilter === 'inactive' && inactiveCount === 0
+                ? 'No hay cuentas dadas de baja.'
+                : 'Cambia los filtros o crea una cuenta nueva.'}
+            </p>
           </div>
         ) : (
           <div className="mj-table-wrap">
@@ -328,7 +390,7 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
                       </div>
                     </td>
                     <td data-label="Rol">
-                      <RoleBadge role={u.role} />
+                      <RoleBadge user={u} />
                     </td>
                     <td data-label="Estado">
                       <StatusBadge active={u.active} />
@@ -336,7 +398,7 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
                     <td data-label="Sucursales">
                       {u.branch_ids.length === 0 ? (
                         <span className="mj-badge mj-badge-warning">
-                          {u.role === 'warehouse' ? 'Sin sucursal: no puede cargar stock' : 'Sin sucursal: no puede trabajar'}
+                          Sin sucursal: no puede trabajar
                         </span>
                       ) : (
                         <div className="mj-chip-list">
@@ -382,11 +444,25 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
             </table>
           </div>
         )}
+
+        {!loading && hiddenInactive > 0 && (
+          <div className="mj-people-hidden">
+            <span>
+              {hiddenInactive === 1
+                ? 'Hay 1 cuenta inactiva que coincide con la búsqueda.'
+                : `Hay ${hiddenInactive} cuentas inactivas que coinciden con la búsqueda.`}
+            </span>
+            <button type="button" className="mj-btn mj-btn-ghost mj-btn-sm" onClick={() => setStatusFilter('all')}>
+              {hiddenInactive === 1 ? 'Mostrarla' : 'Mostrarlas'}
+            </button>
+          </div>
+        )}
       </div>
 
       {createOpen && (
         <CreateUserDialog
           users={users}
+          roles={roles}
           branches={branches}
           onClose={() => setCreateOpen(false)}
           onCreated={(created, branchError) => {
@@ -407,13 +483,18 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
         <EditUserDialog
           user={editingUser}
           users={users}
+          roles={roles}
           branches={branches}
           isSelf={editingUser.id === currentUser.id}
           onClose={() => setEditingUser(null)}
           onSaved={(updated) => {
             setUsers((prev) => sortUsers(prev.map((u) => (u.id === updated.id ? updated : u))));
             setEditingUser(null);
-            setSuccessMsg(`Datos de ${updated.name} guardados.`);
+            setSuccessMsg(
+              editingUser.active && !updated.active
+                ? `La cuenta de ${updated.name} quedó inactiva.`
+                : `Datos de ${updated.name} guardados.`,
+            );
           }}
         />
       )}
@@ -440,20 +521,21 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
 
 interface CreateUserDialogProps {
   users: AdminUser[];
+  roles: RoleOption[];
   branches: Branch[];
   onClose: () => void;
   /** branchError: la cuenta se creó pero sus sucursales no se pudieron guardar. */
   onCreated: (user: AdminUser, branchError?: string) => void;
 }
 
-function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDialogProps) {
+function CreateUserDialog({ users, roles, branches, onClose, onCreated }: CreateUserDialogProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
   const [pickedBranchIds, setBranchIds] = useState<number[]>([]);
   // Con una sola sucursal no hay nada que elegir: se asigna esa.
   const branchIds = branches.length === 1 ? [branches[0].id] : pickedBranchIds;
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<UserRole>('cashier');
+  const [role, setRole] = useState('cashier');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -587,13 +669,14 @@ function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDia
               data-field="role"
               className={`mj-select ${fieldErrors.role ? 'has-error' : ''}`}
               value={role}
-              onChange={(e) => setRole(e.target.value as UserRole)}
+              onChange={(e) => setRole(e.target.value)}
               disabled={saving}
             >
-              <option value="cashier">Cajera</option>
-              <option value="inventory">Encargada de inventario</option>
-              <option value="warehouse">Almacén (productos y stock inicial)</option>
-              <option value="admin">Administrador</option>
+              {roles.map((r) => (
+                <option key={r.key} value={r.key}>
+                  {r.name}
+                </option>
+              ))}
             </select>
             <FieldErrors messages={fieldErrors.role} />
           </div>
@@ -708,18 +791,19 @@ function PasswordField({
 interface EditUserDialogProps {
   user: AdminUser;
   users: AdminUser[];
+  roles: RoleOption[];
   branches: Branch[];
   isSelf: boolean;
   onClose: () => void;
   onSaved: (user: AdminUser) => void;
 }
 
-function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: EditUserDialogProps) {
+function EditUserDialog({ user, users, roles, branches, isSelf, onClose, onSaved }: EditUserDialogProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
   const [branchIds, setBranchIds] = useState<number[]>(user.branch_ids);
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
-  const [role, setRole] = useState<UserRole>(user.role);
+  const [role, setRole] = useState(roleKeyOf(user));
   const branchesChanged = !sameIds(branchIds, user.branch_ids);
   const [active, setActive] = useState(user.active);
   const [saving, setSaving] = useState(false);
@@ -727,7 +811,7 @@ function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: Edi
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
 
   const dataChanged =
-    name !== user.name || email !== user.email || role !== user.role || active !== user.active;
+    name !== user.name || email !== user.email || role !== roleKeyOf(user) || active !== user.active;
   const dirty = dataChanged || branchesChanged;
 
   async function handleSubmit(event: React.FormEvent) {
@@ -779,7 +863,9 @@ function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: Edi
     } catch (err) {
       if (err instanceof ApiError) {
         setFieldErrors(err.fieldErrors);
-        if (Object.keys(err.fieldErrors).length === 0) setError(err.message);
+        // Las reglas de la cuenta (caja abierta, último administrador) no son de un campo: van arriba.
+        const accountError = err.fieldErrors.user?.[0];
+        if (accountError || Object.keys(err.fieldErrors).length === 0) setError(accountError ?? err.message);
       } else {
         setError('No se pudieron guardar los cambios. Intenta de nuevo.');
       }
@@ -854,13 +940,14 @@ function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: Edi
               id="edit-user-role"
               className={`mj-select ${fieldErrors.role ? 'has-error' : ''}`}
               value={role}
-              onChange={(e) => setRole(e.target.value as UserRole)}
+              onChange={(e) => setRole(e.target.value)}
               disabled={saving || isSelf}
             >
-              <option value="cashier">Cajera</option>
-              <option value="inventory">Encargada de inventario</option>
-              <option value="warehouse">Almacén (productos y stock inicial)</option>
-              <option value="admin">Administrador</option>
+              {roles.map((r) => (
+                <option key={r.key} value={r.key}>
+                  {r.name}
+                </option>
+              ))}
             </select>
             <FieldErrors messages={fieldErrors.role} />
           </div>
@@ -876,8 +963,8 @@ function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: Edi
               onChange={(e) => setActive(e.target.value === 'true')}
               disabled={saving || isSelf}
             >
-              <option value="true">Activo, puede ingresar</option>
-              <option value="false">Inactivo, sin acceso</option>
+              <option value="true">Activo</option>
+              <option value="false">Inactivo</option>
             </select>
             <FieldErrors messages={fieldErrors.active} />
           </div>

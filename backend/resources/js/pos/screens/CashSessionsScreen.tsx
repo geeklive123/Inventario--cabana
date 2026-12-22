@@ -258,15 +258,15 @@ export function CashSessionsScreen({
         return;
       }
 
-      if (assigned.length > 1) {
-        setSelectedBranchId(null);
-        setPageError('Hay varias sucursales asignadas; selecciona una y solicita su revisión al administrador.');
-        return;
-      }
-
       const ws = workstationRef.current;
       const chosen =
-        (ws && assigned.find((b) => b.id === ws.branchId)) ?? assigned[0];
+        (ws && assigned.find((b) => b.id === ws.branchId)) ??
+        (assigned.length === 1 ? assigned[0] : null);
+      if (!chosen) {
+        // Varias sucursales y sin caja elegida: la persona elige.
+        setSelectedBranchId(null);
+        return;
+      }
       setSelectedBranchId(chosen.id);
       await loadBranchOverview(chosen.id, chosen.name, 'all', 1);
     } catch (err) {
@@ -524,6 +524,7 @@ export function CashSessionsScreen({
         </div>
       ) : (
         <>
+          {!activeBranch && <h2 className="mj-section-title">Elige tu sucursal</h2>}
           <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas" style={{ display: branches.length === 1 ? 'none' : undefined }}>
             {branches.map((b) => (
               <button

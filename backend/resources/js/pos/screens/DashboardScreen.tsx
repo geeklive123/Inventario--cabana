@@ -10,6 +10,7 @@ import {
 } from '../api/client';
 import { ApiError } from '../api/errors';
 import { useAdminBranch } from '../hooks/adminBranch';
+import { useHasSection } from '../utils/roleSections';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   ArrowUpRightIcon,
@@ -73,6 +74,7 @@ export function DashboardScreen({
   onNavigate,
   onOpenAttention,
 }: DashboardScreenProps) {
+  const hasSection = useHasSection();
   const [loading, setLoading] = useState(true);
   // El panel muestra la sucursal activa del menú.
   const branchScope = useAdminBranch();
@@ -288,7 +290,7 @@ export function DashboardScreen({
       {!loading && branches.length === 0 && (
         <FeedbackBanner
           kind="info"
-          message="Para ver ventas y cajas, asígnate una sucursal desde «Usuarios»."
+          message="Para ver ventas y cajas, asígnate una sucursal desde «Usuarios y roles»."
         />
       )}
 
@@ -304,7 +306,7 @@ export function DashboardScreen({
               : `${today.salesCount} ${today.salesCount === 1 ? 'venta' : 'ventas'}`
           }
           goLabel="Ver ventas en Reportes"
-          onGo={() => onNavigate('admin-reports')}
+          onGo={hasSection('reports') ? () => onNavigate('admin-reports') : undefined}
         />
         <StatTile
           tone="is-sky"
@@ -335,7 +337,7 @@ export function DashboardScreen({
           }
           ticks={loading ? undefined : { on: openRegisters.length, total: registers.length }}
           goLabel="Administrar cajas"
-          onGo={() => onNavigate('admin-branches')}
+          onGo={hasSection('branches') ? () => onNavigate('admin-branches') : undefined}
         />
         <StatTile
           tone="is-ink"
@@ -352,7 +354,7 @@ export function DashboardScreen({
           }
           ticks={loading ? undefined : { on: activeStaff.active, total: activeStaff.total }}
           goLabel="Ver usuarios"
-          onGo={() => onNavigate('admin-users')}
+          onGo={hasSection('users') ? () => onNavigate('admin-users') : undefined}
         />
       </div>
 
@@ -569,7 +571,8 @@ interface StatTileProps {
   note: string;
   ticks?: { on: number; total: number };
   goLabel: string;
-  onGo: () => void;
+  /** Sin él no se muestra el acceso: el rol no tiene esa vista. */
+  onGo?: () => void;
 }
 
 /** Tarjeta de cifra en color: ícono, acceso directo, número y, si aplica, una marca por elemento. */
@@ -582,9 +585,11 @@ function StatTile({ tone, icon, label, value, of, ariaValue, note, ticks, goLabe
         <span className="mj-fl-stat-icon" aria-hidden="true">
           {icon}
         </span>
-        <button type="button" className="mj-fl-stat-go" onClick={onGo} aria-label={goLabel} title={goLabel}>
-          <ArrowUpRightIcon size={16} />
-        </button>
+        {onGo && (
+          <button type="button" className="mj-fl-stat-go" onClick={onGo} aria-label={goLabel} title={goLabel}>
+            <ArrowUpRightIcon size={16} />
+          </button>
+        )}
       </div>
       <div>
         <div className="mj-fl-stat-label">{label}</div>

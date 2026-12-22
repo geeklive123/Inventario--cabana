@@ -17,6 +17,7 @@ import {
   listSessionQrAttempts,
   quotePosItems,
 } from '../api/client';
+import { useAdminBranch } from '../hooks/adminBranch';
 import { ApiError } from '../api/errors';
 import { CashierModal } from '../components/CashierModal';
 import { TagSmallIcon, XIcon } from '../components/CashierIcons';
@@ -68,6 +69,7 @@ import {
 } from '../utils/idempotency';
 import { clearCartDraft, readCartDraft, saveCartDraft } from '../utils/cartDraft';
 import { formatServerTime } from '../utils/datetime';
+import { useHasSection } from '../utils/roleSections';
 import { clearPendingSale, savePendingSale } from '../utils/pendingSale';
 import { useQrPolling } from '../utils/useQrPolling';
 import {
@@ -289,6 +291,10 @@ export function PosScreen({
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(
     uncertainSale?.branchId ?? workstation?.branchId ?? null,
   );
+  const menuScope = useAdminBranch();
+  const menuBranchId = menuScope?.branchId ?? null;
+  const menuBranchRef = useRef(menuBranchId);
+  menuBranchRef.current = menuBranchId;
   const workstationRef = useRef(workstation);
   workstationRef.current = workstation;
   const uncertainSaleRef = useRef(uncertainSale);
@@ -478,13 +484,6 @@ export function PosScreen({
         return;
       }
 
-      if (assigned.length > 1) {
-        setSelectedBranchId(null);
-        setCurrentSession(null);
-        setPageError('Hay varias sucursales asignadas; selecciona una y solicita su revisión al administrador.');
-        return;
-      }
-
       const ws = workstationRef.current;
       let chosen = (ws && assigned.find((b) => b.id === ws.branchId)) ?? null;
 
@@ -506,7 +505,14 @@ export function PosScreen({
             return;
           }
         }
-        chosen = assigned[0];
+        const fromMenu = assigned.find((b) => b.id === menuBranchRef.current) ?? null;
+        if (assigned.length > 1 && !fromMenu) {
+          // Varias sucursales y ninguna caja propia abierta: la persona elige.
+          setSelectedBranchId(null);
+          setCurrentSession(null);
+          return;
+        }
+        chosen = fromMenu ?? assigned[0];
       }
 
       setSelectedBranchId(chosen.id);
@@ -1786,6 +1792,8 @@ export function PosScreen({
     }
   }
 
+  const hasSection = useHasSection();
+
   /** Sin caja abierta, esta pantalla muestra las cajas: soltar la selección vieja lleva a esa vista. */
   function goOpenRegister() {
     onSelectWorkstation(null);
@@ -1853,7 +1861,7 @@ export function PosScreen({
               <span>Abrir caja</span>
             </button>
           )}
-          {canResolvePendingQr && (
+          {canResolvePendingQr && (user.role === 'admin' || hasSection('qr-payments')) && (
             <button
               type="button"
               className="mj-btn mj-btn-secondary mj-btn-sm"
@@ -1911,7 +1919,19 @@ export function PosScreen({
         </div>
       ) : (
         <>
-          {branches.length > 1 && (
+          {!activeBranch && <h2 className="mj-section-title">Elige tu sucursal</h2>}
+          {/* El menú no mueve una venta en curso: se vende donde está abierta la caja. */}
+          {currentSession && activeBranch && menuBranchId !== null && menuBranchId !== activeBranch.id && (
+            <div className="mj-banner mj-banner-info" role="status">
+              <div className="mj-banner-body">
+                <span className="mj-banner-text">
+                  Tu caja abierta es de <strong>{activeBranch.name}</strong>: lo que vendas sale de ahí, aunque en el menú
+                  esté {menuScope?.branch?.name}. Para vender en otra, primero cierra esta caja.
+                </span>
+              </div>
+            </div>
+          )}
+          {branches.length > 1 && menuBranchId === null && (
             <div className="mj-branch-tabs" style={{ marginBottom: 12 }}>
               {branches.map((b) => (
                 <button

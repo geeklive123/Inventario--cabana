@@ -173,7 +173,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     expect(screen.queryByText('Asignación de sucursales')).not.toBeInTheDocument();
     expect(screen.queryByText('Cajas por sucursal')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Panel$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Usuarios$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Usuarios y roles$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Reportes$/i })).not.toBeInTheDocument();
 
     // Permite plegar y expandir el menú lateral compacto (UI-02) conservando la navegación accesible
@@ -382,13 +382,13 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     });
 
     // Opciones administrativas visibles (asignaciones y cajas se abren desde Usuarios y Sucursales y cajas)
-    expect(screen.getByRole('button', { name: /^Usuarios$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Usuarios y roles$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Sucursales y cajas$/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Asignación de sucursales$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Cajas por sucursal$/i })).not.toBeInTheDocument();
 
     // Ir a Usuarios y editar Cajera Norte
-    fireEvent.click(screen.getByRole('button', { name: /^Usuarios$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Usuarios y roles$/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Cajera Norte')).toBeInTheDocument();
@@ -507,7 +507,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     fireEvent.click(manageButtons[1]); // Sucursal Norte
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Cajas' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Cajas de / })).toBeInTheDocument();
       expect(screen.getByText('Agregar caja en Sucursal Norte')).toBeInTheDocument();
     });
 
@@ -521,7 +521,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     });
 
     // 3. En Usuarios, editar a Cajera 1 y quitarle la sucursal con caja abierta -> 422 claro
-    fireEvent.click(screen.getByRole('button', { name: /^Usuarios$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Usuarios y roles$/i }));
     await waitFor(() => {
       expect(screen.getByText('Cajera 1')).toBeInTheDocument();
     });

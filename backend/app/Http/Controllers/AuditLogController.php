@@ -12,7 +12,7 @@ class AuditLogController extends Controller {
     /** Grupos del filtro "Tipo" → prefijos de acción. */
     private const CATEGORIES=[
         'products'=>['product.'],
-        'users'=>['user.'],
+        'users'=>['user.', 'role.'],
         'access'=>['auth.'],
         'branches'=>['branch.', 'register.'],
         'cash'=>['register_session.', 'qr.'],
@@ -34,7 +34,9 @@ class AuditLogController extends Controller {
             'subject_id'=>$r->subject_id === null ? null : (int)$r->subject_id, 'subject_label'=>$r->subject_label,
             'branch_id'=>$r->branch_id === null ? null : (int)$r->branch_id, 'branch_name'=>$r->branch_name,
             'changes'=>$r->changes === null ? [] : json_decode($r->changes, true),
-            'meta'=>$r->meta === null ? (object)[] : json_decode($r->meta, true), 'ip'=>$r->ip];
+            'meta'=>$r->meta === null ? (object)[] : json_decode($r->meta, true),
+            // Desde qué dirección IP se hizo solo lo ve administración.
+            'ip'=>request()->user()?->role === 'admin' ? $r->ip : null];
     }
 
     private function page(Request $request, $query, array $params) {
@@ -86,14 +88,6 @@ class AuditLogController extends Controller {
         abort_unless(DB::table('products')->where('id', $product)->exists(), 404);
         $params=$request->validate(['page'=>'sometimes|integer|min:1|max:10000', 'per_page'=>'sometimes|integer|min:1|max:100']);
         $query=$this->visible($request)->where('audit_logs.subject_type', 'product')->where('audit_logs.subject_id', $product);
-        $page=$this->page($request, $query, $params);
-        // Almacén ve quién cambió qué y cuándo, no desde qué dirección IP.
-        if ($request->user()->role === 'warehouse') {
-            $data=$page->getData(true);
-            foreach ($data['data'] as &$row) $row['ip']=null;
-            unset($row);
-            return response()->json($data);
-        }
-        return $page;
+        return $this->page($request, $query, $params);
     }
 }

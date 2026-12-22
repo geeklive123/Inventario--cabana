@@ -35,6 +35,12 @@ const ACTIONS: Record<string, string> = {
   'user.activated': 'reactivó la cuenta de',
   'user.deactivated': 'desactivó la cuenta de',
   'user.branches_changed': 'cambió las sucursales de',
+  'role.section_enabled': 'activó la vista',
+  'role.section_disabled': 'apagó la vista',
+  'role.created': 'creó el rol',
+  'role.renamed': 'cambió el nombre del rol',
+  'role.deleted': 'eliminó el rol',
+  'role.reset': 'restableció los permisos de',
   'user.password_reset': 'restableció la contraseña de',
   'user.password_changed': 'cambió su contraseña',
   'auth.login': 'inició sesión',
@@ -124,7 +130,7 @@ function formatValue(field: string, value: AuditChange['from']): string {
   if (MONEY_FIELDS.has(field) && typeof value === 'number') return formatCentsToBolivianos(value);
   if (field === 'active') return value ? 'Activo' : 'Inactivo';
   if (field === 'role') {
-    return value === 'admin' ? 'Administración' : value === 'cashier' ? 'Cajera' : value === 'warehouse' ? 'Almacén' : String(value);
+    return value === 'admin' ? 'Administración' : value === 'inventory' ? 'Encargada de inventario (rol anterior)' : value === 'cashier' ? 'Cajera' : value === 'warehouse' ? 'Almacén' : String(value);
   }
   if (field === 'wholesale_min_units') return `${value} u.`;
   if (field === 'image_count') return `${value} ${value === 1 ? 'foto' : 'fotos'}`;

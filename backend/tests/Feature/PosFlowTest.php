@@ -88,6 +88,7 @@ class PosFlowTest extends TestCase
 
     public function test_unlimited_stock_is_scoped_to_branch_and_records_units(): void
     {
+        app(\App\Services\RoleSections::class)->set('admin','pos',true);
         $user=User::factory()->create(['role'=>'admin']);
         $branch=DB::table('branches')->insertGetId(['name'=>'Prueba']);
         $otherBranch=DB::table('branches')->insertGetId(['name'=>'Otra']);

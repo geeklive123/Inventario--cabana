@@ -40,7 +40,7 @@ describe('Rol Almacén', () => {
       { branch_id: 1, branch_name: 'Central', configured: false, mode: null, units: null, label: 'Sin configurar' },
       { branch_id: 2, branch_name: 'Norte', configured: true, mode: 'controlled', units: 12, label: '12' },
     ];
-    window.history.replaceState(null, '', '/#/productos/42');
+    window.history.replaceState(null, '', '/#/productos');
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -57,12 +57,19 @@ describe('Rol Almacén', () => {
           writes.push({ method: init.method, url, body });
           if (url === '/api/admin/products') return json({ ...PRODUCT, ...body, id: 43, cost_cents: null, retail_cents: null, wholesale_cents: null }, 201);
           if (url === '/api/admin/products/42') return json({ ...PRODUCT, ...body });
+          if (/^\/api\/branches\/1\/stocks\/\d+\/movements$/.test(url)) {
+            stocks[0] = { ...stocks[0], units: body.quantity, label: String(body.quantity) };
+            return json(stocks[0], 201);
+          }
           if (/^\/api\/branches\/1\/stocks\/\d+\/configure$/.test(url)) {
             stocks[0] = { ...stocks[0], configured: true, mode: 'controlled', units: body.physical_units, label: String(body.physical_units) };
             return json(stocks[0], 201);
           }
         }
         if (url === '/api/admin/products/42') return json(PRODUCT);
+        if (/^\/api\/branches\/1\/stocks\/\d+$/.test(url)) return json(stocks[0]);
+        if (/^\/api\/branches\/1\/stocks\/\d+\/(movements|sales|mode-changes)/.test(url))
+          return json({ data: [], current_page: 1, per_page: 25, total: 0, last_page: 1 });
         if (/^\/api\/admin\/products\/\d+\/stocks$/.test(url)) return json(stocks);
         if (/^\/api\/admin\/products\/\d+\/audit-logs/.test(url))
           return json({
@@ -70,6 +77,8 @@ describe('Rol Almacén', () => {
             current_page: 1, per_page: 5, total: 1, last_page: 1,
           });
         if (url === '/api/branches') return json([{ id: 1, name: 'Central' }]);
+        if (url.startsWith('/api/branches/1/inventory?'))
+          return json({ data: [], current_page: 1, per_page: 25, total: 0, last_page: 1 });
         if (url.startsWith('/api/admin/products?'))
           return json({ data: [PRODUCT], current_page: 1, per_page: 25, total: 1, last_page: 1 });
         // Igual que el servidor: todo lo demás está prohibido para este rol.
@@ -89,10 +98,10 @@ describe('Rol Almacén', () => {
     for (const target of ['dashboard', 'pos', 'inventory', 'admin-bulk-prices', 'admin-receipts', 'admin-users'] as const) {
       expect(normalizeScreen(target, 'warehouse')).toBe('admin-products');
     }
-    expect(hashToRoute('#/productos/42', 'warehouse')).toEqual({ screen: 'admin-products', productId: null });
+    expect(hashToRoute('#/productos/42', 'warehouse')).toEqual({ screen: 'admin-products', productId: 42 });
   });
 
-  it('solo muestra Productos con crear y editar, sin stock, caja ni pedidos prohibidos', async () => {
+  it('muestra Productos con su stock, sin precios masivos, caja ni pedidos prohibidos', async () => {
     render(<App />);
     expect(await screen.findByText('Camión de madera')).toBeInTheDocument();
 
@@ -100,9 +109,10 @@ describe('Rol Almacén', () => {
     for (const label of ['Punto de venta', 'Mi turno', 'Recepciones', 'Traslados', 'Usuarios', 'Tipos de cambio', 'Edición masiva de precios', 'Sin caja abierta']) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
-    // Edición masiva es una pestaña de Productos para los demás roles.
+    // Edición masiva es una pestaña de Productos que este rol tiene apagada; Categorías y marcas la tiene.
+    expect(screen.getByRole('button', { name: 'Categorías y marcas' })).toBeInTheDocument();
     expect(screen.queryByText(/Edición masiva/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Filtrar por stock')).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Filtrar por stock')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Nuevo producto' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar Camión de madera' }));
@@ -130,32 +140,22 @@ describe('Rol Almacén', () => {
     expect(Object.keys(writes[0].body).filter((key) => /cents|pricing|wholesale/.test(key))).toEqual([]);
   });
 
-  it('después de crear un producto ofrece cargar su stock inicial, una sola vez, y muestra el historial', async () => {
+  it('corrige el stock de un producto ya configurado desde su ficha', async () => {
+    stocks[0] = { ...stocks[0], configured: true, mode: 'controlled', units: 24, label: '24' };
+    window.history.replaceState(null, '', '/#/productos/42');
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Nuevo producto' }));
-    fireEvent.change(document.getElementById('prod-sku')!, { target: { value: '00999' } });
-    fireEvent.change(document.getElementById('prod-name')!, { target: { value: 'Tren' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Crear producto' }));
-
-    const quantity = await screen.findByLabelText('Stock inicial en Central');
-    expect(screen.getByText('12 u.')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Stock inicial en Norte')).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Camión de madera' })).toBeInTheDocument();
     expect(await screen.findByText(/Ana Admin/)).toBeInTheDocument();
-
-    fireEvent.change(quantity, { target: { value: '1,5' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Cargar stock en Central' }));
-    expect(await screen.findByText(/Usa solo números enteros/)).toBeInTheDocument();
-    expect(writes).toHaveLength(1);
-
-    fireEvent.change(quantity, { target: { value: '24' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Cargar stock en Central' }));
-    expect(await screen.findByText('24 u.')).toBeInTheDocument();
-    expect(writes[1]).toEqual({
-      method: 'PUT',
-      url: '/api/branches/1/stocks/43/configure',
-      body: { mode: 'controlled', physical_units: 24, reason: 'Stock inicial' },
+    expect(screen.queryByText(/Solo consulta/)).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('radio', { name: 'Conteo' }));
+    fireEvent.change(document.getElementById('mv-quantity')!, { target: { value: '20' } });
+    fireEvent.change(document.getElementById('mv-reason')!, { target: { value: 'Conteo de estante' } });
+    fireEvent.submit(document.getElementById('mv-quantity')!.closest('form')!);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({
+      url: '/api/branches/1/stocks/42/movements',
+      body: { type: 'count', quantity: 20, reason: 'Conteo de estante' },
     });
-    expect(screen.queryByLabelText('Stock inicial en Central')).not.toBeInTheDocument();
     expect(forbidden).toEqual([]);
   });
 

@@ -29,7 +29,8 @@ describe('Sucursal y caja en Laravel integrado', () => {
       return new Response('{}', { status: 404 });
     }));
     render(<WorkstationScreen user={user} workstation={null} onSelectWorkstation={select} onNavigate={vi.fn()} />);
-    expect(await screen.findByText(/Hay varias sucursales asignadas/)).toBeInTheDocument();
+    expect(await screen.findByText('Elige tu sucursal')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText('Caja Primera')).not.toBeInTheDocument();
     expect(select).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('tab', { name: /Segunda/ }));

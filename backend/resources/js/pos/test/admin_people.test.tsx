@@ -44,7 +44,7 @@ describe('Usuarios — validaciones', () => {
     );
     render(<AdminUsersScreen currentUser={me} onAssignBranchesForUser={vi.fn()} />);
     await screen.findByText('Cajera Uno');
-    expect(screen.getByText('Cajera')).toHaveClass('mj-badge-neutral');
+    expect(screen.getByText('Cajera', { selector: '.mj-badge' })).toHaveClass('mj-badge-neutral');
 
     fireEvent.click(screen.getByRole('button', { name: /Nuevo usuario/ }));
     fireEvent.change(screen.getByLabelText('Nombre completo'), { target: { value: '  Ana  Flores ' } });

@@ -275,7 +275,8 @@ export function InventoryScreen({
   onStockChanged,
   embeddedHeader,
 }: InventoryScreenProps) {
-  const isAdmin = user.role === 'admin';
+  // Administración y almacén cargan y corrigen el stock; la cajera solo lo consulta.
+  const canManageStock = user.role !== 'cashier';
   // Administración usa la sucursal activa del menú.
   const branchScope = useAdminBranch();
   const scopedBranchId = branchScope?.branchId ?? null;
@@ -368,12 +369,12 @@ export function InventoryScreen({
   const [chgFieldErrors, setChgFieldErrors] = useState<Record<string, string[]>>({});
 
   const resolveUserLabel = useCallback(
-    (userId: number): string => {
+    (userId: number, name?: string | null): string => {
       if (userId === user.id) {
         return `${user.name} (tú)`;
       }
       const found = userNamesById.get(userId);
-      return found ?? 'Otro usuario';
+      return name ?? found ?? 'Otro usuario';
     },
     [user.id, user.name, userNamesById],
   );
@@ -387,6 +388,8 @@ export function InventoryScreen({
   );
 
   const loadBranchRegistersLookup = useCallback(async (branchId: number) => {
+    // Almacén no consulta cajas: el historial ya trae el nombre de cada una.
+    if (user.role === 'warehouse') return;
     try {
       const regs = await listBranchRegisters(branchId);
       const map = new Map<number, string>();
@@ -397,7 +400,7 @@ export function InventoryScreen({
     } catch {
       setRegisterNamesById(new Map());
     }
-  }, []);
+  }, [user.role]);
 
   const fetchInventoryPage = useCallback(
     async (
@@ -518,7 +521,7 @@ export function InventoryScreen({
       const assigned = await listAssignedBranches();
       setBranches(assigned);
 
-      if (isAdmin) {
+      if (user.role === 'admin') {
         try {
           const allUsers = await listAdminUsers();
           const map = new Map<number, string>();
@@ -584,7 +587,7 @@ export function InventoryScreen({
     embedded,
     fetchInventoryPage,
     initialTarget,
-    isAdmin,
+    user.role,
     loadBranchRegistersLookup,
     onConsumeInitialTarget,
     openProductDetail,
@@ -924,7 +927,7 @@ export function InventoryScreen({
 
   const hasUnsavedMovement = Boolean(
     selectedProductMeta &&
-      isAdmin &&
+      canManageStock &&
       (mvQuantityInput.trim() || mvReason.trim() || cfgReason.trim() || chgReason.trim()),
   );
 
@@ -958,16 +961,16 @@ export function InventoryScreen({
       {!embedded && (
       <div className="mj-page-header">
         <div>
-          <h1 className="mj-page-title">{isAdmin ? 'Inventario' : 'Stock e historial'}</h1>
+          <h1 className="mj-page-title">{canManageStock ? 'Inventario' : 'Stock e historial'}</h1>
           <p className="mj-page-subtitle">
-            {isAdmin
+            {canManageStock
               ? 'Revisa el stock de cada sucursal y registra entradas, ajustes y conteos.'
               : 'Existencias de tu sucursal y los movimientos de cada producto.'}
           </p>
         </div>
 
         <div className="mj-page-actions">
-          {!isAdmin && (
+          {!canManageStock && (
             <button
               type="button"
               className="mj-btn mj-btn-secondary mj-btn-sm"
@@ -978,7 +981,7 @@ export function InventoryScreen({
             </button>
           )}
           {/* Con la ficha abierta, la cajera la actualiza desde la propia ficha. */}
-          {(isAdmin || !selectedProductMeta) && (
+          {(canManageStock || !selectedProductMeta) && (
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
@@ -1009,7 +1012,7 @@ export function InventoryScreen({
         <div className="mj-card mj-empty-state">
           <BranchIcon size={30} />
           <h3>No tienes sucursales asignadas</h3>
-          {isAdmin ? (
+          {user.role === 'admin' ? (
             <>
               <p>Asígnate a una sucursal para ver su inventario.</p>
               <button
@@ -1101,7 +1104,7 @@ export function InventoryScreen({
                     <RefreshIcon />
                     <span>Actualizar</span>
                   </button>
-                  {isAdmin && !embedded && (
+                  {canManageStock && !embedded && (
                     <button
                       type="button"
                       className="mj-btn mj-btn-ghost mj-btn-sm"
@@ -1181,11 +1184,11 @@ export function InventoryScreen({
                   </div>
                   )}
 
-                  {/* OPERACIONES DE ESCRITURA (SOLO ADMIN ASIGNADO) */}
-                  {!isAdmin ? (
+                  {/* OPERACIONES DE ESCRITURA (ADMINISTRACIÓN Y ALMACÉN) */}
+                  {!canManageStock ? (
                     <FeedbackBanner
                       kind="info"
-                      message="Solo consulta: las entradas, ajustes y conteos los registra administración."
+                      message="Solo consulta: las entradas, ajustes y conteos los registra administración o almacén."
                     />
                   ) : !stockState.configured ? (
                     /* FORMULARIO CONFIGURAR INVENTARIO INICIAL */
@@ -1753,7 +1756,7 @@ export function InventoryScreen({
                                         <td data-label="Motivo">{m.reason}</td>
 
                                         <td data-label="Responsable" style={{ fontSize: 13 }}>
-                                          {resolveUserLabel(m.user_id)}
+                                          {resolveUserLabel(m.user_id, m.user_name)}
                                         </td>
                                       </tr>
                                     );
@@ -1860,7 +1863,7 @@ export function InventoryScreen({
                                         <td data-label="Caja" style={{ fontSize: 13 }}>
                                           <div>
                                           <div style={{ fontWeight: 700 }}>
-                                            {resolveRegisterLabel(s.register_id)}
+                                            {s.register_name ?? resolveRegisterLabel(s.register_id)}
                                           </div>
                                           <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
                                             {s.payment_method === 'cash'
@@ -1895,7 +1898,7 @@ export function InventoryScreen({
                                         </td>
 
                                         <td data-label="Vendió" style={{ fontSize: 13 }}>
-                                          {resolveUserLabel(s.user_id)}
+                                          {resolveUserLabel(s.user_id, s.user_name)}
                                         </td>
                                       </tr>
                                     );
@@ -2004,7 +2007,7 @@ export function InventoryScreen({
                                         </td>
 
                                         <td data-label="Responsable" style={{ fontSize: 13 }}>
-                                          {resolveUserLabel(mc.user_id)}
+                                          {resolveUserLabel(mc.user_id, mc.user_name)}
                                         </td>
 
                                         <td data-label="Registro">
@@ -2078,7 +2081,7 @@ export function InventoryScreen({
 
           {/* TABLA PRINCIPAL DE INVENTARIO POR SUCURSAL.
               La cajera llega aquí desde Productos para ver un producto: la lista ya la tiene allí. */}
-          {embedded || (!isAdmin && selectedProductMeta) ? null : !activeBranch ? (
+          {embedded || (!canManageStock && selectedProductMeta) ? null : !activeBranch ? (
             <div className="mj-card mj-empty-state">
               <BranchIcon size={28} />
               <h3>Elige una sucursal</h3>
@@ -2176,7 +2179,7 @@ export function InventoryScreen({
                           <span className="mj-sr-only">Foto</span>
                         </th>
                         <th>Producto</th>
-                        {isAdmin && <th>Estado</th>}
+                        {canManageStock && <th>Estado</th>}
                         <th>Stock</th>
                         <th style={{ textAlign: 'right' }}>
                           <span className="mj-sr-only">Acciones</span>
@@ -2205,7 +2208,7 @@ export function InventoryScreen({
                               </div>
                             </td>
 
-                            {isAdmin && (
+                            {canManageStock && (
                               <td data-label="Estado">
                                 <span
                                   className={`mj-badge ${

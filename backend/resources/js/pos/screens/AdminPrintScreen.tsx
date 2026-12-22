@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest, listAdminBranches, listAdminRegisters } from '../api/client';
+import { useAdminBranch } from '../hooks/adminBranch';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import { RefreshIcon } from '../components/Icons';
 import type { AdminRegister, Branch } from '../types/api';
@@ -17,9 +18,11 @@ const JOB_STATUS: Record<string, [string, string]> = {
 export function AdminPrintScreen() {
  const [branches,B]=useState<Branch[]>([]),[registers,R]=useState<AdminRegister[]>([]),[devices,D]=useState<Device[]>([]),[jobs,J]=useState<Job[]>([]);
  const [pickedBranch,SB]=useState(''),[pickedRegister,SR]=useState(''),[name,N]=useState(''),[password,P]=useState(''),[reason,RE]=useState(''),[credential,C]=useState(''),[message,M]=useState('');
- // Con una sola sucursal o una sola caja no hay nada que elegir: se usa esa.
- const branch=branches.length===1?String(branches[0].id):pickedBranch;
- const register=registers.length===1?String(registers[0].id):pickedRegister;
+ // Manda la sucursal del menú. Con una sola sucursal o una sola caja no hay nada que elegir: se usa esa.
+ const menuBranchId=useAdminBranch()?.branchId??null;
+ const fixedBranch=branches.find(b=>b.id===menuBranchId)??(branches.length===1?branches[0]:null);
+ const branch=fixedBranch?String(fixedBranch.id):pickedBranch;
+ const register=registers.length===1?String(registers[0].id):registers.some(r=>String(r.id)===pickedRegister)?pickedRegister:'';
  async function refresh(){ const [d,j]=await Promise.all([apiRequest<Device[]>('/api/admin/print-devices'),apiRequest<Job[]>('/api/admin/print-jobs')]); D(d);J(j); }
  useEffect(()=>{listAdminBranches().then(B).catch(()=>M('No se pudieron cargar sucursales.'));refresh().catch(()=>M('No se pudieron cargar dispositivos.'));},[]);
  useEffect(()=>{R([]);if(!branch) return;let live=true;listAdminRegisters(Number(branch)).then(list=>{if(live) R(list);}).catch(()=>{if(live) M('No se pudieron cargar cajas.');});return()=>{live=false;};},[branch]);
@@ -59,7 +62,7 @@ export function AdminPrintScreen() {
       <div className="mj-card">
         <h2 className="mj-card-title">Vincular un equipo</h2>
         <form className="mj-print-form" onSubmit={e=>{e.preventDefault(); if(name&&register&&password) void provision();}} noValidate>
-          {branches.length>1&&<div className="mj-field">
+          {branches.length>1&&!fixedBranch&&<div className="mj-field">
             <label className="mj-label" htmlFor="print-branch">Sucursal</label>
             <select id="print-branch" className="mj-select" value={branch} onChange={e=>{SB(e.target.value);SR('');}}>
               <option value="">Seleccione</option>
@@ -67,7 +70,7 @@ export function AdminPrintScreen() {
             </select>
           </div>}
           <div className="mj-field">
-            <label className="mj-label" htmlFor="print-register">Caja</label>
+            <label className="mj-label" htmlFor="print-register">{branches.length>1&&fixedBranch?`Caja de ${fixedBranch.name}`:'Caja'}</label>
             <select id="print-register" className="mj-select" value={register} onChange={e=>SR(e.target.value)}>
               <option value="">Seleccione</option>
               {registers.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}

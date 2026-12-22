@@ -17,7 +17,8 @@ class PosIdempotency {
         if ($operation === 'open') {
             $branch=DB::table('registers')->where('id',$payload['register_id'])->value('branch_id');
         } elseif (in_array($operation,['inventory_movement','receipt','stock_count','stock_transfer'],true)) {
-            if (!$admin()) abort(403);
+            // Los mismos roles que pueden mover stock: repetir la solicitud tras un corte de red no es un permiso nuevo.
+            if (!in_array(DB::table('users')->where('id',$user)->value('role'),InventoryService::WRITE_ROLES,true)) abort(403);
             $branch=$payload['branch_id'];
         } elseif ($operation === 'force_close') {
             if (!$admin()) abort(403);

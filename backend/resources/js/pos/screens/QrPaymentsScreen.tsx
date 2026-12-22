@@ -1,13 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AdminQrIncidentsScreen } from './AdminQrIncidentsScreen';
 import { BankSettingsScreen } from './BankSettingsScreen';
 import { CashierQrPaymentsScreen } from './CashierQrPaymentsScreen';
-import type { AppScreen, MeResponse } from '../types/api';
+import { useAdminBranch } from '../hooks/adminBranch';
+import type { AppScreen, MeResponse, SelectedWorkstation } from '../types/api';
 
 export type QrPaymentsTab = 'review' | 'authorized' | 'bank';
 
 interface QrPaymentsScreenProps {
   user: MeResponse;
+  /** Caja de quien consulta: si es de la sucursal activa, se abre en su turno. */
+  workstation?: SelectedWorkstation | null;
   initialTab?: QrPaymentsTab;
   simulatedBank?: boolean;
   qrCheckoutEnabled?: boolean;
@@ -22,6 +25,7 @@ interface QrPaymentsScreenProps {
  */
 export function QrPaymentsScreen({
   user,
+  workstation = null,
   initialTab = 'review',
   simulatedBank = false,
   qrCheckoutEnabled = false,
@@ -29,10 +33,19 @@ export function QrPaymentsScreen({
   onNavigate = () => {},
   onCapabilitiesChanged,
 }: QrPaymentsScreenProps) {
+  const branchId = useAdminBranch()?.branchId ?? null;
   const canManageBank = user.can_manage_bank_settings === true;
   const resolvedInitialTab: QrPaymentsTab =
     initialTab === 'bank' && !canManageBank ? 'review' : initialTab;
   const [tab, setTab] = useState<QrPaymentsTab>(resolvedInitialTab);
+  const tabsRef = useRef<HTMLDivElement>(null);
+
+  // En el celular las pestañas no entran todas: la elegida siempre queda a la vista.
+  useEffect(() => {
+    tabsRef.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
 
   return (
     <div className="mj-qr-payments">
@@ -42,7 +55,7 @@ export function QrPaymentsScreen({
         </div>
       </div>
 
-      <div className="mj-subtabs" role="tablist" aria-label="Secciones de Cobros QR" style={{ marginBottom: 16 }}>
+      <div ref={tabsRef} className="mj-subtabs" role="tablist" aria-label="Secciones de Cobros QR" style={{ marginBottom: 16 }}>
         <button
           type="button"
           role="tab"
@@ -82,11 +95,13 @@ export function QrPaymentsScreen({
         />
       ) : tab === 'authorized' ? (
         <CashierQrPaymentsScreen
+          key={branchId}
           user={user}
-          workstation={null}
+          workstation={workstation}
           qrCheckoutEnabled={qrCheckoutEnabled}
           qrReconciliationEnabled={qrReconciliationEnabled}
           onNavigate={onNavigate}
+          onReview={() => setTab('review')}
           embedded
         />
       ) : (

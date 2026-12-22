@@ -23,7 +23,7 @@ class ReceiptService {
         if (count($lines) > self::MAX_LINES) $this->fail('Una recepción admite hasta '.self::MAX_LINES.' productos.','lines');
         return DB::transaction(function () use ($user,$branch,$header,$lines,$updateCost) {
             $actor=DB::table('users')->where('id',$user)->lockForUpdate()->first();
-            if (!$actor || !$actor->active || !in_array($actor->role,['admin','inventory'],true)
+            if (!$actor || !$actor->active || !in_array($actor->role,['admin','warehouse'],true)
                 || !DB::table('branch_user')->where('user_id',$user)->where('branch_id',$branch)->exists()) abort(403);
 
             // Un SKU repetido en la lista se suma en una sola línea. La clave lleva prefijo:

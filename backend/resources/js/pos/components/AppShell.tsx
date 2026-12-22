@@ -3,6 +3,7 @@ import type { AppScreen, MeResponse, SelectedWorkstation } from '../types/api';
 import { BrandLogo, BrandMark } from './BrandLogo';
 import { confirmNavigation } from '../utils/navigationGuard';
 import { navOwner } from '../utils/screens';
+import { sectionForScreen, sectionsOf } from '../utils/roleSections';
 import { useAdminBranch } from '../hooks/adminBranch';
 import { BranchSwitcher } from './BranchSwitcher';
 import {
@@ -26,6 +27,8 @@ import {
 } from './Icons';
 
 interface AppShellProps {
+  /** Administración: el rol tiene punto de venta, o esta persona debe terminar un cobro o cerrar su caja. */
+  showPos?: boolean;
   user: MeResponse;
   activeScreen: AppScreen;
   onNavigate: (screen: AppScreen) => void;
@@ -85,17 +88,15 @@ interface NavItem {
   icon: React.ReactNode;
 }
 
-/** Menú de encargada de inventario: solo Productos (catálogo y precios), sin banco ni usuarios. */
-const INVENTORY_CATALOG_ITEMS: NavItem[] = [
+/** Menú de almacén: Productos y las vistas que su rol tenga activas. */
+const CATALOG_ITEMS: NavItem[] = [
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
+  { screen: 'admin-reports', label: 'Reportes', icon: <ChartBarIcon /> },
+  { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
+  { screen: 'admin-audit-log', label: 'Bitácora', icon: <HistoryIcon /> },
 ];
 
-/** Menú de almacén: solo crear y editar productos. */
-const WAREHOUSE_ITEMS: NavItem[] = [
-  { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
-];
-
-/** Administración supervisa: no vende ni tiene turno de caja propio. */
+/** Administración supervisa: Punto de venta se suma solo si se activa para el rol. */
 const ADMIN_OPERATION_ITEMS: NavItem[] = [
   { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
   { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
@@ -105,9 +106,9 @@ const ADMIN_OPERATION_ITEMS: NavItem[] = [
 /** Breve descripción de cada sección en la hoja "Más" del móvil. */
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'admin-exchange-rates': 'Tipos de cambio Compra, Público y Mayorista',
-  'admin-qr-incidents': 'Cobros por revisar y conexión del banco',
+  'admin-qr-incidents': 'Cobros por revisar, por turno y conexión del banco',
   'admin-print': 'Dispositivos y trabajos de impresión',
-  'admin-users': 'Cuentas del personal',
+  'admin-users': 'Cuentas del personal y qué ve cada rol',
   'admin-branches': 'Sucursales, cajas y asignaciones',
   'admin-audit-log': 'Quién cambió qué y cuándo',
 };
@@ -115,7 +116,7 @@ const MORE_HINTS: Partial<Record<AppScreen, string>> = {
 const ADMIN_ITEMS: NavItem[] = [
   { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
   { screen: 'admin-qr-incidents', label: 'Cobros QR', icon: <QrCodeIcon /> },
-  { screen: 'admin-users', label: 'Usuarios', icon: <UsersIcon /> },
+  { screen: 'admin-users', label: 'Usuarios y roles', icon: <UsersIcon /> },
   {
     screen: 'admin-branches',
     label: 'Sucursales y cajas',
@@ -138,6 +139,7 @@ export function AppShell({
   onLogout,
   workstation,
   hasUncertainPosSale = false,
+  showPos = false,
   children,
 }: AppShellProps) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -154,75 +156,46 @@ export function AppShell({
   const compact = sidebarCollapsed && !isNarrow;
 
   const isAdmin = user.role === 'admin';
-  const isInventory = user.role === 'inventory';
   const isWarehouse = user.role === 'warehouse';
-  const isCashier = !isAdmin && !isInventory && !isWarehouse;
-  const usesBranchScope = isAdmin || isInventory;
-  const roleLabel = isAdmin
-    ? 'Administrador'
-    : isInventory
-      ? 'Encargada de inventario'
-      : isWarehouse
-        ? 'Almacén'
-        : 'Cajera';
+  const isCashier = !isAdmin && !isWarehouse;
+  const usesBranchScope = isAdmin || isWarehouse;
+  const roleLabel = user.role_name || (isAdmin ? 'Administrador' : isWarehouse ? 'Almacén' : 'Cajera');
 
-  // La cajera siempre ve sus pagos QR; con el cobro deshabilitado la pantalla es solo de consulta.
-  const cashierNavItems: NavItem[] = [
+  // Solo las secciones que el rol tiene activas en «Usuarios y roles».
+  const sections = sectionsOf(user);
+  const allowed = (item: NavItem) => {
+    const section = sectionForScreen(item.screen, user.role);
+    return section === null || sections.includes(section);
+  };
+  const adminItems = ADMIN_ITEMS.filter(allowed);
+  const catalogItems = CATALOG_ITEMS.filter(allowed);
+  const cashierItems: NavItem[] = [
     { screen: 'pos', label: 'Punto de venta', icon: <CartIcon /> },
     { screen: 'qr-payments', label: 'Pagos QR de caja', icon: <QrCodeIcon /> },
     { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
     { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
+    { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
+    { screen: 'admin-audit-log', label: 'Bitácora', icon: <HistoryIcon /> },
   ];
+  const cashierNavItems = cashierItems.filter(allowed);
 
-  const adminOperationNavItems: NavItem[] = user.can_manage_bank_settings
+  const operationItems = ADMIN_OPERATION_ITEMS.filter(allowed);
+  const hasDashboard = operationItems[0].screen === 'dashboard';
+  const adminOperationNavItems: NavItem[] = showPos
     ? [
-        ADMIN_OPERATION_ITEMS[0],
+        ...operationItems.slice(0, hasDashboard ? 1 : 0),
+        // Los pagos QR de las cajas están en «Cobros QR», no se repiten aquí.
         { screen: 'pos', label: 'Punto de venta', icon: <CartIcon /> },
-        { screen: 'qr-payments', label: 'Pagos QR de caja', icon: <QrCodeIcon /> },
-        ...ADMIN_OPERATION_ITEMS.slice(1),
+        ...operationItems.slice(hasDashboard ? 1 : 0),
       ]
-    : ADMIN_OPERATION_ITEMS;
+    : operationItems;
 
   const currentNav = navOwner(activeScreen, !isCashier);
 
-  const quickItems: {
-    screen: AppScreen;
-    label: string;
-    icon: React.ReactNode;
-  }[] = isAdmin
-    ? [
-        { screen: 'dashboard', label: 'Panel', icon: <HomeIcon /> },
-        {
-          screen: 'admin-products',
-          label: 'Productos',
-          icon: <PackageIcon />,
-        },
-        {
-          screen: 'admin-reports',
-          label: 'Reportes',
-          icon: <ChartBarIcon />,
-        },
-      ]
-    : isInventory
-      ? [
-          { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
-        ]
-      : (isWarehouse ? WAREHOUSE_ITEMS : cashierNavItems).map(({ screen, label, icon }) => ({
-          screen,
-          label,
-          icon,
-        }));
-
-  // Secciones que no caben en la barra inferior.
-  const moreItems = isAdmin
-    ? [...adminOperationNavItems, ...ADMIN_ITEMS].filter(
-        (item) => !quickItems.some((quick) => quick.screen === item.screen),
-      )
-    : isInventory
-      ? INVENTORY_CATALOG_ITEMS.filter(
-          (item) => !quickItems.some((quick) => quick.screen === item.screen),
-        )
-      : [];
+  const menuItems = isAdmin ? [...adminOperationNavItems, ...adminItems] : isCashier ? cashierNavItems : catalogItems;
+  // Barra inferior del móvil: lo de cada día. El resto queda en «Más».
+  const quickItems = isAdmin ? operationItems : menuItems.slice(0, isCashier ? 4 : 1);
+  const moreItems = menuItems.filter((item) => !quickItems.some((quick) => quick.screen === item.screen));
 
   useEffect(() => {
     if (!moreOpen && !accountOpen) return;
@@ -414,16 +387,16 @@ export function AppShell({
                 <div className="mj-nav-section-label">Administración</div>
               )}
               <div className="mj-nav-list">
-                {ADMIN_ITEMS.map(renderNavItem)}
+                {adminItems.map(renderNavItem)}
               </div>
             </>
-          ) : isInventory ? (
+          ) : isWarehouse ? (
             <>
-              {!compact && <div className="mj-nav-section-label">Catálogo y precios</div>}
-              <div className="mj-nav-list">{INVENTORY_CATALOG_ITEMS.map(renderNavItem)}</div>
+              {!compact && <div className="mj-nav-section-label">Catálogo y stock</div>}
+              <div className="mj-nav-list">{catalogItems.map(renderNavItem)}</div>
             </>
           ) : (
-            <div className="mj-nav-list is-first">{(isWarehouse ? WAREHOUSE_ITEMS : cashierNavItems).map(renderNavItem)}</div>
+            <div className="mj-nav-list is-first">{menuItems.map(renderNavItem)}</div>
           )}
         </nav>
 

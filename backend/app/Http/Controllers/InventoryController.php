@@ -21,7 +21,7 @@ class InventoryController extends Controller {
         $query=DB::table('products')->leftJoin('stocks',function ($join) use ($branch) {
             $join->on('stocks.product_id','=','products.id')->where('stocks.branch_id','=',$branch);
         });
-        if (!in_array($request->user()->role,['admin','inventory'],true)) $query->where('products.active',true);
+        if (!in_array($request->user()->role,['admin','warehouse'],true)) $query->where('products.active',true);
         if (isset($data['q']) && $data['q'] !== '') {
             $pattern='%'.str_replace(['!','%','_'],['!!','!%','!_'],$data['q']).'%';
             $query->where(fn($q)=>$q->whereRaw("products.sku LIKE ? ESCAPE '!'",[$pattern])->orWhereRaw("products.name LIKE ? ESCAPE '!'",[$pattern]));
@@ -44,10 +44,8 @@ class InventoryController extends Controller {
         return response()->json($page);
     }
     public function configure(Request $request, InventoryService $inventory, int $branch, int $product) {
-        $inventory->authorizeInitial($request->user()->id,$branch);
-        // Almacén no puede corregir después: se le aplica el mismo tope que a los movimientos.
-        $limit=$request->user()->role === 'warehouse' ? [self::saneUnits()] : [];
-        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger(),...$limit], 'reason'=>['required','string','max:255',TextInput::plain(),TextInput::meaningful(3)]]);
+        $inventory->authorize($request->user()->id,$branch,true);
+        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger()], 'reason'=>['required','string','max:255',TextInput::plain(),TextInput::meaningful(3)]]);
         $inventory->configure($request->user()->id,$branch,$product,$data['mode'],$data['physical_units'] ?? null,$data['reason']);
         return response()->json($inventory->read($request->user()->id,$branch,$product),201);
     }
@@ -78,6 +76,7 @@ class InventoryController extends Controller {
                 if ($row->$field !== null) $row->$field=(int)$row->$field;
             return $row;
         }));
+        $this->names($request,$page);
         return response()->json($page);
     }
     public function sales(Request $request, InventoryService $inventory, int $branch, int $product) {
@@ -97,7 +96,19 @@ class InventoryController extends Controller {
             foreach (['sale_line_id','sale_id','register_session_id','user_id','register_id','units','unit_price_cents','subtotal_cents'] as $field) $row->$field=(int)$row->$field;
             return $row;
         }));
+        $this->names($request,$page);
         return response()->json($page);
+    }
+    /** Quién lo hizo y en qué caja, para quien maneja el stock. La cajera no ve los nombres de otras personas. */
+    private function names(Request $request, $page): void {
+        if ($request->user()->role === 'cashier') return;
+        $rows=$page->getCollection();
+        $users=DB::table('users')->whereIn('id',$rows->pluck('user_id')->unique())->pluck('name','id');
+        $registers=DB::table('registers')->whereIn('id',$rows->pluck('register_id')->filter()->unique())->pluck('name','id');
+        foreach ($rows as $row) {
+            $row->user_name=$users->get($row->user_id);
+            if (isset($row->register_id)) $row->register_name=$registers->get($row->register_id);
+        }
     }
     public function modeHistory(Request $request, InventoryService $inventory, int $branch, int $product) {
         $inventory->read($request->user()->id,$branch,$product);
@@ -109,6 +120,7 @@ class InventoryController extends Controller {
             foreach (['id','branch_id','product_id','user_id','physical_units'] as $field) if ($row->$field !== null) $row->$field=(int)$row->$field;
             return $row;
         }));
+        $this->names($request,$page);
         return response()->json($page);
     }
     /** Evita cargar cantidades absurdas por un error de tecleo. */

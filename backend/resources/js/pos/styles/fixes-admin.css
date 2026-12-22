@@ -810,6 +810,8 @@ select.mj-input.has-error {
   flex-wrap: wrap;
   gap: 4px;
   padding: 4px;
+  margin: 0;
+  list-style: none;
   border-radius: 14px;
   background: #f3f6f9;
 }
@@ -826,23 +828,12 @@ select.mj-input.has-error {
   color: #5b6b7a;
   font: inherit;
   font-size: 14px;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.mj-stock-branch-tab:hover:not(.is-active) {
-  color: #0f2a40;
 }
 
 .mj-stock-branch-tab.is-active {
   background: #ffffff;
   color: #0f2a40;
   box-shadow: 0 1px 2px rgba(15, 42, 64, 0.08);
-}
-
-.mj-stock-branch-tab:focus-visible {
-  outline: 2px solid #1f6aa3;
-  outline-offset: 2px;
 }
 
 .mj-stock-branch-name {

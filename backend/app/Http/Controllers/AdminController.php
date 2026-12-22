@@ -2,6 +2,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\AuditLog;
+use App\Services\RoleSections;
 use App\Support\TextInput;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -11,10 +12,22 @@ use Illuminate\Validation\ValidationException;
 
 class AdminController extends Controller {
     private function userData(int $id): array {
-        $user=DB::table('users')->select('id','name','email','role','active')->find($id);
+        $user=DB::table('users')->find($id);
         abort_unless($user,404);
         return ['id'=>$user->id,'name'=>$user->name,'email'=>$user->email,'role'=>$user->role,'active'=>(bool)$user->active,
+            'custom_role_id'=>isset($user->custom_role_id) ? (int)$user->custom_role_id : null,'role_name'=>$this->roleName($user),
             'branch_ids'=>DB::table('branch_user')->where('user_id',$id)->orderBy('branch_id')->pluck('branch_id')->map(fn($id)=>(int)$id)->all()];
+    }
+    private static function roleKey(object $user): string {
+        return isset($user->custom_role_id) ? 'custom-'.$user->custom_role_id : $user->role;
+    }
+    private function roleName(object $user): string {
+        return app(RoleSections::class)->find(self::roleKey($user))['name'] ?? 'Rol eliminado';
+    }
+    /** Rol base o creado ("custom-{id}"), bloqueado para que no se elimine mientras se asigna. */
+    private function pickRole(string $key): array {
+        if (str_starts_with($key,'custom-')) DB::table('custom_roles')->where('id',(int)substr($key,7))->lockForUpdate()->first();
+        return app(RoleSections::class)->find($key) ?? throw ValidationException::withMessages(['role'=>'Ese rol ya no existe. Elige otro.']);
     }
     public function users() {
         $ids=DB::table('users')->orderBy('name')->orderBy('id')->pluck('id');
@@ -48,13 +61,14 @@ class AdminController extends Controller {
     public function createUser(Request $request) {
         $request->merge(['email'=>is_string($request->input('email')) ? self::email($request->input('email')) : $request->input('email')]);
         $data=$request->validate(['name'=>$this->personRules(),'email'=>$this->emailRules(),
-            'password'=>self::passwordRules(), 'role'=>'required|in:admin,cashier,inventory,warehouse']);
+            'password'=>self::passwordRules(), 'role'=>'required|string|max:32']);
         $id=DB::transaction(function () use ($data) {
             $name=TextInput::trim($data['name']);
-            $id=DB::table('users')->insertGetId(['name'=>$name,'email'=>$data['email'],'role'=>$data['role'],
+            $role=$this->pickRole($data['role']);
+            $id=DB::table('users')->insertGetId(['name'=>$name,'email'=>$data['email'],'role'=>$role['base'],'custom_role_id'=>$role['id'],
                 'password'=>Hash::make($data['password']),'active'=>true,'created_at'=>now(),'updated_at'=>now()]);
             AuditLog::record('user.created',['type'=>'user','id'=>$id,'label'=>$name],
-                AuditLog::diff([],['name'=>$name,'email'=>$data['email'],'role'=>$data['role']],['name','email','role']));
+                AuditLog::diff([],['name'=>$name,'email'=>$data['email'],'role'=>$role['id'] === null ? $role['key'] : $role['name']],['name','email','role']));
             return $id;
         });
         return response()->json($this->userData($id),201);
@@ -76,23 +90,26 @@ class AdminController extends Controller {
             $request->merge(['email'=>$normalized === mb_strtolower($current,'UTF-8') && $normalized !== $current && DB::table('users')->where('id','!=',$user)->whereRaw('LOWER(email) = LOWER(?)',[$normalized])->exists() ? $current : $normalized]);
         }
         $data=$request->validate(['name'=>$this->personRules(),'email'=>$this->emailRules($user,$current),
-            'role'=>'required|in:admin,cashier,inventory,warehouse','active'=>'required|boolean','password'=>'prohibited']);
+            'role'=>'required|string|max:32','active'=>'required|boolean','password'=>'prohibited']);
         $drop=false;
         DB::transaction(function () use ($request,$user,$data,&$drop) {
-            $admins=DB::table('users')->where('role','admin')->where('active',true)->orderBy('id')->lockForUpdate()->get();
+            $role=$this->pickRole($data['role']);
+            // Solo el rol Administrador gestiona cuentas: uno creado a partir de él no cuenta como respaldo.
+            $admins=DB::table('users')->where('role','admin')->whereNull('custom_role_id')->where('active',true)->orderBy('id')->lockForUpdate()->get();
             $target=DB::table('users')->where('id',$user)->lockForUpdate()->first();
             abort_unless($target,404);
+            $current=self::roleKey($target);
             if ((int)$request->user()->id === $user && (!$data['active'] || $data['role'] !== 'admin'))
                 throw ValidationException::withMessages(['user'=>'No puede desactivar ni quitar su propio rol administrativo.']);
-            if ($target->role === 'admin' && $target->active && (!$data['active'] || $data['role'] !== 'admin') && $admins->count() <= 1)
+            if ($current === 'admin' && $target->active && (!$data['active'] || $data['role'] !== 'admin') && $admins->count() <= 1)
                 throw ValidationException::withMessages(['user'=>'Debe quedar al menos un administrador activo.']);
-            if ((!$data['active'] || $data['role'] !== $target->role) && DB::table('register_sessions')->where('user_id',$user)->whereNull('closed_at')->exists())
+            if ((!$data['active'] || $role['key'] !== $current) && DB::table('register_sessions')->where('user_id',$user)->whereNull('closed_at')->exists())
                 throw ValidationException::withMessages(['user'=>'No se puede desactivar ni cambiar el rol con una caja abierta.']);
-            $update=['name'=>TextInput::trim($data['name']),'email'=>$data['email'],'role'=>$data['role'],'active'=>$data['active'],'updated_at'=>now()];
+            $update=['name'=>TextInput::trim($data['name']),'email'=>$data['email'],'role'=>$role['base'],'custom_role_id'=>$role['id'],'active'=>$data['active'],'updated_at'=>now()];
             DB::table('users')->where('id',$user)->update($update);
-            $drop=!$data['active'] || $data['role'] !== $target->role;
-            $changes=AuditLog::diff(['name'=>$target->name,'email'=>$target->email,'role'=>$target->role,'active'=>(bool)$target->active],
-                ['name'=>$update['name'],'email'=>$update['email'],'role'=>$update['role'],'active'=>(bool)$update['active']],['name','email','role','active']);
+            $drop=!$data['active'] || $role['key'] !== $current;
+            $changes=AuditLog::diff(['name'=>$target->name,'email'=>$target->email,'role'=>isset($target->custom_role_id) ? $this->roleName($target) : $target->role,'active'=>(bool)$target->active],
+                ['name'=>$update['name'],'email'=>$update['email'],'role'=>$role['id'] === null ? $role['key'] : $role['name'],'active'=>(bool)$update['active']],['name','email','role','active']);
             if ($changes !== []) {
                 $onlyActive=count($changes) === 1 && $changes[0]['field'] === 'active';
                 AuditLog::record($onlyActive ? ($update['active'] ? 'user.activated' : 'user.deactivated') : 'user.updated',

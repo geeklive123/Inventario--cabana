@@ -83,6 +83,7 @@ class ReceiptController extends Controller {
         $header=['supplier'=>($data['supplier'] ?? null) ?: null,'container'=>($data['container'] ?? null) ?: null,
             'document'=>($data['document'] ?? null) ?: null,'note'=>($data['note'] ?? null) ?: null];
         $updateCost=(bool)($data['update_cost'] ?? false);
+        abort_if($updateCost && !app(\App\Services\RoleSections::class)->userAllows($request->user(),'edit-prices'),403,'Tu rol no puede cambiar costos ni precios.');
         // Un doble clic o un reintento de red con la misma clave no vuelve a sumar stock.
         $payload=['branch_id'=>$branch,'header'=>$header,'lines'=>$lines,'update_cost'=>$updateCost];
         return $idempotency->execute($request,'receipt',$payload,201,function () use ($request,$receipts,$branch,$header,$lines,$updateCost) {

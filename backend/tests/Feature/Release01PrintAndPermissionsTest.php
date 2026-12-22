@@ -280,13 +280,14 @@ class Release01PrintAndPermissionsTest extends TestCase
             'opened_at' => now(),
         ]);
 
-        // Admin crea cuenta para Encargada de inventario y le asigna Sucursal Central.
+        // Admin crea cuenta de Almacén con permiso de precios y le asigna Sucursal Central.
+        foreach (['edit-prices', 'bulk-prices'] as $section) app(\App\Services\RoleSections::class)->set('warehouse', $section, true);
         $createdInv = $this->actingAs($admin)->postJson('/api/admin/users', [
             'name' => 'Encargada Inventario',
             'email' => 'inventario.central@cabana.bo',
-            'role' => 'inventory',
+            'role' => 'warehouse',
             'password' => 'ClaveSeguraInventario2026!',
-        ])->assertCreated()->assertJsonPath('role', 'inventory')->json();
+        ])->assertCreated()->assertJsonPath('role', 'warehouse')->json();
 
         $this->actingAs($admin)
             ->putJson('/api/admin/users/'.$createdInv['id'].'/branches', ['branch_ids' => [$branchId]])
@@ -321,7 +322,7 @@ class Release01PrintAndPermissionsTest extends TestCase
             'items' => [['sku' => '00927', 'presentation' => 'unit', 'quantity' => 1]],
         ], ['Idempotency-Key' => (string) Str::uuid()])->assertUnprocessable();
 
-        // Encargada de inventario PUEDE leer tipos de cambio, cargar precios USD individuales/masivos, exportar Excel y recibir mercadería.
+        // Almacén con precios PUEDE leer tipos de cambio, cargar precios USD individuales/masivos, exportar Excel y recibir mercadería.
         $this->actingAs($inventoryUser)->getJson('/api/admin/exchange-rates')->assertOk();
 
         $this->actingAs($inventoryUser)->putJson('/api/admin/product-prices/bulk', [
@@ -340,7 +341,7 @@ class Release01PrintAndPermissionsTest extends TestCase
             ->assertJsonPath('data.0.retail_cents', 12300)
             ->assertJsonPath('data.0.wholesale_cents', 11200);
 
-        // Con precios USD cargados por la encargada de inventario, la cajera ya puede vender el producto en Bs.
+        // Con precios USD cargados por almacén, la cajera ya puede vender el producto en Bs.
         $this->actingAs($cashier)->postJson('/api/sales', [
             'session_id' => $cashierSessionId,
             'payment_method' => 'cash',
@@ -348,7 +349,7 @@ class Release01PrintAndPermissionsTest extends TestCase
             'items' => [['sku' => '00927', 'presentation' => 'unit', 'quantity' => 1]],
         ], ['Idempotency-Key' => (string) Str::uuid()])->assertCreated()->assertJsonPath('total_cents', 12300);
 
-        // Encargada de inventario recibe 403 en banco, usuarios, tipos de cambio globales, Cabana Print, cobros QR, reportes financieros y caja POS.
+        // Almacén recibe 403 en banco, usuarios, tipos de cambio globales, Cabana Print, cobros QR, reportes financieros y caja POS.
         $this->actingAs($inventoryUser)->getJson('/api/admin/bank-settings')->assertForbidden();
         $this->actingAs($inventoryUser)->putJson('/api/admin/bank-settings', [])->assertForbidden();
         $this->actingAs($inventoryUser)->getJson('/api/admin/users')->assertForbidden();

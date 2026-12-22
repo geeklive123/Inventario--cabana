@@ -46,6 +46,7 @@ class InventoryMovementsTest extends TestCase {
         $this->assertDatabaseCount('inventory_movements',1);
     }
     public function test_modes_unlimited_sales_and_return_to_controlled_with_count(): void {
+        app(\App\Services\RoleSections::class)->set('admin','pos',true);
         [$admin,,$branch,,$product,$register]=$this->fixture(); $url="/api/branches/$branch/stocks/$product";
         $this->actingAs($admin)->putJson("$url/configure",['mode'=>'unlimited','reason'=>'Sin control'])->assertCreated()->assertJsonPath('units',null)->assertJsonPath('label','Ilimitado');
         $this->postJson("$url/movements",['type'=>'entry','quantity'=>1,'reason'=>'No aplica'])->assertUnprocessable();
@@ -65,6 +66,7 @@ class InventoryMovementsTest extends TestCase {
         $this->getJson($url)->assertJsonPath('units',null)->assertJsonPath('label','Ilimitado');
     }
     public function test_rollback_of_sale_does_not_leave_partial_movements(): void {
+        app(\App\Services\RoleSections::class)->set('admin','pos',true);
         [$admin,,$branch,,$product,$register]=$this->fixture();
         $second=DB::table('products')->insertGetId(['sku'=>'002B','name'=>'Otro','retail_cents'=>100,'wholesale_cents'=>80]);
         DB::table('stocks')->insert([['branch_id'=>$branch,'product_id'=>$product,'units'=>2],['branch_id'=>$branch,'product_id'=>$second,'units'=>1]]);
@@ -99,6 +101,7 @@ class InventoryMovementsTest extends TestCase {
         $this->getJson("/api/branches/$other/stocks/$product/sales")->assertForbidden();
     }
     public function test_failed_audit_insert_rolls_back_stock_and_sale(): void {
+        app(\App\Services\RoleSections::class)->set('admin','pos',true);
         [$admin,,$branch,,$product,$register]=$this->fixture();
         DB::table('stocks')->insert(['branch_id'=>$branch,'product_id'=>$product,'units'=>3]);
         $this->actingAs($admin);

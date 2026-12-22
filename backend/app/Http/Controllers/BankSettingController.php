@@ -17,12 +17,15 @@ class BankSettingController extends Controller {
             throw ValidationException::withMessages(['current_password'=>'No se pudo confirmar la identidad.']);
     }
     private function view(?BankSetting $s): array {
-        if (!$s) return ['configured'=>false,'enabled'=>false,'validation_status'=>null,'validated_at'=>null];
+        // Lo que el servidor permite: la pantalla lo avisa antes de pedir la contraseña.
+        $server=['can_test'=>app(\App\Services\BankAuthenticationProbe::class)->isAllowed(),
+            'can_enable'=>app(\App\Services\QrRuntimeGate::class)->isRealPilotAuthorized()];
+        if (!$s) return ['configured'=>false,'enabled'=>false,'validation_status'=>null,'validated_at'=>null]+$server;
         $credentials=$s->credentials;
         return ['configured'=>true,'environment'=>$s->environment,'base_url'=>$s->base_url,'enabled'=>$s->enabled,
             'branch_code'=>$credentials['branch_code'] ?? '', 'has_username'=>!empty($credentials['username']),
             'has_password'=>!empty($credentials['password']),'has_aes_key'=>!empty($credentials['aes_key']),
-            'has_account_credit'=>!empty($credentials['account_credit']), 'validation_status'=>$s->validation_status,'validated_at'=>$s->validated_at?->toISOString()];
+            'has_account_credit'=>!empty($credentials['account_credit']), 'validation_status'=>$s->validation_status,'validated_at'=>$s->validated_at?->toISOString()]+$server;
     }
     public function show() { return response()->json($this->view(BankSetting::find(1)))->header('Cache-Control','no-store'); }
     public function save(Request $request) {

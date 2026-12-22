@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   checkQrAttempt,
   getCurrentRegisterSession,
@@ -9,27 +9,23 @@ import {
   listBranchRegisterSessions,
   listSessionQrAttempts,
 } from '../api/client';
+import { useAdminBranch } from '../hooks/adminBranch';
 import { ApiError } from '../api/errors';
+import { AdminDialog } from '../components/AdminDialog';
 import { FeedbackBanner } from '../components/FeedbackBanner';
-import {
-  AlertIcon,
-  BranchIcon,
-  CartIcon,
-  CheckCircleIcon,
-  QrCodeIcon,
-  RefreshIcon,
-  SearchIcon,
-} from '../components/Icons';
+import { BranchIcon, CartIcon, QrCodeIcon, RefreshIcon, SearchIcon } from '../components/Icons';
 import type {
   AppScreen,
   Branch,
   MeResponse,
   QrAttemptRecord,
   QrAttemptSnapshotLine,
+  QrPayerInfo,
   RegisterSessionListItem,
   SaleDetailResponse,
   SelectedWorkstation,
 } from '../types/api';
+import { formatServerDateTime } from '../utils/datetime';
 import { formatCentsToBolivianos } from '../utils/money';
 
 interface CashierQrPaymentsScreenProps {
@@ -38,10 +34,47 @@ interface CashierQrPaymentsScreenProps {
   qrCheckoutEnabled?: boolean;
   qrReconciliationEnabled?: boolean;
   onNavigate: (screen: AppScreen) => void;
+  /** Administración: abre «Por revisar», donde se resuelven los cobros dudosos. */
+  onReview?: () => void;
   embedded?: boolean;
 }
 
-type QrListFilter = 'all' | 'paid' | 'unpaid' | 'review' | 'cancelled';
+type QrGroup = 'paid' | 'unpaid' | 'review' | 'cancelled';
+type QrListFilter = 'all' | QrGroup;
+type Feedback = { kind: 'error' | 'info' | 'success'; text: string };
+
+const SESSIONS_PER_PAGE = 20;
+
+const FILTERS: Array<{ id: QrListFilter; label: string }> = [
+  { id: 'all', label: 'Todos' },
+  { id: 'paid', label: 'Pagados' },
+  { id: 'unpaid', label: 'Sin pagar' },
+  { id: 'review', label: 'En revisión' },
+  { id: 'cancelled', label: 'Cancelados' },
+];
+
+function groupOf(attempt: QrAttemptRecord): QrGroup {
+  if (attempt.status === 'completed') return 'paid';
+  if (attempt.status === 'cancelled') return 'cancelled';
+  if (attempt.status === 'review' || attempt.status === 'unknown') return 'review';
+  return 'unpaid';
+}
+
+function statusOf(attempt: QrAttemptRecord): { label: string; badge: string } {
+  switch (groupOf(attempt)) {
+    case 'paid':
+      return { label: `Pagado${attempt.sale?.id ? ` · Venta #${attempt.sale.id}` : ''}`, badge: 'mj-badge-success' };
+    case 'cancelled':
+      return { label: 'Cancelado', badge: 'mj-badge-neutral' };
+    case 'review':
+      return {
+        label: attempt.bank_reported_paid ? 'Pago por revisar' : 'Por verificar',
+        badge: 'mj-badge-danger',
+      };
+    default:
+      return { label: attempt.status === 'pending' ? 'Sin pagar' : 'Preparando QR', badge: 'mj-badge-warning' };
+  }
+}
 
 function extractLines(snapshot: QrAttemptRecord['cart_snapshot']): QrAttemptSnapshotLine[] {
   if (!snapshot) return [];
@@ -50,108 +83,123 @@ function extractLines(snapshot: QrAttemptRecord['cart_snapshot']): QrAttemptSnap
   return [];
 }
 
-function formatLocalTimestamp(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('es-BO', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+/** El banco manda fecha y hora por separado, ya en hora de Bolivia: «21/12/2026, 11:57». */
+function formatBankDate(payer: QrPayerInfo | null | undefined): string | null {
+  if (!payer?.payment_date && !payer?.payment_time) return null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(payer.payment_date ?? '');
+  const date = iso ? `${iso[3]}/${iso[2]}/${iso[1]}` : payer.payment_date;
+  return [date, payer.payment_time?.slice(0, 5)].filter(Boolean).join(', ');
 }
 
+/** Todos los cobros del turno: los totales, los filtros y la búsqueda valen para el turno completo. */
+async function loadAllAttempts(sessionId: number): Promise<QrAttemptRecord[]> {
+  const first = await listSessionQrAttempts(sessionId, 1);
+  const all = [...first.data];
+  for (let page = 2; page <= first.last_page; page += 1) {
+    all.push(...(await listSessionQrAttempts(sessionId, page)).data);
+  }
+  // Un QR nuevo durante la carga corre las páginas y puede repetir uno.
+  return [...new Map(all.map((attempt) => [attempt.public_id, attempt])).values()];
+}
+
+/** La cajera ve sus turnos; administración la abre dentro de «Cobros QR», con la sucursal del menú. */
 export function CashierQrPaymentsScreen({
   user,
   workstation,
   qrCheckoutEnabled = false,
   qrReconciliationEnabled = false,
   onNavigate,
+  onReview,
   embedded = false,
 }: CashierQrPaymentsScreenProps) {
+  const menuBranchId = useAdminBranch()?.branchId ?? null;
   const canVerifyExistingQr = qrCheckoutEnabled || qrReconciliationEnabled;
+  const isCashier = user.role === 'cashier';
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [selectedBranchId, setSelectedBranchId] = useState<number | null>(
-    workstation?.branchId ?? null,
-  );
+  const [selectedBranchId, setSelectedBranchId] = useState<number | null>(workstation?.branchId ?? null);
   const [sessions, setSessions] = useState<RegisterSessionListItem[]>([]);
-  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(
-    workstation?.sessionId ?? null,
-  );
+  const [sessionsPage, setSessionsPage] = useState({ current: 1, last: 1 });
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(workstation?.sessionId ?? null);
   const [attempts, setAttempts] = useState<QrAttemptRecord[]>([]);
-  const [page, setPage] = useState(1);
-  const [lastPage, setLastPage] = useState(1);
-  const [totalRecords, setTotalRecords] = useState(0);
-
   const [filter, setFilter] = useState<QrListFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
-
   const [loadingContext, setLoadingContext] = useState(true);
   const [loadingAttempts, setLoadingAttempts] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [qrPreview, setQrPreview] = useState<QrAttemptRecord | null>(null);
+  const [detail, setDetail] = useState<{ attempt: QrAttemptRecord; sale: SaleDetailResponse | null } | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  // Si se cambia de turno o sucursal a media carga, la respuesta anterior se descarta.
+  const attemptsRequest = useRef(0);
+  const contextRequest = useRef(0);
 
-  const [previewQrAttempt, setPreviewQrAttempt] = useState<QrAttemptRecord | null>(null);
-  const [selectedAttemptDetail, setSelectedAttemptDetail] = useState<{
-    attempt: QrAttemptRecord;
-    saleDetail: SaleDetailResponse | null;
-  } | null>(null);
-  const [loadingDetail, setLoadingDetail] = useState(false);
-
-  const loadAttemptsForSession = useCallback(async (sessionId: number, targetPage = 1) => {
-    setLoadingAttempts(true);
-    setErrorMsg(null);
-    try {
-      const res = await listSessionQrAttempts(sessionId, targetPage, 25);
-      setAttempts(res.data);
-      setPage(res.current_page);
-      setLastPage(res.last_page);
-      setTotalRecords(res.total);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof ApiError
-          ? err.message
-          : 'No se pudo cargar el listado de cobros QR de la sesión.',
-      );
-    } finally {
-      setLoadingAttempts(false);
-    }
+  const showError = useCallback((err: unknown, fallback: string) => {
+    setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : fallback });
   }, []);
+
+  const loadAttempts = useCallback(
+    async (sessionId: number) => {
+      const request = ++attemptsRequest.current;
+      setLoadingAttempts(true);
+      setLoadFailed(false);
+      setFeedback(null);
+      try {
+        const all = await loadAllAttempts(sessionId);
+        if (request === attemptsRequest.current) setAttempts(all);
+      } catch (err) {
+        if (request !== attemptsRequest.current) return;
+        setAttempts([]);
+        setLoadFailed(true);
+        showError(err, 'No se pudieron cargar los cobros QR del turno.');
+      } finally {
+        if (request === attemptsRequest.current) setLoadingAttempts(false);
+      }
+    },
+    [showError],
+  );
+
+  function selectSession(sessionId: number) {
+    setSelectedSessionId(sessionId);
+    setAttempts([]);
+    setFilter('all');
+    setSearchQuery('');
+    void loadAttempts(sessionId);
+  }
 
   const loadBranchContext = useCallback(
     async (branchId: number, preferredSessionId?: number | null) => {
+      const request = ++contextRequest.current;
+      attemptsRequest.current += 1;
       setLoadingContext(true);
-      setErrorMsg(null);
+      setLoadFailed(false);
+      setFeedback(null);
+      setAttempts([]);
       try {
         const [activeSession, sessionPage] = await Promise.all([
           getCurrentRegisterSession(branchId),
-          listBranchRegisterSessions({ branchId, status: 'all', page: 1, perPage: 20 }),
+          listBranchRegisterSessions({ branchId, status: 'all', page: 1, perPage: SESSIONS_PER_PAGE }),
         ]);
+        if (request !== contextRequest.current) return;
         setSessions(sessionPage.data);
+        setSessionsPage({ current: 1, last: sessionPage.last_page });
         const chosenId =
           preferredSessionId && sessionPage.data.some((s) => s.id === preferredSessionId)
             ? preferredSessionId
             : activeSession?.id ?? sessionPage.data[0]?.id ?? null;
         setSelectedSessionId(chosenId);
-        if (chosenId !== null) {
-          await loadAttemptsForSession(chosenId, 1);
-        } else {
-          setAttempts([]);
-          setTotalRecords(0);
-        }
+        if (chosenId !== null) await loadAttempts(chosenId);
       } catch (err) {
-        setErrorMsg(
-          err instanceof ApiError ? err.message : 'No se pudieron consultar las sesiones de caja.',
-        );
+        if (request !== contextRequest.current) return;
+        setLoadFailed(true);
+        showError(err, 'No se pudieron consultar los turnos de caja.');
       } finally {
-        setLoadingContext(false);
+        if (request === contextRequest.current) setLoadingContext(false);
       }
     },
-    [loadAttemptsForSession],
+    [loadAttempts, showError],
   );
 
   useEffect(() => {
@@ -162,21 +210,15 @@ export function CashierQrPaymentsScreen({
         const assigned = await listAssignedBranches();
         if (!mounted) return;
         setBranches(assigned);
-        const initialBranchId =
-          workstation?.branchId && assigned.some((b) => b.id === workstation.branchId)
-            ? workstation.branchId
-            : assigned[0]?.id ?? null;
+        const preferred = [menuBranchId, workstation?.branchId].find((id) => assigned.some((b) => b.id === id));
+        const initialBranchId = preferred ?? assigned[0]?.id ?? null;
         setSelectedBranchId(initialBranchId);
-        if (initialBranchId !== null) {
-          await loadBranchContext(initialBranchId, workstation?.sessionId ?? null);
-        } else {
-          setLoadingContext(false);
-        }
+        if (initialBranchId !== null) await loadBranchContext(initialBranchId, workstation?.sessionId ?? null);
+        else setLoadingContext(false);
       } catch (err) {
         if (!mounted) return;
-        setErrorMsg(
-          err instanceof ApiError ? err.message : 'No se pudieron cargar tus sucursales.',
-        );
+        setLoadFailed(true);
+        showError(err, 'No se pudieron cargar tus sucursales.');
         setLoadingContext(false);
       }
     }
@@ -184,172 +226,212 @@ export function CashierQrPaymentsScreen({
     return () => {
       mounted = false;
     };
-  }, [loadBranchContext, workstation?.branchId, workstation?.sessionId]);
+  }, [loadBranchContext, menuBranchId, showError, workstation?.branchId, workstation?.sessionId]);
 
-  async function handleVerifyAttemptNow(attempt: QrAttemptRecord) {
+  async function loadOlderSessions() {
+    if (selectedBranchId === null) return;
+    const request = contextRequest.current;
+    setLoadingOlder(true);
+    try {
+      const next = await listBranchRegisterSessions({
+        branchId: selectedBranchId,
+        status: 'all',
+        page: sessionsPage.current + 1,
+        perPage: SESSIONS_PER_PAGE,
+      });
+      if (request !== contextRequest.current) return;
+      setSessions((prev) => [...prev, ...next.data.filter((s) => !prev.some((p) => p.id === s.id))]);
+      setSessionsPage({ current: next.current_page, last: next.last_page });
+    } catch (err) {
+      if (request === contextRequest.current) showError(err, 'No se pudieron cargar los turnos anteriores.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
+  async function verifyAttempt(attempt: QrAttemptRecord) {
     if (!canVerifyExistingQr || checkingId) return;
     setCheckingId(attempt.public_id);
-    setErrorMsg(null);
-    setInfoMsg(null);
+    setFeedback(null);
     try {
-      const checkRes = await checkQrAttempt(attempt.public_id);
+      const result = await checkQrAttempt(attempt.public_id);
       const updated = await getQrAttempt(attempt.public_id);
-      setAttempts((prev) =>
-        prev.map((item) => (item.public_id === attempt.public_id ? updated : item)),
-      );
-      if (checkRes.status === 'completed' && checkRes.sale_id !== null) {
-        const payerLabel = updated.payer_info?.sender_name
-          ? ` (${updated.payer_info.sender_name})`
-          : '';
-        setInfoMsg(
-          `¡Pago confirmado${payerLabel}! Se registró la Venta #${checkRes.sale_id} por ${formatCentsToBolivianos(updated.total_cents)}.`,
-        );
-      } else if (checkRes.status === 'pending') {
-        setInfoMsg('El banco reporta que este código QR todavía no fue pagado.');
-      } else if (checkRes.status === 'cancelled') {
-        setInfoMsg('Este código QR figura como cancelado.');
+      setAttempts((prev) => prev.map((item) => (item.public_id === attempt.public_id ? updated : item)));
+      if (result.status === 'completed' && result.sale_id !== null) {
+        const payer = updated.payer_info?.sender_name;
+        setFeedback({
+          kind: 'success',
+          text: `Pago confirmado${payer ? ` de ${payer}` : ''}. Se registró la venta #${result.sale_id} por ${formatCentsToBolivianos(updated.total_cents)}.`,
+        });
+      } else if (result.status === 'pending') {
+        setFeedback({ kind: 'info', text: 'El banco dice que este QR todavía no fue pagado.' });
+      } else if (result.status === 'cancelled') {
+        setFeedback({ kind: 'info', text: 'Este QR está cancelado.' });
       } else {
-        setInfoMsg(`Estado actualizado por el servidor: ${checkRes.status}.`);
+        setFeedback({
+          kind: 'info',
+          text: 'Todavía no se pudo confirmar este pago. Quedó en revisión: no entregues la mercadería hasta confirmarlo.',
+        });
       }
     } catch (err) {
-      setErrorMsg(
-        err instanceof ApiError
-          ? err.message
-          : 'Error de comunicación al consultar el estado del QR en el servidor.',
-      );
+      showError(err, 'No se pudo consultar el pago. Intenta de nuevo.');
     } finally {
       setCheckingId(null);
     }
   }
 
-  async function handleOpenAttemptReceipt(attempt: QrAttemptRecord) {
-    setLoadingDetail(true);
-    setErrorMsg(null);
+  async function openDetail(attempt: QrAttemptRecord) {
+    setOpeningId(attempt.public_id);
+    setFeedback(null);
     try {
-      const [freshAttempt, saleDetail] = await Promise.all([
+      const [fresh, sale] = await Promise.all([
         getQrAttempt(attempt.public_id),
         attempt.sale?.id ? getSaleDetail(attempt.sale.id) : Promise.resolve(null),
       ]);
-      setSelectedAttemptDetail({ attempt: freshAttempt, saleDetail });
+      setDetail({ attempt: fresh, sale });
     } catch (err) {
-      setErrorMsg(
-        err instanceof ApiError ? err.message : 'No se pudo abrir el comprobante del pago QR.',
-      );
+      showError(err, 'No se pudo abrir el detalle del cobro.');
     } finally {
-      setLoadingDetail(false);
+      setOpeningId(null);
     }
   }
 
   const summary = useMemo(() => {
-    let paidCount = 0;
+    const counts: Record<QrListFilter, number> = { all: attempts.length, paid: 0, unpaid: 0, review: 0, cancelled: 0 };
     let paidCents = 0;
-    let unpaidCount = 0;
-    let reviewCount = 0;
-    let cancelledCount = 0;
-    for (const a of attempts) {
-      if (a.status === 'completed') {
-        paidCount += 1;
-        paidCents += a.total_cents;
-      } else if (a.status === 'pending' || a.status === 'prepared' || a.status === 'generating') {
-        unpaidCount += 1;
-      } else if (a.status === 'review' || a.status === 'unknown') {
-        reviewCount += 1;
-      } else if (a.status === 'cancelled') {
-        cancelledCount += 1;
-      }
+    for (const attempt of attempts) {
+      const group = groupOf(attempt);
+      counts[group] += 1;
+      if (group === 'paid') paidCents += attempt.total_cents;
     }
-    return { paidCount, paidCents, unpaidCount, reviewCount, cancelledCount };
+    return { counts, paidCents };
   }, [attempts]);
 
-  const filteredAttempts = useMemo(() => {
+  const visible = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return attempts.filter((a) => {
-      if (filter === 'paid' && a.status !== 'completed') return false;
-      if (
-        filter === 'unpaid' &&
-        a.status !== 'pending' &&
-        a.status !== 'prepared' &&
-        a.status !== 'generating'
-      ) {
-        return false;
-      }
-      if (filter === 'review' && a.status !== 'review' && a.status !== 'unknown') return false;
-      if (filter === 'cancelled' && a.status !== 'cancelled') return false;
-
+      if (filter !== 'all' && groupOf(a) !== filter) return false;
       if (!q) return true;
-      const linesText = extractLines(a.cart_snapshot)
-        .map((l) => `${l.sku} ${l.name ?? ''}`)
-        .join(' ')
-        .toLowerCase();
-      const payerText = [
-        a.payer_info?.sender_name ?? '',
-        a.payer_info?.sender_bank_name ?? '',
-        a.payer_info?.sender_bank_code ?? '',
-        a.payer_info?.transaction_id ?? '',
-        a.payer_info?.sender_account_masked ?? '',
+      return [
+        a.payer_info?.sender_name,
+        a.payer_info?.sender_bank_name,
+        a.payer_info?.sender_bank_code,
+        a.payer_info?.transaction_id,
+        a.payer_info?.sender_account_masked,
         a.public_id,
-        a.commercial_reference ?? '',
+        a.commercial_reference,
         a.sale?.id ? `venta ${a.sale.id} #${a.sale.id}` : '',
         formatCentsToBolivianos(a.total_cents),
-        linesText,
+        ...extractLines(a.cart_snapshot).map((l) => `${l.sku} ${l.name ?? ''}`),
       ]
         .join(' ')
-        .toLowerCase();
-      return payerText.includes(q);
+        .toLowerCase()
+        .includes(q);
     });
   }, [attempts, filter, searchQuery]);
 
-  const activeSessionMeta = useMemo(
-    () => sessions.find((s) => s.id === selectedSessionId) ?? null,
-    [selectedSessionId, sessions],
-  );
+  const loading = loadingContext || loadingAttempts;
+  const firstLoad = loading && attempts.length === 0;
+  // Turno vacío: se ofrece ir directo al más reciente que sí tuvo cobros.
+  const lastWithQr = sessions.find((s) => s.id !== selectedSessionId && (s.qr_count ?? 0) > 0) ?? null;
+
+  function sessionLabel(s: RegisterSessionListItem): string {
+    const parts = [s.register_name];
+    if (!isCashier && s.user_name) parts.push(s.user_name);
+    parts.push(formatServerDateTime(s.opened_at));
+    if (!s.closed_at) parts.push('abierto');
+    if (s.qr_count !== undefined) parts.push(s.qr_count === 0 ? 'sin QR' : `${s.qr_count} QR`);
+    return parts.join(' · ');
+  }
+
+  function renderEmpty() {
+    if (loadFailed) {
+      return (
+        <>
+          <h3>No se pudieron cargar los cobros</h3>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary"
+            onClick={() => {
+              if (sessions.length > 0 && selectedSessionId !== null) void loadAttempts(selectedSessionId);
+              else if (selectedBranchId !== null) void loadBranchContext(selectedBranchId, selectedSessionId);
+              else window.location.reload();
+            }}
+          >
+            Reintentar
+          </button>
+        </>
+      );
+    }
+    if (sessions.length === 0) {
+      return (
+        <>
+          <h3>Todavía no hay turnos de caja</h3>
+          <p>{isCashier ? 'Abre tu caja para empezar a cobrar con QR.' : 'Los cobros aparecen cuando una cajera abre su caja.'}</p>
+        </>
+      );
+    }
+    if (attempts.length > 0) {
+      return (
+        <>
+          <h3>Ningún cobro coincide</h3>
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary"
+            onClick={() => {
+              setFilter('all');
+              setSearchQuery('');
+            }}
+          >
+            Ver todos
+          </button>
+        </>
+      );
+    }
+    return (
+      <>
+        <h3>Este turno no tiene cobros QR</h3>
+        {lastWithQr ? (
+          <button type="button" className="mj-btn mj-btn-secondary" onClick={() => selectSession(lastWithQr.id)}>
+            Ver el último turno con cobros
+          </button>
+        ) : (
+          <p>Cuando se genere un código QR en esta caja, lo verás aquí.</p>
+        )}
+      </>
+    );
+  }
+
+  const detailLines = detail ? detail.sale?.lines ?? extractLines(detail.attempt.cart_snapshot) : [];
+  const detailPayer = detail?.attempt.payer_info;
 
   return (
     <section className="mj-page">
-      <div className="mj-page-header">
-        <div>
-          {!embedded && <h1 className="mj-page-title">Pagos QR de Caja</h1>}
-          <p className="mj-page-subtitle">
-            {embedded
-              ? 'Supervisión administrativa de cobros QR autorizados y pendientes por turno y caja, con cliente pagador, banco origen, monto y transacción.'
-              : 'Verifica al instante si un QR fue pagado o sigue pendiente, con nombre del cliente, banco origen, monto y número de transacción.'}
-          </p>
-        </div>
-
-        <div className="mj-page-actions">
-          {!embedded && (
-            <button
-              type="button"
-              className="mj-btn mj-btn-primary mj-btn-sm"
-              onClick={() => onNavigate('pos')}
-            >
+      {!embedded && (
+        <div className="mj-page-header">
+          <div>
+            <h1 className="mj-page-title">Pagos QR de Caja</h1>
+            <p className="mj-page-subtitle">Revisa si un cliente ya pagó su QR y quién hizo el pago.</p>
+          </div>
+          <div className="mj-page-actions">
+            <button type="button" className="mj-btn mj-btn-primary mj-btn-sm" onClick={() => onNavigate('pos')}>
               <CartIcon size={15} />
               <span>Ir al Punto de Venta</span>
             </button>
-          )}
-          {selectedSessionId !== null && (
-            <button
-              type="button"
-              className="mj-btn mj-btn-secondary mj-btn-sm"
-              onClick={() => void loadAttemptsForSession(selectedSessionId, page)}
-              disabled={loadingAttempts}
-            >
-              <RefreshIcon size={15} />
-              <span>{loadingAttempts ? 'Actualizando...' : 'Actualizar lista'}</span>
-            </button>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
-      <FeedbackBanner kind="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
-      <FeedbackBanner kind="info" message={infoMsg} onDismiss={() => setInfoMsg(null)} />
+      {feedback && <FeedbackBanner kind={feedback.kind} message={feedback.text} onDismiss={() => setFeedback(null)} />}
 
-      {branches.length > 1 && (
+      {branches.length > 1 && menuBranchId === null && (
         <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas">
           {branches.map((b) => (
             <button
               key={b.id}
               type="button"
+              role="tab"
+              aria-selected={b.id === selectedBranchId}
               className={`mj-branch-tab ${b.id === selectedBranchId ? 'is-active' : ''}`}
               onClick={() => {
                 setSelectedBranchId(b.id);
@@ -363,664 +445,297 @@ export function CashierQrPaymentsScreen({
         </div>
       )}
 
-      {/* SELECTOR DE SESIÓN DE CAJA (LA CAJERA SOLO VE SUS PROPIAS SESIONES) */}
-      <div className="mj-card" style={{ padding: '12px 16px', marginBottom: 14 }}>
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <label
-              htmlFor="cashier-qr-session-select"
-              style={{ fontWeight: 700, fontSize: 13, color: 'var(--mj-ink)' }}
-            >
-              Turno de caja ({user.role === 'cashier' ? 'solo tus turnos' : 'sesiones de sucursal'}):
-            </label>
-            <select
-              id="cashier-qr-session-select"
-              className="mj-input"
-              style={{ minWidth: 290, maxWidth: 440, height: 36, padding: '4px 10px' }}
-              value={selectedSessionId ?? ''}
-              disabled={loadingContext || sessions.length === 0}
-              onChange={(e) => {
-                const nextId = Number(e.target.value);
-                if (!Number.isNaN(nextId) && nextId > 0) {
-                  setSelectedSessionId(nextId);
-                  void loadAttemptsForSession(nextId, 1);
-                }
-              }}
-            >
-              {sessions.length === 0 ? (
-                <option value="">Sin turnos de caja registrados</option>
-              ) : (
-                sessions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    Sesión #{s.id} · {s.register_name}
-                    {user.role === 'admin' && s.user_name ? ` · ${s.user_name}` : ''} ·{' '}
-                    {s.closed_at ? 'Cerrada' : '● Abierta actualmente'}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          {activeSessionMeta && (
-            <span
-              className={`mj-badge ${activeSessionMeta.closed_at ? 'mj-badge-neutral' : 'mj-badge-green'}`}
-            >
-              {activeSessionMeta.closed_at
-                ? `Sesión #${activeSessionMeta.id} cerrada`
-                : `● Caja activa: ${activeSessionMeta.register_name} (Sesión #${activeSessionMeta.id})`}
-            </span>
-          )}
+      <div className="mj-qrp-shift">
+        <div className="mj-field">
+          <label className="mj-label" htmlFor="cashier-qr-session-select">
+            {isCashier ? 'Tu turno' : 'Turno de caja'}
+          </label>
+          <select
+            id="cashier-qr-session-select"
+            className="mj-select"
+            value={selectedSessionId ?? ''}
+            disabled={loadingContext || sessions.length === 0}
+            onChange={(e) => selectSession(Number(e.target.value))}
+          >
+            {sessions.length === 0 ? (
+              <option value="">{loadingContext ? 'Cargando turnos…' : 'Sin turnos registrados'}</option>
+            ) : (
+              sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {sessionLabel(s)}
+                </option>
+              ))
+            )}
+          </select>
         </div>
+        {sessionsPage.current < sessionsPage.last && (
+          <button
+            type="button"
+            className="mj-btn mj-btn-ghost mj-btn-sm"
+            disabled={loadingOlder || loadingContext}
+            onClick={() => void loadOlderSessions()}
+          >
+            {loadingOlder ? 'Cargando…' : 'Agregar turnos anteriores'}
+          </button>
+        )}
+        {selectedSessionId !== null && (
+          <button
+            type="button"
+            className="mj-btn mj-btn-secondary mj-btn-sm"
+            onClick={() => void loadAttempts(selectedSessionId)}
+            disabled={loading}
+          >
+            <RefreshIcon size={15} />
+            <span>{loading ? 'Actualizando…' : 'Actualizar'}</span>
+          </button>
+        )}
       </div>
 
-      {/* RESUMEN RÁPIDO DE COBROS QR DEL TURNO */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-          gap: 12,
-          marginBottom: 14,
-        }}
-      >
-        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #16a34a' }}>
-          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
-            QR Pagados (Confirmados)
-          </div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#15803d', marginTop: 2 }}>
-            {formatCentsToBolivianos(summary.paidCents)}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
-            {summary.paidCount} {summary.paidCount === 1 ? 'pago acreditado' : 'pagos acreditados'}
-          </div>
-        </div>
+      <div className="mj-qrp-list" aria-busy={loading}>
+        {attempts.length > 0 && (
+          <>
+            <div className="mj-qrp-head">
+              <div className="mj-qrp-total">
+                <strong>{formatCentsToBolivianos(summary.paidCents)}</strong>
+                <span>
+                  {summary.counts.paid === 1 ? 'cobrado en 1 pago QR' : `cobrados en ${summary.counts.paid} pagos QR`}
+                </span>
+              </div>
+              <div className="mj-qrp-search">
+                <SearchIcon size={16} />
+                <input
+                  type="search"
+                  className="mj-input"
+                  placeholder="Cliente, banco, monto o producto"
+                  aria-label="Buscar en pagos QR de caja"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="mj-qrp-filters" role="group" aria-label="Filtrar por estado">
+              {FILTERS.filter(({ id }) => id === 'all' || id === filter || summary.counts[id] > 0).map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={filter === id}
+                  className={`mj-btn mj-btn-sm ${filter === id ? 'mj-btn-primary' : 'mj-btn-secondary'}`}
+                  onClick={() => setFilter(id)}
+                >
+                  {label} ({summary.counts[id]})
+                </button>
+              ))}
+            </div>
+          </>
+        )}
 
-        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #007eba' }}>
-          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
-            Pendientes (Sin pagar aún)
-          </div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--mj-ink)', marginTop: 2 }}>
-            {summary.unpaidCount}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
-            Puedes verificar si el cliente ya pagó
-          </div>
-        </div>
-
-        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #f59e0b' }}>
-          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
-            En revisión / Estado incierto
-          </div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#b45309', marginTop: 2 }}>
-            {summary.reviewCount}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
-            Retenidos para verificación segura
-          </div>
-        </div>
-
-        <div className="mj-card" style={{ padding: '12px 16px', borderLeft: '4px solid #94a3b8' }}>
-          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)', fontWeight: 600 }}>
-            QR Cancelados
-          </div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#475569', marginTop: 2 }}>
-            {summary.cancelledCount}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
-            Anulados sin cobro
-          </div>
-        </div>
-      </div>
-
-      {/* FILTROS RÁPIDOS Y BUSCADOR POR CLIENTE / BANCO / MONTO */}
-      <div className="mj-card" style={{ padding: '14px 16px' }}>
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            marginBottom: 12,
-          }}
-        >
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="tablist">
-            {(
-              [
-                { id: 'all', label: `Todos (${attempts.length})` },
-                { id: 'paid', label: `Pagados (${summary.paidCount})` },
-                { id: 'unpaid', label: `Sin pagar (${summary.unpaidCount})` },
-                { id: 'review', label: `En revisión (${summary.reviewCount})` },
-                { id: 'cancelled', label: `Cancelados (${summary.cancelledCount})` },
-              ] as Array<{ id: QrListFilter; label: string }>
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                className={`mj-btn mj-btn-sm ${
-                  filter === tab.id ? 'mj-btn-primary' : 'mj-btn-secondary'
-                }`}
-                onClick={() => setFilter(tab.id)}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 380 }}>
-            <input
-              type="search"
-              className="mj-input"
-              style={{ height: 36, paddingLeft: 32 }}
-              placeholder="Buscar cliente, banco, monto, N° transacción..."
-              aria-label="Buscar en pagos QR de caja"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            <span
-              style={{
-                position: 'absolute',
-                left: 10,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--mj-ink-secondary)',
-                pointerEvents: 'none',
-              }}
-            >
-              <SearchIcon size={15} />
-            </span>
-          </div>
-        </div>
-
-        {loadingContext || loadingAttempts ? (
-          <div className="mj-empty-state" style={{ padding: '28px 16px' }}>
+        {firstLoad ? (
+          <div className="mj-empty-state" role="status">
             <div className="mj-spinner" />
-            <p>Consultando operaciones QR de la caja...</p>
+            <p>Cargando cobros QR…</p>
           </div>
-        ) : filteredAttempts.length === 0 ? (
-          <div className="mj-empty-state" style={{ padding: '28px 16px' }}>
+        ) : visible.length === 0 ? (
+          <div className="mj-empty-state">
             <QrCodeIcon size={28} />
-            <h3>No hay operaciones QR para este filtro</h3>
-            <p>
-              {selectedSessionId === null
-                ? 'Abre un turno de caja para generar y consultar pagos con código QR.'
-                : 'Los códigos QR generados y pagados en este turno aparecerán aquí automáticamente.'}
-            </p>
+            {renderEmpty()}
           </div>
         ) : (
-          <div className="mj-table-wrap">
-            <table className="mj-table mj-table-compact">
-              <thead>
-                <tr>
-                  <th>Estado / Venta</th>
-                  <th>Cliente pagador</th>
-                  <th>Banco origen</th>
-                  <th>Monto</th>
-                  <th>Fecha / Transacción</th>
-                  <th>Productos</th>
-                  <th style={{ textAlign: 'right' }}>Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredAttempts.map((item) => {
-                  const lines = extractLines(item.cart_snapshot);
-                  const payer = item.payer_info;
-                  const isPaid = item.status === 'completed';
-                  const isPending =
-                    item.status === 'pending' ||
-                    item.status === 'prepared' ||
-                    item.status === 'generating';
-                  const isReviewOrUnknown =
-                    item.status === 'review' || item.status === 'unknown';
-
-                  return (
-                    <tr key={item.public_id}>
-                      <td>
-                        {isPaid ? (
-                          <div>
-                            <span
-                              className="mj-badge mj-badge-green"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                            >
-                              <CheckCircleIcon size={13} />
-                              <span>
-                                Pagado{item.sale?.id ? ` · Venta #${item.sale.id}` : ''}
-                              </span>
-                            </span>
-                          </div>
-                        ) : isPending ? (
-                          <span className="mj-badge mj-badge-amber">
-                            ⏳ Sin pagar ({item.status === 'pending' ? 'QR activo' : 'Preparando'})
-                          </span>
-                        ) : isReviewOrUnknown ? (
-                          <div>
-                            <span
-                              className="mj-badge mj-badge-red"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                            >
-                              <AlertIcon size={13} />
-                              <span>
-                                {item.bank_reported_paid
-                                  ? 'Abono en revisión'
-                                  : 'Estado por verificar'}
-                              </span>
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="mj-badge mj-badge-neutral">Cancelado</span>
-                        )}
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: 'var(--mj-ink-secondary)',
-                            marginTop: 3,
-                            fontFamily: 'monospace',
-                          }}
-                          title={item.public_id}
-                        >
-                          {item.commercial_reference
-                            ? `Ref. ${item.commercial_reference}`
-                            : item.public_id.slice(0, 13)}
+          <table className="mj-qrp-table">
+            <thead>
+              <tr>
+                <th>Estado</th>
+                <th>Quién pagó</th>
+                <th className="is-money">Monto</th>
+                <th>Fecha</th>
+                <th>Productos</th>
+                <th>
+                  <span className="mj-sr-only">Acciones</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((item) => {
+                const lines = extractLines(item.cart_snapshot);
+                const payer = item.payer_info;
+                const status = statusOf(item);
+                const group = groupOf(item);
+                const cash = item.cash_amount_cents ?? 0;
+                const canCheck =
+                  (item.status === 'pending' || item.status === 'unknown') && canVerifyExistingQr && item.user_id === user.id;
+                return (
+                  <tr key={item.public_id}>
+                    <td>
+                      <span className={`mj-badge ${status.badge}`}>{status.label}</span>
+                    </td>
+                    <td>
+                      {payer?.sender_name ? (
+                        <strong>{payer.sender_name}</strong>
+                      ) : (
+                        <span className="mj-field-hint">
+                          {group === 'paid' || item.bank_reported_paid ? 'El banco no envió el nombre' : 'Sin pago registrado'}
+                        </span>
+                      )}
+                      {payer?.sender_bank_name && <small>{payer.sender_bank_name}</small>}
+                      {payer?.sender_account_masked && <small>Cta. {payer.sender_account_masked}</small>}
+                    </td>
+                    <td className="is-money">
+                      <strong>{formatCentsToBolivianos(item.total_cents)}</strong>
+                      {cash > 0 && <small>más {formatCentsToBolivianos(cash)} en efectivo</small>}
+                    </td>
+                    <td>
+                      {formatBankDate(payer) ?? formatServerDateTime(item.created_at)}
+                      {payer?.transaction_id && <small>Tx #{payer.transaction_id}</small>}
+                    </td>
+                    <td>
+                      {lines.slice(0, 2).map((l, index) => (
+                        <div key={index}>
+                          {l.units} × {l.name ?? l.sku}
                         </div>
-                      </td>
-
-                      <td>
-                        {payer?.sender_name ? (
-                          <div>
-                            <div style={{ fontWeight: 700, color: 'var(--mj-ink)' }}>
-                              {payer.sender_name}
-                            </div>
-                            {payer.sender_account_masked && (
-                              <div style={{ fontSize: 11.5, color: 'var(--mj-ink-secondary)' }}>
-                                Cta. {payer.sender_account_masked}
-                              </div>
-                            )}
-                          </div>
-                        ) : isPaid || item.bank_reported_paid ? (
-                          <span style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
-                            Pago acreditado (sin nombre en registro previo)
-                          </span>
-                        ) : (
-                          <span style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
-                            — Sin pago registrado —
-                          </span>
-                        )}
-                      </td>
-
-                      <td>
-                        {payer?.sender_bank_name ? (
-                          <div>
-                            <div style={{ fontWeight: 600, color: 'var(--mj-ink)' }}>
-                              {payer.sender_bank_name}
-                            </div>
-                            {payer.sender_bank_code && (
-                              <div style={{ fontSize: 11, color: 'var(--mj-ink-secondary)' }}>
-                                Código {payer.sender_bank_code}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>—</span>
-                        )}
-                      </td>
-
-                      <td>
-                        <strong
-                          style={{
-                            fontSize: 15,
-                            color: isPaid ? '#15803d' : 'var(--mj-ink)',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {formatCentsToBolivianos(item.total_cents)}
-                        </strong>
-                        {(item.payment_mode === 'mixed' || (item.cash_amount_cents ?? 0) > 0) && (
-                          <div style={{ fontSize: 11, color: 'var(--mj-ink-secondary)', marginTop: 2 }}>
-                            Mixto · Efectivo {formatCentsToBolivianos(item.cash_amount_cents ?? 0)}
-                          </div>
-                        )}
-                      </td>
-
-                      <td>
-                        {payer?.payment_date || payer?.payment_time ? (
-                          <div style={{ fontSize: 12, fontWeight: 600 }}>
-                            {payer.payment_date ?? ''} {payer.payment_time ?? ''}
-                          </div>
-                        ) : (
-                          <div style={{ fontSize: 12 }}>
-                            {formatLocalTimestamp(item.created_at)}
-                          </div>
-                        )}
-                        {payer?.transaction_id && (
-                          <div
-                            style={{
-                              fontSize: 11.5,
-                              color: '#007eba',
-                              fontWeight: 700,
-                              fontFamily: 'monospace',
-                            }}
-                          >
-                            Tx #{payer.transaction_id}
-                          </div>
-                        )}
-                      </td>
-
-                      <td>
-                        {lines.length > 0 ? (
-                          <div style={{ fontSize: 12, maxWidth: 230 }}>
-                            {lines.slice(0, 2).map((l) => (
-                              <div
-                                key={`${l.sku}-${l.units}`}
-                                style={{
-                                  whiteSpace: 'nowrap',
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                }}
-                                title={`${l.units}× ${l.name ?? l.sku}`}
-                              >
-                                <strong>{l.units}×</strong> {l.name ?? l.sku}
-                              </div>
-                            ))}
-                            {lines.length > 2 && (
-                              <div style={{ fontSize: 11, color: 'var(--mj-ink-secondary)' }}>
-                                +{lines.length - 2} más
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>—</span>
-                        )}
-                      </td>
-
-                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                        <div
-                          style={{
-                            display: 'inline-flex',
-                            gap: 6,
-                            justifyContent: 'flex-end',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          {(item.status === 'pending' || item.status === 'unknown') &&
-                            canVerifyExistingQr &&
-                            item.user_id === user.id && (
-                              <button
-                                type="button"
-                                className="mj-btn mj-btn-primary mj-btn-sm"
-                                disabled={checkingId === item.public_id}
-                                onClick={() => void handleVerifyAttemptNow(item)}
-                              >
-                                {checkingId === item.public_id
-                                  ? 'Consultando...'
-                                  : 'Verificar si pagó'}
-                              </button>
-                            )}
-
-                          {item.status === 'pending' && canVerifyExistingQr && (
-                            <button
-                              type="button"
-                              className="mj-btn mj-btn-secondary mj-btn-sm"
-                              onClick={() => setPreviewQrAttempt(item)}
-                            >
-                              Ver QR
-                            </button>
-                          )}
-
+                      ))}
+                      {lines.length > 2 && <small>y {lines.length - 2} más</small>}
+                    </td>
+                    <td>
+                      <div className="mj-qrp-actions">
+                        {canCheck && (
                           <button
                             type="button"
-                            className="mj-btn mj-btn-ghost mj-btn-sm"
-                            disabled={loadingDetail}
-                            onClick={() => void handleOpenAttemptReceipt(item)}
+                            className="mj-btn mj-btn-primary mj-btn-sm"
+                            disabled={checkingId !== null}
+                            onClick={() => void verifyAttempt(item)}
                           >
-                            {isPaid && item.sale?.id ? `Ver venta #${item.sale.id}` : 'Detalle'}
+                            {checkingId === item.public_id ? 'Consultando…' : 'Verificar si pagó'}
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {lastPage > 1 && selectedSessionId !== null && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginTop: 12,
-              paddingTop: 10,
-              borderTop: '1px solid var(--mj-border)',
-            }}
-          >
-            <span style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
-              Página {page} de {lastPage} ({totalRecords} registros QR)
-            </span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="mj-btn mj-btn-secondary mj-btn-sm"
-                disabled={page <= 1 || loadingAttempts}
-                onClick={() => void loadAttemptsForSession(selectedSessionId, page - 1)}
-              >
-                Anterior
-              </button>
-              <button
-                type="button"
-                className="mj-btn mj-btn-secondary mj-btn-sm"
-                disabled={page >= lastPage || loadingAttempts}
-                onClick={() => void loadAttemptsForSession(selectedSessionId, page + 1)}
-              >
-                Siguiente
-              </button>
-            </div>
-          </div>
+                        )}
+                        {item.status === 'pending' && canVerifyExistingQr && (
+                          <button type="button" className="mj-btn mj-btn-secondary mj-btn-sm" onClick={() => setQrPreview(item)}>
+                            Ver QR
+                          </button>
+                        )}
+                        {group === 'review' && onReview && (
+                          <button type="button" className="mj-btn mj-btn-primary mj-btn-sm" onClick={onReview}>
+                            Ir a revisar
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="mj-btn mj-btn-secondary mj-btn-sm"
+                          disabled={openingId !== null}
+                          onClick={() => void openDetail(item)}
+                        >
+                          {openingId === item.public_id ? 'Abriendo…' : 'Ver detalle'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
       </div>
 
-      {/* MODAL PARA VOLVER A MOSTRAR UN QR PENDIENTE */}
-      {previewQrAttempt && (
-        <div
-          className="mj-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Código QR pendiente"
-          onClick={() => setPreviewQrAttempt(null)}
-        >
-          <div
-            className="mj-modal"
-            style={{ maxWidth: 420, textAlign: 'center' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 className="mj-modal-title" style={{ marginBottom: 4 }}>
-              QR pendiente de pago
-            </h2>
-            <p style={{ fontSize: 13, color: 'var(--mj-ink-secondary)', margin: '0 0 12px' }}>
-              Importe fijo: <strong>{formatCentsToBolivianos(previewQrAttempt.total_cents)}</strong>
-            </p>
-            <div
-              style={{
-                background: '#fff',
-                border: '1px solid var(--mj-border)',
-                borderRadius: 10,
-                padding: 12,
-                display: 'inline-block',
-              }}
-            >
-              <img
-                src={getQrAttemptImageUrl(previewQrAttempt.public_id)}
-                alt={`QR pendiente ${previewQrAttempt.public_id}`}
-                style={{ width: 230, height: 230, objectFit: 'contain' }}
-              />
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                gap: 8,
-                justifyContent: 'center',
-                marginTop: 16,
-              }}
-            >
+      {qrPreview && (
+        <AdminDialog titleId="qrp-code-title" title="QR sin pagar" onClose={() => setQrPreview(null)}>
+          <div className="mj-qrp-code">
+            <strong>{formatCentsToBolivianos(qrPreview.total_cents)}</strong>
+            <img src={getQrAttemptImageUrl(qrPreview.public_id)} alt="Código QR para que el cliente pague" />
+          </div>
+          <div className="mj-qrp-actions">
+            <button type="button" className="mj-btn mj-btn-secondary" onClick={() => setQrPreview(null)}>
+              Cerrar
+            </button>
+            {qrPreview.user_id === user.id && (
               <button
                 type="button"
                 className="mj-btn mj-btn-primary"
-                disabled={checkingId === previewQrAttempt.public_id}
-                onClick={async () => {
-                  const current = previewQrAttempt;
-                  setPreviewQrAttempt(null);
-                  await handleVerifyAttemptNow(current);
+                disabled={checkingId !== null}
+                onClick={() => {
+                  const current = qrPreview;
+                  setQrPreview(null);
+                  void verifyAttempt(current);
                 }}
               >
-                Verificar si ya pagó
+                Verificar si pagó
               </button>
-              <button
-                type="button"
-                className="mj-btn mj-btn-secondary"
-                onClick={() => setPreviewQrAttempt(null)}
-              >
-                Cerrar
-              </button>
-            </div>
+            )}
           </div>
-        </div>
+        </AdminDialog>
       )}
 
-      {/* MODAL DE DETALLE COMPLETO DEL PAGO QR Y DATOS DEL PAGADOR */}
-      {selectedAttemptDetail && (
-        <div
-          className="mj-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Detalle de operación QR"
-          onClick={() => setSelectedAttemptDetail(null)}
+      {detail && (
+        <AdminDialog
+          titleId="qrp-detail-title"
+          title={detail.attempt.sale?.id ? `Cobro QR de la venta #${detail.attempt.sale.id}` : 'Detalle del cobro QR'}
+          onClose={() => setDetail(null)}
         >
-          <div
-            className="mj-modal"
-            style={{ maxWidth: 560 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mj-modal-header">
+          <dl className="mj-qrp-data">
+            <div>
+              <dt>Monto QR</dt>
+              <dd>{formatCentsToBolivianos(detail.attempt.total_cents)}</dd>
+            </div>
+            <div>
+              <dt>Estado</dt>
+              <dd>{statusOf(detail.attempt).label}</dd>
+            </div>
+            {(detail.attempt.cash_amount_cents ?? 0) > 0 && (
               <div>
-                <h2 className="mj-modal-title">
-                  {selectedAttemptDetail.attempt.sale?.id
-                    ? `Comprobante QR · Venta #${selectedAttemptDetail.attempt.sale.id}`
-                    : 'Detalle de operación QR'}
-                </h2>
-                <div style={{ fontSize: 12, color: 'var(--mj-ink-secondary)' }}>
-                  ID: {selectedAttemptDetail.attempt.public_id}
-                </div>
+                <dt>Además, en efectivo</dt>
+                <dd>{formatCentsToBolivianos(detail.attempt.cash_amount_cents ?? 0)}</dd>
               </div>
-              <button
-                type="button"
-                className="mj-btn mj-btn-secondary mj-btn-sm"
-                onClick={() => setSelectedAttemptDetail(null)}
-              >
-                Cerrar
-              </button>
+            )}
+            {detailPayer ? (
+              <>
+                <div>
+                  <dt>Quién pagó</dt>
+                  <dd>{detailPayer.sender_name ?? 'El banco no envió el nombre'}</dd>
+                </div>
+                <div>
+                  <dt>Banco y cuenta</dt>
+                  <dd>
+                    {[detailPayer.sender_bank_name, detailPayer.sender_account_masked].filter(Boolean).join(' · ') || '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Fecha del pago</dt>
+                  <dd>{formatBankDate(detailPayer) ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt>Número de transacción</dt>
+                  <dd>{detailPayer.transaction_id ?? '—'}</dd>
+                </div>
+              </>
+            ) : (
+              <div>
+                <dt>QR generado</dt>
+                <dd>{formatServerDateTime(detail.attempt.created_at)}</dd>
+              </div>
+            )}
+            <div>
+              <dt>Referencia para el banco</dt>
+              <dd>{detail.attempt.commercial_reference ?? detail.attempt.public_id}</dd>
             </div>
-
-            <div className="mj-detail-grid" style={{ marginTop: 12, marginBottom: 14 }}>
-              <div className="mj-detail-box">
-                <div className="mj-detail-box-label">Monto QR</div>
-                <div className="mj-detail-box-value" style={{ fontSize: 20, color: '#15803d' }}>
-                  {formatCentsToBolivianos(selectedAttemptDetail.attempt.total_cents)}
-                </div>
-              </div>
-              <div className="mj-detail-box">
-                <div className="mj-detail-box-label">Estado</div>
-                <div className="mj-detail-box-value" style={{ fontSize: 15 }}>
-                  {selectedAttemptDetail.attempt.status === 'completed'
-                    ? '✓ Pagado y registrado'
-                    : selectedAttemptDetail.attempt.status === 'pending'
-                      ? '⏳ Sin pagar aún'
-                      : selectedAttemptDetail.attempt.status === 'cancelled'
-                        ? 'Cancelado'
-                        : 'En revisión'}
-                </div>
-              </div>
-              <div className="mj-detail-box">
-                <div className="mj-detail-box-label">Cliente pagador</div>
-                <div className="mj-detail-box-value" style={{ fontSize: 14 }}>
-                  {selectedAttemptDetail.attempt.payer_info?.sender_name ?? 'No disponible'}
-                </div>
-              </div>
-              <div className="mj-detail-box">
-                <div className="mj-detail-box-label">Banco origen</div>
-                <div className="mj-detail-box-value" style={{ fontSize: 14 }}>
-                  {selectedAttemptDetail.attempt.payer_info?.sender_bank_name
-                    ? `${selectedAttemptDetail.attempt.payer_info.sender_bank_name}${
-                        selectedAttemptDetail.attempt.payer_info.sender_bank_code
-                          ? ` (${selectedAttemptDetail.attempt.payer_info.sender_bank_code})`
-                          : ''
-                      }`
-                    : 'No disponible'}
-                </div>
-              </div>
-              <div className="mj-detail-box">
-                <div className="mj-detail-box-label">Cuenta origen</div>
-                <div className="mj-detail-box-value" style={{ fontSize: 14 }}>
-                  {selectedAttemptDetail.attempt.payer_info?.sender_account_masked ??
-                    'No disponible'}
-                </div>
-              </div>
-              <div className="mj-detail-box">
-                <div className="mj-detail-box-label">N° Transacción / Hora banco</div>
-                <div className="mj-detail-box-value" style={{ fontSize: 13 }}>
-                  {selectedAttemptDetail.attempt.payer_info?.transaction_id
-                    ? `#${selectedAttemptDetail.attempt.payer_info.transaction_id}`
-                    : '—'}
-                  {selectedAttemptDetail.attempt.payer_info?.payment_date ||
-                  selectedAttemptDetail.attempt.payer_info?.payment_time
-                    ? ` · ${selectedAttemptDetail.attempt.payer_info?.payment_date ?? ''} ${
-                        selectedAttemptDetail.attempt.payer_info?.payment_time ?? ''
-                      }`
-                    : ''}
-                </div>
-              </div>
-            </div>
-
-            <div className="mj-table-wrap">
-              <table className="mj-table mj-table-compact">
-                <thead>
-                  <tr>
-                    <th>SKU</th>
-                    <th>Producto</th>
-                    <th>Cant.</th>
-                    <th>Unitario</th>
-                    <th>Subtotal</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(
-                    selectedAttemptDetail.saleDetail?.lines ??
-                    extractLines(selectedAttemptDetail.attempt.cart_snapshot)
-                  ).map((line) => (
-                    <tr key={`${line.sku}-${line.units}`}>
-                      <td>
-                        <span className="mj-sku-pill">{line.sku}</span>
-                      </td>
-                      <td>{line.name ?? line.sku}</td>
-                      <td>{line.units} u.</td>
-                      <td>{formatCentsToBolivianos(line.unit_price_cents)}</td>
-                      <td>
-                        <strong>{formatCentsToBolivianos(line.subtotal_cents)}</strong>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          </dl>
+          {detailLines.length > 0 && (
+            <ul className="mj-qrp-lines">
+              {detailLines.map((line, index) => (
+                <li key={index}>
+                  <span>
+                    {line.name ?? line.sku}
+                    <small>
+                      {line.sku} · {line.units} u. × {formatCentsToBolivianos(line.unit_price_cents)}
+                    </small>
+                  </span>
+                  <strong>{formatCentsToBolivianos(line.subtotal_cents)}</strong>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mj-qrp-actions">
+            <button type="button" className="mj-btn mj-btn-secondary" onClick={() => setDetail(null)}>
+              Cerrar
+            </button>
           </div>
-        </div>
+        </AdminDialog>
       )}
     </section>
   );

@@ -29,7 +29,9 @@ Se integró `feature/cabana-print-online` hasta el commit **`72843b6`** conserva
 
 ---
 
-## 2. Permisos por rol: Cajeras, Almacén, Encargadas de inventario y Administración
+## 2. Permisos por rol: Cajeras, Almacén y Administración
+
+> **Actualización:** el rol `inventory` («Encargada de inventario») se unificó con `warehouse` («Almacén») y quedan tres roles base. Almacén maneja productos y stock de sus sucursales; cambiar costos y precios, la edición masiva, los reportes, los tipos de cambio y la bitácora se le activan en **Usuarios y roles → Roles**. La migración `2026_12_22_000040` pasa las cuentas `inventory` existentes a un rol creado con el mismo nombre y los mismos permisos. Los puntos 1 y 2 describen los roles tal como eran antes de esa unificación.
 
 1. **Rol `inventory` («Encargada de inventario»)** — habilitado sin alterar esquema de `users` (`role` es `VARCHAR`):
    - **Permitido (`RequireCatalogAccess`)**:
@@ -138,10 +140,11 @@ php artisan cabana:seguridad
 php artisan up
 ```
 
-### 4.4 Paso 4 — Creación de cuentas para encargadas de inventario
-1. Ingresar con cuenta `Administrador` → **Usuarios** → **Nuevo usuario**.
-2. Seleccionar **Rol: Encargada de inventario**, marcar **Sucursal Central** y asignar contraseña segura (mínimo 12 caracteres).
-3. Verificar que al iniciar sesión solo visualiza **Productos**, **Edición masiva de precios**, **Recepciones**, **Conteo físico** y **Traslados**, sin acceso a banco, usuarios ni Cabana Print.
+### 4.4 Paso 4 — Creación de cuentas de almacén
+1. Ingresar con cuenta `Administrador` → **Usuarios y roles** → **Nuevo usuario**.
+2. Seleccionar **Rol: Almacén**, marcar **Sucursal Central** y asignar contraseña segura (mínimo 12 caracteres).
+3. Si también asigna precios, crear antes un rol propio a partir de Almacén y activarle **Cambiar costos y precios** y **Edición masiva de precios**.
+4. Verificar que al iniciar sesión ve **Productos** con el stock de su sucursal, sin acceso a banco, usuarios ni Cabana Print.
 
 ### 4.5 Procedimiento exacto de reversión (Rollback a `72843b6`)
 En caso de requerir reversión inmediata durante la ventana de mantenimiento:

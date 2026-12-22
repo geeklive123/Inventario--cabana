@@ -101,8 +101,6 @@ class ProductController extends Controller {
         $scope=$request->validate(['branch_id'=>'sometimes|integer|min:1','stock'=>'sometimes|in:controlled,unlimited,unconfigured,out',
             'category'=>'sometimes|nullable|string|max:255','sort'=>'sometimes|in:name,newest,price_asc,price_desc,stock_asc,stock_desc']);
         $branch=$scope['branch_id'] ?? null;
-        // Almacén trabaja solo con el catálogo: no lista el stock por sucursal; el de cada producto lo ve en su ficha.
-        abort_if($branch !== null && $request->user()->role === 'warehouse',403);
         if ($branch !== null)
             abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
         $query=DB::table('products'); $this->search($query,$params['q'] ?? null);
@@ -218,11 +216,11 @@ class ProductController extends Controller {
             throw ValidationException::withMessages(['presentations'=>'Un producto activo requiere al menos una presentación.']);
         }
 
-        // Almacén ve costo y precios pero no los define: se rechaza el intento y se conserva lo que ya tenía el producto.
-        $keepPrices=$request->user()->role === 'warehouse';
+        // Sin «Cambiar costos y precios» el rol los ve pero no los define: se rechaza el intento y se conserva lo que ya tenía el producto.
+        $keepPrices=!app(\App\Services\RoleSections::class)->userAllows($request->user(),'edit-prices');
         if ($keepPrices) {
             $sent=array_intersect(self::PRICE_FIELDS,array_keys($request->all()));
-            if ($sent !== []) throw ValidationException::withMessages(array_fill_keys($sent,'Tu cuenta de almacén no puede cambiar costo ni precios.'));
+            if ($sent !== []) throw ValidationException::withMessages(array_fill_keys($sent,'Tu rol no puede cambiar costos ni precios.'));
         }
 
         $hasUsdKeys=$request->input('pricing_mode') === 'usd'

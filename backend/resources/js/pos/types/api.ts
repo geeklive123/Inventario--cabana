@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'cashier' | 'inventory' | 'warehouse';
+export type UserRole = 'admin' | 'cashier' | 'warehouse';
 
 export interface AuthUser {
   id: number;
@@ -13,6 +13,29 @@ export interface MeResponse {
   email: string;
   role: UserRole;
   can_manage_bank_settings?: boolean;
+  /** Secciones activas de su rol. */
+  sections?: string[];
+  role_name?: string | null;
+  has_open_register?: boolean;
+}
+
+/** Columna de la tabla de roles: uno de los 4 base (id null) o uno creado por administración. */
+export interface RoleColumn {
+  /** "cashier" o "custom-3": es también lo que se envía como rol de una cuenta. */
+  key: string;
+  id: number | null;
+  name: string;
+  base: UserRole;
+  base_name: string;
+  users_count: number;
+  /** Rol base con permisos distintos a los iniciales. */
+  changed: boolean;
+  cells: Record<string, { enabled: boolean; locked: boolean; note: string | null }>;
+}
+
+export interface RoleMatrix {
+  views: Array<{ key: string; label: string; description: string }>;
+  roles: RoleColumn[];
 }
 
 export interface LoginResponse {
@@ -27,7 +50,10 @@ export interface AdminUser {
   id: number;
   name: string;
   email: string;
+  /** Rol base; si tiene un rol creado, es del que parte. */
   role: UserRole;
+  custom_role_id?: number | null;
+  role_name?: string;
   active: boolean;
   branch_ids: number[];
 }
@@ -35,14 +61,16 @@ export interface AdminUser {
 export interface CreateUserPayload {
   name: string;
   email: string;
-  role: UserRole;
+  /** Clave del rol: base o "custom-{id}". */
+  role: string;
   password: string;
 }
 
 export interface UpdateUserPayload {
   name: string;
   email: string;
-  role: UserRole;
+  /** Clave del rol: base o "custom-{id}". */
+  role: string;
   active: boolean;
 }
 
@@ -288,6 +316,7 @@ export interface InventoryMovementRecord {
   branch_id: number;
   product_id: number;
   user_id: number;
+  user_name?: string | null;
   sale_id: number | null;
   type: InventoryMovementType;
   reason: string;
@@ -305,6 +334,8 @@ export interface ProductHistoricalSaleRecord {
   sale_id: number;
   register_session_id: number;
   user_id: number;
+  user_name?: string | null;
+  register_name?: string | null;
   register_id: number;
   sku: string;
   name: string;
@@ -320,6 +351,7 @@ export interface StockModeChangeRecord {
   branch_id: number;
   product_id: number;
   user_id: number;
+  user_name?: string | null;
   previous_mode: StockMode;
   new_mode: StockMode;
   physical_units: number | null;
@@ -413,6 +445,8 @@ export interface RegisterSessionListItem {
   user_name?: string;
   opened_at: string;
   closed_at: string | null;
+  /** Códigos QR generados en el turno. */
+  qr_count?: number;
 }
 
 export type CashMovementType = 'in' | 'out';

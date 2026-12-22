@@ -223,6 +223,9 @@ describe('Pagos QR de Caja para Cajera', () => {
     expect(screen.getByText('Cta. ••••8899')).toBeInTheDocument();
     expect(screen.getByText('Tx #987654321')).toBeInTheDocument();
     expect(screen.getByText(/Pagado · Venta #7/i)).toBeInTheDocument();
+    expect(screen.getByText('21/12/2026, 11:57')).toBeInTheDocument();
+    expect(screen.getByText('cobrado en 1 pago QR')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /En revisión/ })).not.toBeInTheDocument();
 
     // Permite verificar el QR pendiente y ver de inmediato el pagador acreditado
     fireEvent.click(screen.getByRole('button', { name: 'Verificar si pagó' }));
@@ -230,5 +233,46 @@ describe('Pagos QR de Caja para Cajera', () => {
       expect(screen.getByText('CARLOS ROJAS')).toBeInTheDocument();
       expect(screen.getByText('Banco de Crédito BCP')).toBeInTheDocument();
     });
+    expect(screen.getByText(/Pago confirmado de CARLOS ROJAS/)).toBeInTheDocument();
+    expect(screen.getByText('cobrados en 2 pagos QR')).toBeInTheDocument();
+  });
+
+  it('suma el turno completo aunque venga en varias páginas, agrega turnos anteriores y lleva a revisar', async () => {
+    const attempt = (n: number, status: string) => ({
+      public_id: `qr_${n}`, branch_id: 1, register_session_id: 5, user_id: 9, status, total_cents: 1000, currency: 'BOB',
+      issue_code: null, cart_snapshot: null, expires_at: null, created_at: '2026-12-21T16:05:00Z', sale: null, payer_info: null,
+    });
+    const shift = (id: number, qr_count: number) => ({
+      id, register_id: 4, register_name: `Caja ${id}`, user_id: 9, user_name: 'Carla', opened_at: '2026-12-21 14:00:00', closed_at: '2026-12-21 20:00:00', qr_count,
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://x');
+      const page = Number(url.searchParams.get('page') ?? 1);
+      if (url.pathname === '/api/branches') return jsonResponse([{ id: 1, name: 'Central' }]);
+      if (url.pathname === '/api/register-sessions/current') return jsonResponse(null);
+      if (url.pathname === '/api/branches/1/register-sessions') {
+        return jsonResponse({ data: page === 1 ? [shift(6, 0), shift(5, 3)] : [shift(2, 1)], current_page: page, per_page: 20, total: 3, last_page: 2 });
+      }
+      if (url.pathname === '/api/register-sessions/5/qr-attempts') {
+        const data = page === 1 ? [attempt(1, 'completed'), attempt(2, 'review')] : [attempt(3, 'completed')];
+        return jsonResponse({ data, current_page: page, per_page: 25, total: 3, last_page: 2 });
+      }
+      return jsonResponse({ data: [], current_page: 1, per_page: 25, total: 0, last_page: 1 });
+    }));
+    const onReview = vi.fn();
+    render(<CashierQrPaymentsScreen user={{ ...CASHIER, id: 1, role: 'admin' }} workstation={null} onNavigate={vi.fn()} onReview={onReview} embedded />);
+
+    expect(await screen.findByText('Este turno no tiene cobros QR')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Ver el último turno con cobros' }));
+    expect(await screen.findByText('cobrados en 2 pagos QR')).toBeInTheDocument();
+    expect(screen.getByText(/20[.,]00/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'En revisión (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ir a revisar' }));
+    expect(onReview).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar turnos anteriores' }));
+    expect(await screen.findByRole('option', { name: /Caja 2 · Carla .* 1 QR/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Agregar turnos anteriores' })).not.toBeInTheDocument();
   });
 });

@@ -57,7 +57,7 @@ class CashRegisterSprintTest extends TestCase {
         $this->actingAs($other)->getJson("/api/register-sessions/$session")->assertForbidden();
         $this->postJson("/api/register-sessions/$session/movements",['type'=>'in','amount_cents'=>1,'reason'=>'Ajeno'])->assertUnprocessable();
         $this->actingAs($admin)->getJson("/api/register-sessions/$session")->assertOk();
-        $this->getJson("/api/branches/$branch/register-sessions?status=open")->assertOk()->assertJsonPath('total',1);
+        $this->getJson("/api/branches/$branch/register-sessions?status=open")->assertOk()->assertJsonPath('total',1)->assertJsonPath('data.0.qr_count',0);
         $this->actingAs($user); $closeKey=$this->key(); $close=['counted_cents'=>3600,'difference_note'=>'Faltó Bs 1 al contar'];
         $this->json('POST',"/api/register-sessions/$session/close",$close,$closeKey)->assertOk()->assertJsonPath('expected_cash_cents',3700)->assertJsonPath('difference_cents',-100);
         $this->json('POST',"/api/register-sessions/$session/close",$close,$closeKey)->assertOk()->assertHeader('Idempotent-Replay','true');

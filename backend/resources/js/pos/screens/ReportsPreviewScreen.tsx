@@ -220,7 +220,8 @@ export function ReportsPreviewScreen({
   onNavigate,
   showClosings = false,
 }: ReportsPreviewScreenProps) {
-  const isAdmin = user.role === 'admin';
+  // Almacén solo llega aquí si su rol tiene activos los reportes, y entonces los ve todos.
+  const isAdmin = user.role === 'admin' || user.role === 'warehouse';
   // Administración usa la sucursal activa del menú.
   const branchScope = useAdminBranch();
   const scopedBranchId = branchScope?.branchId ?? null;
@@ -858,7 +859,7 @@ export function ReportsPreviewScreen({
               ? 'Asígnate al menos una sucursal para ver sus reportes.'
               : 'Pide a administración que te asigne una sucursal.'}
           </p>
-          {isAdmin && (
+          {user.role === 'admin' && (
             <button
               type="button"
               className="mj-btn mj-btn-primary"

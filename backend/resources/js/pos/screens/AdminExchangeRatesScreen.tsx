@@ -4,6 +4,7 @@ import {
   previewAdminExchangeRates,
   updateAdminExchangeRates,
 } from '../api/client';
+import { useHasSection } from '../utils/roleSections';
 import { ApiError } from '../api/errors';
 import { AdminDialog } from '../components/AdminDialog';
 import { WarningIcon } from '../components/AdminIcons';
@@ -95,6 +96,7 @@ function riskyRateMessages(
 }
 
 export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScreenProps) {
+  const hasSection = useHasSection();
   const [rates, setRates] = useState<ExchangeRatesMap | null>(null);
   const [minMargin, setMinMargin] = useState<MinWholesaleMarginInfo>(DEFAULT_MIN_MARGIN);
   const [catalogSummary, setCatalogSummary] = useState<{
@@ -278,14 +280,16 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
         </div>
 
         <div className="mj-page-actions">
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('admin-bulk-prices')}
-          >
-            <PackageIcon size={16} />
-            <span>Edición masiva de precios</span>
-          </button>
+          {hasSection('bulk-prices') && (
+            <button
+              type="button"
+              className="mj-btn mj-btn-secondary mj-btn-sm"
+              onClick={() => onNavigate('admin-bulk-prices')}
+            >
+              <PackageIcon size={16} />
+              <span>Edición masiva de precios</span>
+            </button>
+          )}
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"

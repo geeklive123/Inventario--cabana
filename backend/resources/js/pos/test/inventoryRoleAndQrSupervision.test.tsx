@@ -79,13 +79,13 @@ describe('Rol Encargada de inventario y supervisión administrativa de Cobros QR
     vi.clearAllMocks();
   });
 
-  it('limita la navegación de encargada de inventario a catálogo, precios USD y mercadería sin banco ni usuarios', () => {
-    expect(normalizeScreen('admin-users', 'inventory')).toBe('admin-products');
-    expect(normalizeScreen('admin-bank-settings', 'inventory')).toBe('admin-products');
-    expect(normalizeScreen('admin-print', 'inventory')).toBe('admin-products');
-    expect(normalizeScreen('pos', 'inventory')).toBe('admin-products');
-    expect(normalizeScreen('admin-bulk-prices', 'inventory')).toBe('admin-bulk-prices');
-    expect(hashToRoute('#/productos/42', 'inventory')).toEqual({
+  it('limita la navegación de almacén a productos y stock, sin banco ni usuarios', () => {
+    expect(normalizeScreen('admin-users', 'warehouse')).toBe('admin-products');
+    expect(normalizeScreen('admin-bank-settings', 'warehouse')).toBe('admin-products');
+    expect(normalizeScreen('admin-print', 'warehouse')).toBe('admin-products');
+    expect(normalizeScreen('pos', 'warehouse')).toBe('admin-products');
+    expect(normalizeScreen('admin-bulk-prices', 'warehouse', false, ['bulk-prices'])).toBe('admin-bulk-prices');
+    expect(hashToRoute('#/productos/42', 'warehouse')).toEqual({
       screen: 'admin-products',
       productId: 42,
     });
@@ -96,7 +96,7 @@ describe('Rol Encargada de inventario y supervisión administrativa de Cobros QR
           id: 7,
           name: 'Lucía Inventario',
           email: 'lucia@cabana.bo',
-          role: 'inventory',
+          role: 'warehouse',
           can_manage_bank_settings: false,
         }}
         activeScreen="admin-bulk-prices"

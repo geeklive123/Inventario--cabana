@@ -13,15 +13,22 @@ class BankAuthenticationProbe {
         return new \Illuminate\Http\Client\Factory();
     }
 
-    public function run(int $actor): BankSetting {
-        $testing=app()->environment('testing') && config('database.default')==='sqlite'
+    private function isTesting(): bool {
+        return app()->environment('testing') && config('database.default')==='sqlite'
             && !config('database.connections.sqlite.url') && config('database.connections.sqlite.database')===':memory:';
-        // Las operaciones reales solo son posibles tras una habilitación de servidor separada.
+    }
+
+    /** Las operaciones reales solo son posibles tras una habilitación de servidor separada. */
+    public function isAllowed(): bool {
         $real=app()->environment('production') && config('app.debug')===false
             && config('baneco.auth_probe_enabled')===true && config('database.default')==='mysql'
             && in_array(config('cache.default'),['database','redis'],true);
-        $pilot=app(QrRuntimeGate::class)->isRealPilotAuthorized();
-        abort_unless($testing || $real || $pilot,503,'La autenticación bancaria real permanece bloqueada.');
+        return $this->isTesting() || $real || app(QrRuntimeGate::class)->isRealPilotAuthorized();
+    }
+
+    public function run(int $actor): BankSetting {
+        $testing=$this->isTesting();
+        abort_unless($this->isAllowed(),503,'La autenticación bancaria real permanece bloqueada.');
         if ($testing) Http::preventStrayRequests();
         $lock=Cache::lock('cabana:bank-auth-probe',45);
         abort_unless($lock->get(),409,'Ya hay una comprobación bancaria en curso.');

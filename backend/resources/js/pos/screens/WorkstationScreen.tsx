@@ -8,6 +8,7 @@ import {
 import { ApiError } from '../api/errors';
 import { CashierModal } from '../components/CashierModal';
 import { XIcon } from '../components/CashierIcons';
+import { useAdminBranch } from '../hooks/adminBranch';
 import { CloseRegisterModal } from '../components/CloseRegisterModal';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
@@ -31,6 +32,7 @@ import {
   type PendingIdempotentSlot,
 } from '../utils/idempotency';
 import { formatCentsToBolivianos, parseMoneyInput } from '../utils/money';
+import { useHasSection } from '../utils/roleSections';
 
 /** Tope razonable para el monto inicial de una caja. */
 const MAX_OPENING_CENTS = 10_000_000;
@@ -49,8 +51,17 @@ export function WorkstationScreen({
   onNavigate,
 }: WorkstationScreenProps) {
   const isAdmin = user.role === 'admin';
-
   const [branches, setBranches] = useState<Branch[]>([]);
+  // Administración parte de la sucursal del menú. Las cajeras no tienen ese menú: la eligen aquí.
+  const branchScope = useAdminBranch();
+  const menuBranchId = branchScope?.branchId ?? null;
+  const menuLoading = branchScope?.loading ?? false;
+  // Con sucursal en el menú no se repite el selector aquí.
+  const picksBranchHere = menuBranchId === null && branches.length > 1;
+  const menuBranchRef = useRef(menuBranchId);
+  menuBranchRef.current = menuBranchId;
+  const appliedMenuBranchRef = useRef<number | null>(null);
+
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(
     workstation?.branchId ?? null,
   );
@@ -65,6 +76,8 @@ export function WorkstationScreen({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Modal abrir sesión de caja (con Idempotency-Key estable por operación)
+  // Administración sin punto de venta: llega aquí solo a cerrar su caja, no a abrir otra.
+  const canOpenRegister = useHasSection()('pos');
   const [openingTarget, setOpeningTarget] = useState<PosRegister | null>(null);
   const [openingAmountBs, setOpeningAmountBs] = useState('');
   const [openTouched, setOpenTouched] = useState(false);
@@ -84,14 +97,19 @@ export function WorkstationScreen({
     null,
   );
 
+  // Si se cambia rápido de sucursal, una respuesta atrasada no pisa las cajas de la actual.
+  const registersRequestRef = useRef(0);
   const loadRegisters = useCallback(async (branchId: number) => {
+    const request = ++registersRequestRef.current;
+    const isCurrent = () => request === registersRequestRef.current;
     setLoadingRegisters(true);
     setErrorMsg(null);
     try {
       const list = await listBranchRegisters(branchId);
-      setRegisters(list);
+      if (isCurrent()) setRegisters(list);
       return list;
     } catch (err) {
+      if (!isCurrent()) return [];
       setRegisters([]);
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
@@ -100,7 +118,7 @@ export function WorkstationScreen({
       }
       return [];
     } finally {
-      setLoadingRegisters(false);
+      if (isCurrent()) setLoadingRegisters(false);
     }
   }, []);
 
@@ -139,20 +157,23 @@ export function WorkstationScreen({
 
       setMyActiveAnywhere(detectedSession);
 
-      if (assigned.length > 1) {
+      const currentWs = workstationRef.current;
+      const menuBranch = menuBranchRef.current;
+      appliedMenuBranchRef.current = menuBranch;
+      const isAssigned = (id: number | null | undefined) => assigned.some((b) => b.id === id);
+      // Su caja abierta manda (solo puede tener una); después, la sucursal que ya eligió.
+      const preferredBranchId =
+        detectedSession?.branchId ??
+        (isAssigned(menuBranch) ? menuBranch : null) ??
+        (isAssigned(currentWs?.branchId) ? currentWs!.branchId : null) ??
+        (assigned.length === 1 ? assigned[0].id : null);
+
+      if (preferredBranchId === null) {
+        // Varias sucursales y ninguna elegida: la persona elige.
         setSelectedBranchId(null);
         setRegisters([]);
-        setErrorMsg('Hay varias sucursales asignadas; selecciona una y solicita su revisión al administrador.');
         return;
       }
-
-      const currentWs = workstationRef.current;
-      const preferredBranchId =
-        (currentWs && assigned.some((b) => b.id === currentWs.branchId)
-          ? currentWs.branchId
-          : null) ??
-        detectedSession?.branchId ??
-        assigned[0].id;
 
       setSelectedBranchId(preferredBranchId);
       setRegisters(registersByBranch.get(preferredBranchId) ?? []);
@@ -172,8 +193,9 @@ export function WorkstationScreen({
   }, [onSelectWorkstation]);
 
   useEffect(() => {
+    if (menuLoading) return;
     void loadAssignedData();
-  }, [loadAssignedData]);
+  }, [loadAssignedData, menuLoading]);
 
   const activeBranch = branches.find((b) => b.id === selectedBranchId) ?? null;
 
@@ -181,8 +203,18 @@ export function WorkstationScreen({
     setSelectedBranchId(branch.id);
     setSuccessMsg(null);
     setLastCloseSummary(null);
+    // El menú y esta pantalla muestran siempre la misma sucursal.
+    appliedMenuBranchRef.current = branch.id;
+    branchScope?.setBranchId(branch.id);
     void loadRegisters(branch.id);
   }
+
+  // Cambiar la sucursal en el menú cambia las cajas que se ven aquí.
+  useEffect(() => {
+    if (loadingBranches || menuBranchId === null || menuBranchId === appliedMenuBranchRef.current) return;
+    const branch = branches.find((b) => b.id === menuBranchId);
+    if (branch) handleBranchChange(branch);
+  });
 
   function handleSelectRegisterOnly(reg: PosRegister) {
     if (!activeBranch) return;
@@ -480,10 +512,10 @@ export function WorkstationScreen({
         </div>
       ) : (
         <>
-          <h2 className="mj-section-title mj-ws-step" style={{ display: branches.length === 1 ? 'none' : undefined }}>
+          <h2 className="mj-section-title mj-ws-step" style={{ display: picksBranchHere ? undefined : 'none' }}>
             Elige tu sucursal
           </h2>
-          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas" style={{ display: branches.length === 1 ? 'none' : undefined }}>
+          <div className="mj-branch-tabs" role="tablist" aria-label="Sucursales asignadas" style={{ display: picksBranchHere ? undefined : 'none' }}>
             {branches.map((b) => {
               const isSelected = b.id === selectedBranchId;
               const hasMySession = myActiveAnywhere?.branchId === b.id;
@@ -600,7 +632,7 @@ export function WorkstationScreen({
                             </>
                           )}
 
-                          {!reg.is_open && !blockedByOtherOwnSession && (
+                          {!reg.is_open && !blockedByOtherOwnSession && canOpenRegister && (
                             <>
                               <button
                                 type="button"

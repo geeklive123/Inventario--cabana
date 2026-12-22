@@ -17,7 +17,7 @@ import { CameraIcon, EditIcon, LinkIcon, TableIcon, WarningIcon } from '../compo
 import { AuditTimeline } from '../components/AuditTimeline';
 import { BsPriceInput } from '../components/BsPriceInput';
 import { BulkProductSheet } from '../components/BulkProductSheet';
-import { InitialStockPanel } from '../components/InitialStockPanel';
+import { useHasSection } from '../utils/roleSections';
 import { ProductTabs } from '../components/ProductTabs';
 import { CategoryField } from '../components/CategoryField';
 import { FeedbackBanner } from '../components/FeedbackBanner';
@@ -261,7 +261,7 @@ export function AdminProductsScreen({
   onOpenProductChange,
 }: AdminProductsScreenProps) {
   // Sucursal activa del menú: su stock se muestra junto a cada producto.
-  const isWarehouse = user?.role === 'warehouse';
+  const canEditPrices = useHasSection()('edit-prices');
   const branchScope = useAdminBranch();
   const branchId = branchScope?.branchId ?? null;
   const branchName = branchScope?.branch?.name ?? null;
@@ -621,7 +621,7 @@ export function AdminProductsScreen({
       localErrors.description = ['La descripción es demasiado larga.'];
     }
 
-    if (!isWarehouse) {
+    if (canEditPrices) {
       if (prices.unitError) localErrors.retail_usd_cents = [prices.unitError];
       for (const key of PRICE_KEYS) {
         const { error } = prices[key];
@@ -663,7 +663,7 @@ export function AdminProductsScreen({
     }
 
     const wholesaleMinUnits = Number(form.wholesaleMinUnits.trim());
-    if (!isWarehouse && (!/^\d+$/.test(form.wholesaleMinUnits.trim()) || wholesaleMinUnits < 1 || wholesaleMinUnits > 100000)) {
+    if (canEditPrices && (!/^\d+$/.test(form.wholesaleMinUnits.trim()) || wholesaleMinUnits < 1 || wholesaleMinUnits > 100000)) {
       localErrors.wholesale_min_units = ['Escribe desde cuántas unidades se cobra mayorista (1 o más).'];
     }
 
@@ -674,7 +674,7 @@ export function AdminProductsScreen({
     }
     setFieldErrors({});
 
-    if (!isWarehouse && belowCost) {
+    if (canEditPrices && belowCost) {
       const ok = window.confirm(
         `Hay un precio de venta menor que el de compra (${formatCentsToBolivianos(prices.cost.bsCents ?? 0)}). Se venderá con pérdida. ¿Guardar de todos modos?`,
       );
@@ -700,8 +700,8 @@ export function AdminProductsScreen({
       units_per_box: form.sellBox ? unitsPerBox : null,
       active: form.active,
     };
-    // Almacén no envía costo ni precios: el servidor conserva los que tenga el producto.
-    const payload: AdminProductPayload = isWarehouse
+    // Sin permiso no se envían costo ni precios: el servidor conserva los que tenga el producto.
+    const payload: AdminProductPayload = !canEditPrices
       ? catalogData
       : {
           ...catalogData,
@@ -724,8 +724,6 @@ export function AdminProductsScreen({
           onOpenProductChange?.(created.id);
           setSuccessMsg(`Producto «${created.name}» creado. Configura su stock en cada sucursal.`);
         } else {
-          // Almacén sigue en el detalle: ahí carga el stock inicial.
-          if (isWarehouse) setDetailProduct(created);
           setSuccessMsg(`Producto «${created.name}» creado.`);
         }
       } else if (formMode === 'edit' && editingId !== null) {
@@ -758,7 +756,7 @@ export function AdminProductsScreen({
   if (viewMode === 'bulk-excel') {
     return (
       <BulkProductSheet
-        quantityOnly={isWarehouse}
+        quantityOnly={!canEditPrices}
         onBackToCatalog={(createdAny) => {
           setViewMode('catalog');
           if (createdAny) {
@@ -798,9 +796,7 @@ export function AdminProductsScreen({
           <p className="mj-page-subtitle">
             {branchName
               ? `Catálogo, precios USD/Bs y stock en ${branchName}. Abre un producto para ver su stock y kárdex.`
-              : isWarehouse
-                ? 'Crea y edita productos con sus fotos y formas de venta, y carga su stock inicial.'
-                : 'Crea y edita productos, precios USD/Bs, fotos y formas de venta.'}
+              : 'Crea y edita productos, precios USD/Bs, fotos y formas de venta.'}
           </p>
         </div>
 
@@ -825,7 +821,7 @@ export function AdminProductsScreen({
         </div>
       </div>
 
-      {!isWarehouse && <ProductTabs active="admin-products" onNavigate={onNavigate} />}
+      <ProductTabs active="admin-products" onNavigate={onNavigate} />
 
       <FeedbackBanner kind="error" message={pageError} onDismiss={() => setPageError(null)} />
       <FeedbackBanner kind="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />
@@ -1167,10 +1163,7 @@ export function AdminProductsScreen({
         isAdminView={true}
         onClose={() => setDetailProduct(null)}
         onEditProduct={(id) => void openEditById(id)}
-        stockSection={isWarehouse && detailProduct ? <InitialStockPanel productId={detailProduct.id} /> : undefined}
-      >
-        {isWarehouse && detailProduct && <ProductChangeHistory product={detailProduct} />}
-      </ProductDetailModal>
+      />
 
       {formMode !== 'closed' && (
         <AdminDialog
@@ -1314,7 +1307,7 @@ export function AdminProductsScreen({
               </div>
             </div>
 
-            {isWarehouse ? (
+            {!canEditPrices ? (
               <section className="mj-form-section" aria-labelledby="prod-prices-readonly">
                 <h3 id="prod-prices-readonly" className="mj-form-section-title">
                   Costo y precios
@@ -1336,7 +1329,7 @@ export function AdminProductsScreen({
                   </dl>
                 )}
                 <span className="mj-field-hint" style={{ display: 'block', marginTop: 8 }}>
-                  El costo y los precios los asigna administración o inventario.
+                  Tu rol no puede cambiar el costo ni los precios.
                 </span>
               </section>
             ) : (
@@ -1675,8 +1668,6 @@ function ProductWorkspace({
   onDismissSuccess,
 }: ProductWorkspaceProps) {
   const [brokenPhoto, setBrokenPhoto] = useState(false);
-  // La sucursal del stock se elige aquí y no cambia la sucursal del menú. Empieza en la del menú.
-  const [stockBranchId, setStockBranchId] = useState<number | null>(branchId);
   const [branchStocks, setBranchStocks] = useState<ProductBranchStockRow[] | null>(null);
   const loadBranchStocks = useCallback(() => {
     getAdminProductStocks(product.id)
@@ -1690,33 +1681,31 @@ function ProductWorkspace({
   const photoCount = (product.image_urls ?? []).length;
   const target = useMemo<InitialInventoryTarget | null>(
     () =>
-      stockBranchId === null
+      branchId === null
         ? null
-        : { branchId: stockBranchId, productId: product.id, sku: product.sku, name: product.name, active: product.active },
-    [stockBranchId, product.id, product.sku, product.name, product.active],
+        : { branchId, productId: product.id, sku: product.sku, name: product.name, active: product.active },
+    [branchId, product.id, product.sku, product.name, product.active],
   );
-  const branchTabs =
+  // Solo informa cuánto hay en cada una: la sucursal se cambia en el menú.
+  const branchSummary =
     branchStocks && branchStocks.length > 1 ? (
-      <div className="mj-stock-branch-tabs" role="tablist" aria-label="Sucursal del stock">
+      <ul className="mj-stock-branch-tabs" aria-label="Stock por sucursal">
         {branchStocks.map((row) => {
-          const isActive = row.branch_id === stockBranchId;
+          const isActive = row.branch_id === branchId;
           return (
-            <button
+            <li
               key={row.branch_id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
+              aria-current={isActive ? 'true' : undefined}
               className={`mj-stock-branch-tab ${isActive ? 'is-active' : ''}`}
-              onClick={() => setStockBranchId(row.branch_id)}
             >
               <span className="mj-stock-branch-name">{row.branch_name}</span>
               <span className="mj-stock-branch-units">
                 {!row.configured ? 'Sin configurar' : row.mode === 'unlimited' ? 'Ilimitado' : `${row.units ?? 0} u.`}
               </span>
-            </button>
+            </li>
           );
         })}
-      </div>
+      </ul>
     ) : null;
   const facts: Array<[string, React.ReactNode]> = [
     [
@@ -1817,7 +1806,7 @@ function ProductWorkspace({
       {user && target ? (
         <InventoryScreen
           onStockChanged={loadBranchStocks}
-          embeddedHeader={branchTabs}
+          embeddedHeader={branchSummary}
           key={`${target.branchId}-${target.productId}`}
           user={user}
           workstation={workstation}

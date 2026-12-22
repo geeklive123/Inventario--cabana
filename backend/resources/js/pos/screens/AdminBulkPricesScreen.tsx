@@ -4,6 +4,7 @@ import {
   listAdminProductPriceAudits,
   saveAdminBulkProductPrices,
 } from '../api/client';
+import { useHasSection } from '../utils/roleSections';
 import { ApiError } from '../api/errors';
 import { AdminDialog } from '../components/AdminDialog';
 import { TableIcon, WarningIcon } from '../components/AdminIcons';
@@ -57,7 +58,6 @@ import {
 interface AdminBulkPricesScreenProps {
   onNavigate: (screen: AppScreen) => void;
   excelToolsSlot?: React.ReactNode;
-  canManageExchangeRates?: boolean;
 }
 
 type EditableField = 'unit' | `${PriceKey}Fixed`;
@@ -158,6 +158,7 @@ export function AdminBulkPricesScreen({
   onNavigate,
   excelToolsSlot,
 }: AdminBulkPricesScreenProps) {
+  const hasSection = useHasSection();
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [rates, setRates] = useState<ExchangeRatesMap | null>(null);
@@ -790,9 +791,11 @@ export function AdminBulkPricesScreen({
           <span className="mj-badge mj-badge-info">
             Mayorista: {rates?.wholesale.rate_decimal ?? '12.40'} Bs/USD
           </span>
-          <button type="button" className="mj-link-btn" onClick={() => onNavigate('admin-exchange-rates')}>
-            Cambiar
-          </button>
+          {hasSection('exchange-rates') && (
+            <button type="button" className="mj-link-btn" onClick={() => onNavigate('admin-exchange-rates')}>
+              Cambiar
+            </button>
+          )}
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>

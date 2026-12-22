@@ -36,7 +36,11 @@ class PosController extends Controller {
     public function logout(Request $request) {
         if ($request->user()) \App\Services\AuditLog::record('auth.logout',['type'=>'user','id'=>(int)$request->user()->id,'label'=>$request->user()->name]);
         Auth::logout(); $request->session()->invalidate(); $request->session()->regenerateToken(); return response()->noContent(); }
-    public function me(Request $request) { return response()->json(['id'=>$request->user()->id,'name'=>$request->user()->name,'email'=>$request->user()->email,'role'=>$request->user()->role,'can_manage_bank_settings'=>(bool)$request->user()->can_manage_bank_settings]); }
+    public function me(Request $request) { return response()->json(['id'=>$request->user()->id,'name'=>$request->user()->name,'email'=>$request->user()->email,'role'=>$request->user()->role,'can_manage_bank_settings'=>(bool)$request->user()->can_manage_bank_settings,
+        'sections'=>app(\App\Services\RoleSections::class)->enabled(\App\Services\RoleSections::keyOf($request->user())),
+        'role_name'=>app(\App\Services\RoleSections::class)->find(\App\Services\RoleSections::keyOf($request->user()))['name'] ?? null,
+        // Quien tiene una caja abierta puede volver a ella y cerrarla, aunque su rol ya no tenga el punto de venta.
+        'has_open_register'=>DB::table('register_sessions')->where('user_id',$request->user()->id)->whereNull('closed_at')->exists()]); }
     private function branch(Request $request, int $branch): void {
         abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
     }
@@ -45,7 +49,7 @@ class PosController extends Controller {
             ->where('branch_user.user_id',$request->user()->id)->orderBy('branches.name')->select('branches.id','branches.name')->get());
     }
     public function registers(Request $request) {
-        abort_if($request->user()->role === 'inventory',403);
+        abort_if($request->user()->role === 'warehouse',403);
         $data=$request->validate(['branch_id'=>'required|integer']);
         $this->branch($request,(int)$data['branch_id']);
         $registers=DB::table('registers')->where('branch_id',$data['branch_id'])->orderBy('name')->get();
@@ -91,7 +95,7 @@ class PosController extends Controller {
             }]];
     }
     public function quote(Request $request, PosService $pos) {
-        abort_if($request->user()->role === 'inventory',403);
+        abort_if($request->user()->role === 'warehouse',403);
         $data=$request->validate(['branch_id'=>'required|integer']+self::itemRules());
         $this->branch($request,(int)$data['branch_id']);
         return response()->json($pos->quote((int)$data['branch_id'],$data['items']));
@@ -99,6 +103,9 @@ class PosController extends Controller {
     public function open(Request $request, PosService $pos, PosIdempotency $idempotency) {
         $data=$request->validate(['register_id'=>'required|integer','opening_cents'=>['required',$this->exactMoney(),self::countedMoney()]]);
         $payload=['register_id'=>(int)$data['register_id'],'opening_cents'=>$data['opening_cents']];
+        // Solo se impide abrir: una caja ya abierta se puede seguir usando y cerrar.
+        abort_if($request->user()->role === 'admin' && !app(\App\Services\RoleSections::class)->userAllows($request->user(),'pos'),403,
+            'Tu rol no tiene activado el punto de venta. Se activa en «Usuarios y roles».');
         return $idempotency->execute($request,'open',$payload,201,fn()=>['session_id'=>$pos->open($request->user()->id,$payload['register_id'],$payload['opening_cents'])]);
     }
     public function sell(Request $request, PosService $pos, PosIdempotency $idempotency) {
