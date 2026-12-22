@@ -840,15 +840,16 @@ button.cb-step-inner:focus-visible {
   font-size: 12.5px;
 }
 
-/* Carrito: precios y etiquetas sin cortes a mitad de palabra */
+/* Carrito: subtotal y badges sin cortes; la columna Producto (1ra) sí envuelve nombres largos en 1366x768 */
 .mj-cart-table .mj-badge,
-.mj-cart-table td:nth-child(4) > div > span:first-child,
-.mj-cart-table td:nth-child(5) {
+.mj-cart-table td:nth-child(3) > div > span:first-child,
+.mj-cart-table td:nth-child(4) {
   white-space: nowrap;
 }
 
 .mj-cart-table td:first-child {
-  white-space: nowrap;
+  white-space: normal;
+  min-width: 190px;
 }
 
 /* Etiqueta del total en frase normal, sin mayúsculas espaciadas */
@@ -936,7 +937,11 @@ button.cb-step-inner:focus-visible {
 }
 
 .mj-pay-methods-grid.is-three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.mj-pay-methods-grid.is-three > :nth-child(3) {
+  grid-column: 1 / -1;
 }
 
 @media (max-width: 480px) {
