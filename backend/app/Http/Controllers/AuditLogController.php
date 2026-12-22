@@ -86,6 +86,14 @@ class AuditLogController extends Controller {
         abort_unless(DB::table('products')->where('id', $product)->exists(), 404);
         $params=$request->validate(['page'=>'sometimes|integer|min:1|max:10000', 'per_page'=>'sometimes|integer|min:1|max:100']);
         $query=$this->visible($request)->where('audit_logs.subject_type', 'product')->where('audit_logs.subject_id', $product);
-        return $this->page($request, $query, $params);
+        $page=$this->page($request, $query, $params);
+        // Almacén ve quién cambió qué y cuándo, no desde qué dirección IP.
+        if ($request->user()->role === 'warehouse') {
+            $data=$page->getData(true);
+            foreach ($data['data'] as &$row) $row['ip']=null;
+            unset($row);
+            return response()->json($data);
+        }
+        return $page;
     }
 }

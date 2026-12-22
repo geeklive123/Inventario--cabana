@@ -11,6 +11,7 @@ import { FeedbackBanner } from './FeedbackBanner';
 import { AlertIcon, CheckCircleIcon, ImageIcon, PlusIcon } from './Icons';
 import type { AdminProductPayload, Branch, ConfigureStockPayload } from '../types/api';
 import { parseMoneyInput } from '../utils/money';
+import { stockQuantityError } from '../utils/stockQuantity';
 import { confirmDiscard, useDialog } from '../hooks/useDialog';
 import { setNavigationGuard } from '../utils/navigationGuard';
 
@@ -116,8 +117,8 @@ function isHeaderRow(cells: string[]): boolean {
 
 interface BulkProductSheetProps {
   onBackToCatalog: (createdAny: boolean) => void;
-  /** Rol sin permiso de stock: los productos se crean solo en el catálogo. */
-  catalogOnly?: boolean;
+  /** Rol almacén: sin costo ni precios, y el stock inicial siempre como cantidad. */
+  quantityOnly?: boolean;
 }
 
 type RowSaveState = 'draft' | 'product_created_stock_pending' | 'saved';
@@ -175,7 +176,7 @@ const DEFAULT_CATEGORIES = [
 ];
 
 let nextRowSeq = 1;
-function makeEmptyRow(defaultUnlimited: boolean): BulkProductRow {
+function makeEmptyRow(defaultUnlimited: boolean, defaultQty = '0'): BulkProductRow {
   const id = `bulk-row-${nextRowSeq++}`;
   return {
     rowId: id,
@@ -191,7 +192,7 @@ function makeEmptyRow(defaultUnlimited: boolean): BulkProductRow {
     sellBox: false,
     unitsPerBox: '',
     stockMode: defaultUnlimited ? 'unlimited' : 'controlled',
-    stockQty: defaultUnlimited ? '' : '0',
+    stockQty: defaultUnlimited ? '' : defaultQty,
     imageUrl: null,
     uploadingPhoto: false,
     photoError: null,
@@ -235,12 +236,12 @@ function parseTsvClipboard(rawText: string): string[][] {
   return lines.map((line) => line.split('\t'));
 }
 
-export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkProductSheetProps) {
-  const [defaultUnlimited, setDefaultUnlimited] = useState(true);
+export function BulkProductSheet({ onBackToCatalog, quantityOnly = false }: BulkProductSheetProps) {
+  const [defaultUnlimited, setDefaultUnlimited] = useState(!quantityOnly);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [batchSizeChoice, setBatchSizeChoice] = useState<10 | 20 | 50>(10);
   const [rows, setRows] = useState<BulkProductRow[]>(() =>
-    Array.from({ length: 10 }, () => makeEmptyRow(true)),
+    Array.from({ length: 10 }, () => makeEmptyRow(!quantityOnly, '')),
   );
 
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -270,7 +271,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
     let cancelled = false;
     async function loadInitialContext() {
       try {
-        const assignedBranches = catalogOnly ? [] : await listAssignedBranches();
+        const assignedBranches = await listAssignedBranches();
         if (!cancelled) {
           setBranches(assignedBranches);
           if (assignedBranches.length > 0) {
@@ -310,7 +311,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
     return () => {
       cancelled = true;
     };
-  }, [catalogOnly]);
+  }, []);
 
   // Mapa de primera aparición de cada SKU normalizado dentro de la tabla para marcar duplicados
   const firstRowNumberBySku = useMemo(() => {
@@ -397,7 +398,9 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
       let retailError: string | null = null;
       const retailParsed = parseMoneyInput(row.retailBs);
       const retailCents = retailParsed.cents;
-      if (retailParsed.error) {
+      if (quantityOnly) {
+        // Los precios los asigna otra persona.
+      } else if (retailParsed.error) {
         retailError = retailParsed.error;
       } else if (retailCents === null) {
         retailError = 'Escribe el precio al público';
@@ -408,7 +411,9 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
       let wholesaleError: string | null = null;
       const wholesaleParsed = parseMoneyInput(row.wholesaleBs);
       const wholesaleCents = wholesaleParsed.cents;
-      if (wholesaleParsed.error) {
+      if (quantityOnly) {
+        // Ídem.
+      } else if (wholesaleParsed.error) {
         wholesaleError = wholesaleParsed.error;
       } else if (wholesaleCents === null) {
         wholesaleError = 'Escribe el precio mayorista';
@@ -447,19 +452,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
 
       let stockError: string | null = null;
       if (selectedBranchId !== null && row.stockMode === 'controlled') {
-        const trimmedStock = row.stockQty.trim();
-        if (trimmedStock === '') {
-          stockError = 'Escribe la cantidad (0 o más)';
-        } else if (!/^\d+$/.test(trimmedStock)) {
-          stockError = trimmedStock.startsWith('-')
-            ? 'La cantidad no puede ser negativa'
-            : 'Usa solo números enteros, por ejemplo 24';
-        } else {
-          const qty = Number.parseInt(trimmedStock, 10);
-          if (!Number.isSafeInteger(qty) || qty < 0 || qty > 4294967295) {
-            stockError = 'Cantidad fuera de rango';
-          }
-        }
+        stockError = stockQuantityError(row.stockQty);
       }
 
       const isValid =
@@ -489,7 +482,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
     });
 
     return result;
-  }, [existingSkuSet, firstRowNumberBySku, rows, selectedBranchId]);
+  }, [existingSkuSet, firstRowNumberBySku, quantityOnly, rows, selectedBranchId]);
 
   const counts = useMemo(() => {
     let ready = 0;
@@ -534,7 +527,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
     setRows((prev) => {
       if (prev.length < targetSize) {
         const extra = Array.from({ length: targetSize - prev.length }, () =>
-          makeEmptyRow(defaultUnlimited),
+          makeEmptyRow(defaultUnlimited, quantityOnly ? '' : '0'),
         );
         return [...prev, ...extra];
       }
@@ -555,7 +548,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
   function handleAddMoreRows(count = 10) {
     setRows((prev) => [
       ...prev,
-      ...Array.from({ length: count }, () => makeEmptyRow(defaultUnlimited)),
+      ...Array.from({ length: count }, () => makeEmptyRow(defaultUnlimited, quantityOnly ? '' : '0')),
     ]);
   }
 
@@ -679,6 +672,10 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
 
       // Si copiaron también la fila de títulos, se omite para no crear un producto "SKU / Nombre".
       if (isHeaderRow(grid[0])) {
+        if (quantityOnly && grid[0].some((cell) => /costo|p[uú]blico|mayorista|precio/i.test(cell))) {
+          setBannerError('Lo que pegaste trae columnas de costo o precio. Quítalas y vuelve a pegar.');
+          return;
+        }
         grid = grid.slice(1);
         setBannerInfo('Se omitió la fila de títulos que venía en lo pegado.');
         if (grid.length === 0) return;
@@ -689,25 +686,37 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
       // Detectar si pegaron la hoja extendida de 7+ columnas (SKU, Cód.Fáb, Nombre, Categoría, Costo, Público, Mayorista)
       const maxCols = Math.max(...grid.map((r) => r.length));
       const autoEnableAdvanced =
-        (!startColKey || startColKey === 'sku') && !showAdvanced && maxCols >= 7;
+        !quantityOnly && (!startColKey || startColKey === 'sku') && !showAdvanced && maxCols >= 7;
 
       if (autoEnableAdvanced) {
         setShowAdvanced(true);
       }
 
       const effectiveAdvanced = showAdvanced || autoEnableAdvanced;
-      const orderedCols = effectiveAdvanced
-        ? ['sku', 'factoryCode', 'name', 'category', 'costBs', 'retailBs', 'wholesaleBs', 'stock']
-        : ['sku', 'name', 'category', 'retailBs', 'wholesaleBs', 'stock'];
+      const orderedCols = (
+        effectiveAdvanced
+          ? ['sku', 'factoryCode', 'name', 'category', 'costBs', 'retailBs', 'wholesaleBs', 'stock']
+          : ['sku', 'name', 'category', 'retailBs', 'wholesaleBs', 'stock']
+      ).filter((col) => !quantityOnly || !col.endsWith('Bs'));
 
       const startColIdx =
         startColKey && orderedCols.includes(startColKey) ? orderedCols.indexOf(startColKey) : 0;
+
+      // Una planilla con precios correría las columnas y un precio entraría como cantidad.
+      const usedCols = Math.max(...grid.map((r) => r.reduce((last, cell, i) => (cell.trim() ? i + 1 : last), 0)));
+      if (quantityOnly && startColIdx + usedCols > orderedCols.length) {
+        setBannerError(
+          'Lo que pegaste tiene más columnas que la tabla. Quita el costo y los precios, y copia las columnas en el mismo orden.',
+        );
+        return;
+      }
+      if (quantityOnly) setBannerError(null);
 
       setRows((prev) => {
         const neededLength = startRowIndex + grid.length;
         const next = [...prev];
         while (next.length < neededLength) {
-          next.push(makeEmptyRow(defaultUnlimited));
+          next.push(makeEmptyRow(defaultUnlimited, quantityOnly ? '' : '0'));
         }
 
         grid.forEach((cells, rOffset) => {
@@ -738,7 +747,9 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
             } else if (colName === 'wholesaleBs') {
               patched.wholesaleBs = sanitizeMoneyCell(rawCell);
             } else if (colName === 'stock') {
-              if (!trimmed || /^(ilimitado|infinito|∞|-)$/i.test(trimmed)) {
+              if (quantityOnly) {
+                patched.stockQty = trimmed;
+              } else if (!trimmed || /^(ilimitado|infinito|∞|-)$/i.test(trimmed)) {
                 patched.stockMode = 'unlimited';
               } else {
                 // Cualquier otro valor ("24", "-5", "abc", "5 u") queda como cantidad para que la
@@ -755,7 +766,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
         return next;
       });
     },
-    [defaultUnlimited, showAdvanced],
+    [defaultUnlimited, quantityOnly, showAdvanced],
   );
 
   function handleCellPaste(
@@ -820,7 +831,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
     if (event.key === 'Enter' || event.key === 'ArrowDown') {
       event.preventDefault();
       if (rowIndex + 1 >= rows.length) {
-        setRows((prev) => [...prev, makeEmptyRow(defaultUnlimited)]);
+        setRows((prev) => [...prev, makeEmptyRow(defaultUnlimited, quantityOnly ? '' : '0')]);
       }
       focusCell(rowIndex + 1, colKey);
     } else if (event.key === 'ArrowUp' && rowIndex > 0) {
@@ -858,7 +869,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
         if (productId === null) {
           const retailCents = parseMoneyInput(row.retailBs).cents;
           const wholesaleCents = parseMoneyInput(row.wholesaleBs).cents;
-          if (retailCents === null || wholesaleCents === null) continue;
+          if (!quantityOnly && (retailCents === null || wholesaleCents === null)) continue;
 
           const costCents = row.costBs.trim() !== '' ? parseMoneyInput(row.costBs).cents : null;
           const unitsPerBox =
@@ -873,9 +884,9 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
             description: null,
             category: row.category.trim() ? row.category.trim() : null,
             brand: null,
-            cost_cents: costCents,
-            retail_cents: retailCents,
-            wholesale_cents: wholesaleCents,
+            ...(quantityOnly
+              ? {}
+              : { cost_cents: costCents, retail_cents: retailCents, wholesale_cents: wholesaleCents }),
             image_urls: row.imageUrl ? [row.imageUrl] : [],
             sell_unit: row.sellUnit,
             sell_dozen: row.sellDozen,
@@ -1005,7 +1016,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
     setRows((prev) => {
       const remaining = prev.filter((r) => r.saveState !== 'saved');
       while (remaining.length < batchSizeChoice) {
-        remaining.push(makeEmptyRow(defaultUnlimited));
+        remaining.push(makeEmptyRow(defaultUnlimited, quantityOnly ? '' : '0'));
       }
       return remaining;
     });
@@ -1111,29 +1122,27 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
       {/* BARRA SENCILLA DE OPCIONES GENERALES (OPCIÓN 2 APROBADA) */}
       <div className="mj-bulk-config-bar">
         <div className="mj-bulk-config-left">
-          {!catalogOnly && (
-            <div className="mj-bulk-config-item">
-              <label className="mj-bulk-config-label" htmlFor="bulk-branch-select">
-                Sucursal
-              </label>
-              <select
-                id="bulk-branch-select"
-                className="mj-bulk-select"
-                value={selectedBranchId === null ? 'none' : String(selectedBranchId)}
-                onChange={(e) =>
-                  setSelectedBranchId(e.target.value === 'none' ? null : Number(e.target.value))
-                }
-                disabled={savingBatch}
-              >
-                {branches.map((b) => (
-                  <option key={b.id} value={String(b.id)}>
-                    {b.name}
-                  </option>
-                ))}
-                <option value="none">Solo catálogo, sin stock</option>
-              </select>
-            </div>
-          )}
+          <div className="mj-bulk-config-item">
+            <label className="mj-bulk-config-label" htmlFor="bulk-branch-select">
+              Sucursal
+            </label>
+            <select
+              id="bulk-branch-select"
+              className="mj-bulk-select"
+              value={selectedBranchId === null ? 'none' : String(selectedBranchId)}
+              onChange={(e) =>
+                setSelectedBranchId(e.target.value === 'none' ? null : Number(e.target.value))
+              }
+              disabled={savingBatch}
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={String(b.id)}>
+                  {b.name}
+                </option>
+              ))}
+              <option value="none">Solo catálogo, sin stock</option>
+            </select>
+          </div>
 
           <div className="mj-bulk-config-item">
             <span className="mj-bulk-config-label">Filas</span>
@@ -1153,7 +1162,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
             </div>
           </div>
 
-          {selectedBranchId !== null && (
+          {selectedBranchId !== null && !quantityOnly && (
             <button
               type="button"
               role="switch"
@@ -1180,7 +1189,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
             <span className={`mj-bulk-switch-track ${showAdvanced ? 'is-on-blue' : ''}`}>
               <span className="mj-bulk-switch-thumb" />
             </span>
-            <span>Mostrar costo y código de fábrica</span>
+            <span>{quantityOnly ? 'Mostrar código de fábrica' : 'Mostrar costo y código de fábrica'}</span>
           </button>
         </div>
 
@@ -1236,9 +1245,13 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
                 <col style={{ width: '86px' }} />
                 <col style={{ width: '216px' }} />
                 <col style={{ width: '94px' }} />
-                <col style={{ width: '72px' }} />
-                <col style={{ width: '78px' }} />
-                <col style={{ width: '78px' }} />
+                {!quantityOnly && (
+                  <>
+                    <col style={{ width: '72px' }} />
+                    <col style={{ width: '78px' }} />
+                    <col style={{ width: '78px' }} />
+                  </>
+                )}
                 <col style={{ width: '198px' }} />
                 <col style={{ width: '150px' }} />
               </colgroup>
@@ -1249,8 +1262,12 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
                 <col style={{ width: '132px' }} />
                 <col style={{ width: '234px' }} />
                 <col style={{ width: '104px' }} />
-                <col style={{ width: '84px' }} />
-                <col style={{ width: '84px' }} />
+                {!quantityOnly && (
+                  <>
+                    <col style={{ width: '84px' }} />
+                    <col style={{ width: '84px' }} />
+                  </>
+                )}
                 <col style={{ width: '200px' }} />
                 <col style={{ width: '152px' }} />
               </colgroup>
@@ -1264,9 +1281,9 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
                 {showAdvanced && <th>Código de fábrica</th>}
                 <th>Nombre del juguete *</th>
                 <th>Categoría</th>
-                {showAdvanced && <th className="is-num">Costo Bs.</th>}
-                <th className="is-num">Precio público *</th>
-                <th className="is-num">Precio mayorista *</th>
+                {showAdvanced && !quantityOnly && <th className="is-num">Costo Bs.</th>}
+                {!quantityOnly && <th className="is-num">Precio público *</th>}
+                {!quantityOnly && <th className="is-num">Precio mayorista *</th>}
                 <th>Se vende por</th>
                 <th>Stock inicial</th>
               </tr>
@@ -1469,7 +1486,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
                     </td>
 
                     {/* COSTO BS. (OPCIONAL) */}
-                    {showAdvanced && (
+                    {showAdvanced && !quantityOnly && (
                       <td>
                         <input
                           type="text"
@@ -1492,55 +1509,59 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
                     )}
 
                     {/* PRECIO PÚBLICO * */}
-                    <td>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        data-bulk-row={rowIndex}
-                        data-bulk-col="retailBs"
-                        aria-label={`Precio público fila ${rowIndex + 1}`}
-                        className={`mj-bulk-input is-money ${v?.retailError ? 'has-error' : ''}`}
-                        placeholder="0.00"
-                        value={row.retailBs}
-                        onChange={(e) =>
-                          updateRow(row.rowId, (prev) => ({ ...prev, retailBs: e.target.value }))
-                        }
-                        onPaste={(e) => handleCellPaste(e, rowIndex, 'retailBs')}
-                        onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'retailBs')}
-                        disabled={isProductLocked}
-                      />
-                      {v?.retailError && <div className="mj-bulk-human-err">{v.retailError}</div>}
-                    </td>
+                    {!quantityOnly && (
+                      <td>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          data-bulk-row={rowIndex}
+                          data-bulk-col="retailBs"
+                          aria-label={`Precio público fila ${rowIndex + 1}`}
+                          className={`mj-bulk-input is-money ${v?.retailError ? 'has-error' : ''}`}
+                          placeholder="0.00"
+                          value={row.retailBs}
+                          onChange={(e) =>
+                            updateRow(row.rowId, (prev) => ({ ...prev, retailBs: e.target.value }))
+                          }
+                          onPaste={(e) => handleCellPaste(e, rowIndex, 'retailBs')}
+                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'retailBs')}
+                          disabled={isProductLocked}
+                        />
+                        {v?.retailError && <div className="mj-bulk-human-err">{v.retailError}</div>}
+                      </td>
+                    )}
 
                     {/* PRECIO MAYORISTA * */}
-                    <td>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        data-bulk-row={rowIndex}
-                        data-bulk-col="wholesaleBs"
-                        aria-label={`Precio mayorista fila ${rowIndex + 1}`}
-                        className={`mj-bulk-input is-money ${
-                          v?.wholesaleError ? 'has-error' : v?.wholesaleWarning ? 'has-warn' : ''
-                        }`}
-                        placeholder="0.00"
-                        value={row.wholesaleBs}
-                        onChange={(e) =>
-                          updateRow(row.rowId, (prev) => ({
-                            ...prev,
-                            wholesaleBs: e.target.value,
-                          }))
-                        }
-                        onPaste={(e) => handleCellPaste(e, rowIndex, 'wholesaleBs')}
-                        onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'wholesaleBs')}
-                        disabled={isProductLocked}
-                      />
-                      {v?.wholesaleError ? (
-                        <div className="mj-bulk-human-err">{v.wholesaleError}</div>
-                      ) : v?.wholesaleWarning ? (
-                        <div className="mj-bulk-human-warn">{v.wholesaleWarning}</div>
-                      ) : null}
-                    </td>
+                    {!quantityOnly && (
+                      <td>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          data-bulk-row={rowIndex}
+                          data-bulk-col="wholesaleBs"
+                          aria-label={`Precio mayorista fila ${rowIndex + 1}`}
+                          className={`mj-bulk-input is-money ${
+                            v?.wholesaleError ? 'has-error' : v?.wholesaleWarning ? 'has-warn' : ''
+                          }`}
+                          placeholder="0.00"
+                          value={row.wholesaleBs}
+                          onChange={(e) =>
+                            updateRow(row.rowId, (prev) => ({
+                              ...prev,
+                              wholesaleBs: e.target.value,
+                            }))
+                          }
+                          onPaste={(e) => handleCellPaste(e, rowIndex, 'wholesaleBs')}
+                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'wholesaleBs')}
+                          disabled={isProductLocked}
+                        />
+                        {v?.wholesaleError ? (
+                          <div className="mj-bulk-human-err">{v.wholesaleError}</div>
+                        ) : v?.wholesaleWarning ? (
+                          <div className="mj-bulk-human-warn">{v.wholesaleWarning}</div>
+                        ) : null}
+                      </td>
+                    )}
 
                     {/* SE VENDE POR (PALABRAS CLARAS + UNID. POR CAJA SOLO SI MARCA CAJA) */}
                     <td>
@@ -1651,7 +1672,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
                             data-bulk-row={rowIndex}
                             data-bulk-col="stock"
                             aria-label={`Cantidad de stock fila ${rowIndex + 1}`}
-                            placeholder="0"
+                            placeholder={quantityOnly ? 'Cantidad' : '0'}
                             value={row.stockQty}
                             onChange={(e) =>
                               updateRow(row.rowId, (prev) => ({
@@ -1663,21 +1684,23 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
                             onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'stock')}
                             disabled={isSaved || savingBatch}
                           />
-                          <button
-                            type="button"
-                            className="mj-bulk-stock-back-unlim"
-                            aria-label={`Volver a stock ilimitado en fila ${rowIndex + 1}`}
-                            title="Volver a stock ilimitado"
-                            disabled={isSaved || savingBatch}
-                            onClick={() =>
-                              updateRow(row.rowId, (prev) => ({
-                                ...prev,
-                                stockMode: 'unlimited',
-                              }))
-                            }
-                          >
-                            <InfinityIcon size={14} />
-                          </button>
+                          {!quantityOnly && (
+                            <button
+                              type="button"
+                              className="mj-bulk-stock-back-unlim"
+                              aria-label={`Volver a stock ilimitado en fila ${rowIndex + 1}`}
+                              title="Volver a stock ilimitado"
+                              disabled={isSaved || savingBatch}
+                              onClick={() =>
+                                updateRow(row.rowId, (prev) => ({
+                                  ...prev,
+                                  stockMode: 'unlimited',
+                                }))
+                              }
+                            >
+                              <InfinityIcon size={14} />
+                            </button>
+                          )}
                         </div>
                       )}
                       {v?.stockError && <div className="mj-bulk-human-err">{v.stockError}</div>}
@@ -1699,7 +1722,10 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
               <span className="mj-bulk-step-num">2</span> Avanza con Enter o Tab, o pega con Ctrl+V
             </span>
             <span className="mj-bulk-step">
-              <span className="mj-bulk-step-num">3</span> Toca «Ilimitado» para escribir una cantidad
+              <span className="mj-bulk-step-num">3</span>{' '}
+              {quantityOnly
+                ? 'Revisa la cantidad: el stock inicial se carga una sola vez'
+                : 'Toca «Ilimitado» para escribir una cantidad'}
             </span>
           </div>
           <button
@@ -1717,6 +1743,7 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
       {pasteModalOpen && (
         <BulkPasteModal
           showAdvanced={showAdvanced}
+          quantityOnly={quantityOnly}
           value={pasteTextarea}
           onChange={setPasteTextarea}
           onCancel={closePasteModal}
@@ -1729,13 +1756,14 @@ export function BulkProductSheet({ onBackToCatalog, catalogOnly = false }: BulkP
 
 interface BulkPasteModalProps {
   showAdvanced: boolean;
+  quantityOnly: boolean;
   value: string;
   onChange: (value: string) => void;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-function BulkPasteModal({ showAdvanced, value, onChange, onCancel, onConfirm }: BulkPasteModalProps) {
+function BulkPasteModal({ showAdvanced, quantityOnly, value, onChange, onCancel, onConfirm }: BulkPasteModalProps) {
   const dialogRef = useDialog<HTMLDivElement>({
     onClose: onCancel,
     dirty: value.trim() !== '',
@@ -1765,9 +1793,18 @@ function BulkPasteModal({ showAdvanced, value, onChange, onCancel, onConfirm }: 
         <div className="mj-bulk-paste-guide">
           <strong>Orden de columnas</strong>
           <div style={{ marginTop: 4 }}>
-            {showAdvanced
-              ? 'Código · Código de fábrica · Nombre · Categoría · Costo · Precio público · Precio mayorista · Stock'
-              : 'Código · Nombre · Categoría · Precio público · Precio mayorista · Stock'}
+            {[
+              'Código',
+              showAdvanced && 'Código de fábrica',
+              'Nombre',
+              'Categoría',
+              showAdvanced && !quantityOnly && 'Costo',
+              !quantityOnly && 'Precio público',
+              !quantityOnly && 'Precio mayorista',
+              'Stock',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </div>
           <div className="mj-field-hint" style={{ marginTop: 4 }}>
             Si copias también la fila de títulos, se omite sola.
@@ -1779,7 +1816,9 @@ function BulkPasteModal({ showAdvanced, value, onChange, onCancel, onConfirm }: 
           rows={7}
           aria-label="Filas copiadas desde Excel"
           placeholder={
-            'Ejemplo:\n589-210A\tSet de bloques Dinosaurio\tBloques\t55,00\t48,00\n00489120\tAuto a control remoto 4x4\tVehículos\t110,00\t95,00\t24'
+quantityOnly
+              ? 'Ejemplo:\n589-210A\tSet de bloques Dinosaurio\tBloques\t24\n00489120\tAuto a control remoto 4x4\tVehículos\t12'
+              : 'Ejemplo:\n589-210A\tSet de bloques Dinosaurio\tBloques\t55,00\t48,00\n00489120\tAuto a control remoto 4x4\tVehículos\t110,00\t95,00\t24'
           }
           value={value}
           onChange={(e) => onChange(e.target.value)}

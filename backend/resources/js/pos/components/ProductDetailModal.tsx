@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useDialog } from '../hooks/useDialog';
 import type { AdminProduct, BranchCatalogProduct } from '../types/api';
 import { resolveImageUrl } from '../utils/imageUrl';
@@ -14,6 +14,10 @@ interface ProductDetailModalProps {
   isAdminView?: boolean;
   onClose: () => void;
   onEditProduct?: (productId: number) => void;
+  /** Stock del producto, debajo de los precios. */
+  stockSection?: ReactNode;
+  /** Contenido adicional al final de la ficha. */
+  children?: ReactNode;
 }
 
 function hasAvailability(
@@ -37,6 +41,8 @@ function ProductDetailDialog({
   isAdminView = false,
   onClose,
   onEditProduct,
+  stockSection,
+  children,
 }: ProductDetailModalProps & { product: BranchCatalogProduct | AdminProduct }) {
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
@@ -192,6 +198,8 @@ function ProductDetailDialog({
           )}
         </div>
 
+        {stockSection}
+
         {/* PRESENTACIONES */}
         <div className="mj-detail-box" style={{ marginBottom: 14 }}>
           <div className="mj-detail-box-label" style={{ marginBottom: 6 }}>
@@ -294,6 +302,8 @@ function ProductDetailDialog({
             </div>
           )}
         </div>
+
+        {children}
 
         <div className="mj-modal-footer is-sticky">
           {onEditProduct && (
