@@ -2361,4 +2361,9 @@ button.mj-branch-switcher.is-light:focus-visible {
   .mj-qr-modal .mj-qr-footer > .mj-btn-secondary { order: 2; }
   .mj-qr-modal .mj-qr-footer > .mj-btn-ghost { order: 3; }
 }
+/* Pantallas angostas: la referencia baja de línea y los botones largos no exceden el modal. */
+@media (max-width: 374px) {
+  .mj-qr-modal .mj-modal-header { flex-wrap: wrap; gap: 8px; }
+  .mj-qr-modal .mj-btn { max-width: 100%; height: auto; white-space: normal; }
+}
 
