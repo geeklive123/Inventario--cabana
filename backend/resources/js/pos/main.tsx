@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
+import './utils/install';
 import '@fontsource-variable/figtree';
 import './styles/app.css';
 import './styles/brand-shell.css';

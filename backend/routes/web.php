@@ -129,6 +129,10 @@ Route::middleware(['auth', EnsureActiveUser::class, RestrictWarehouseAccess::cla
         Route::post('/qr-incidents/{id}/retry', [QrIncidentController::class, 'retry'])->middleware('throttle:10,1,qr-reintentar|')->middleware(RequireSection::class.':qr-review');
         Route::post('/qr-incidents/{id}/dismiss', [QrIncidentController::class, 'dismiss'])->middleware('throttle:20,1,qr-cerrar|')->middleware(RequireSection::class.':qr-review');
         Route::get('/branches/{branch}/attention', [\App\Http\Controllers\BranchOverviewController::class, 'attention'])->middleware(RequireSection::class.':dashboard');
+        Route::get('/push', [\App\Http\Controllers\PushSubscriptionController::class, 'show']);
+        Route::post('/push', [\App\Http\Controllers\PushSubscriptionController::class, 'store'])->middleware('throttle:30,1,avisos|');
+        Route::post('/push/remove', [\App\Http\Controllers\PushSubscriptionController::class, 'destroy']);
+        Route::post('/push/test', [\App\Http\Controllers\PushSubscriptionController::class, 'test'])->middleware('throttle:5,1,avisos-prueba|');
         Route::get('/role-sections', [\App\Http\Controllers\RoleSectionController::class, 'index'])->middleware(RequireSection::class.':users');
         Route::put('/role-sections', [\App\Http\Controllers\RoleSectionController::class, 'update'])->middleware(RequireSection::class.':users');
         Route::post('/role-sections/reset', [\App\Http\Controllers\RoleSectionController::class, 'reset'])->middleware(RequireSection::class.':users');

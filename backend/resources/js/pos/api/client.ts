@@ -85,6 +85,7 @@ import type {
   UploadProductImageResponse,
 } from '../types/api';
 import { ApiError, buildApiError, type LaravelErrorPayload } from './errors';
+import { reportNetworkFailure } from '../utils/serverStatus';
 
 /**
  * El token CSRF se mantiene únicamente en memoria de ejecución.
@@ -122,6 +123,7 @@ export async function fetchCsrfToken(forceRefresh = false): Promise<string> {
       },
     });
   } catch {
+    reportNetworkFailure();
     throw new ApiError(
       0,
       'No se pudo conectar con el servidor de Importadora Cabana (/api). Verifica que el servidor Laravel esté en ejecución.',
@@ -193,6 +195,7 @@ export async function apiRequestWithMeta<T>(
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
   } catch {
+    reportNetworkFailure();
     throw new ApiError(
       0,
       'La conexión se interrumpió antes de recibir respuesta del servidor (/api). No envíes una operación nueva sin verificar o reintentar de forma segura.',
@@ -657,6 +660,7 @@ export async function uploadAdminProductImage(
       body: formData,
     });
   } catch {
+    reportNetworkFailure();
     throw new ApiError(
       0,
       'No se pudo subir la imagen por un problema de conexión con el servidor.',

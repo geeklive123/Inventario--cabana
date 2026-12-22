@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="app-version" content="{{ \Illuminate\Support\Facades\Vite::manifestHash() }}">
     <title>Inventario · Importadora Cabana</title>
     <meta name="robots" content="noindex, nofollow">
     <link rel="icon" href="/favicon.ico?v=2" sizes="48x48">

@@ -207,6 +207,7 @@ class AdminController extends Controller {
     }
     /** Cierra las sesiones web guardadas de un usuario (salvo la actual) tras cambiar su contraseña. */
     private function dropSessions(int $user, ?string $keep=null): void {
+        \App\Services\PushAlerts::forgetUser($user);
         if (config('session.driver') !== 'database') return;
         $table=(string)config('session.table','sessions');
         if (!\Illuminate\Support\Facades\Schema::hasTable($table)) return;

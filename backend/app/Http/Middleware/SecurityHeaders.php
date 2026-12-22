@@ -13,7 +13,8 @@ class SecurityHeaders {
         $headers->set('X-Frame-Options','DENY');
         $headers->set('X-Content-Type-Options','nosniff');
         $headers->set('Referrer-Policy','same-origin');
-        $headers->set('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');
+        // La cámara lee códigos de barras; el navegador igual pide permiso a cada persona.
+        $headers->set('Permissions-Policy','camera=(self), microphone=(), geolocation=(), payment=()');
         $headers->set('Cross-Origin-Opener-Policy','same-origin');
         // Con el servidor de Vite (archivo public/hot) los scripts vienen de otro origen: ahí no se aplica CSP.
         // Se habilita https: en img-src para preservar las fotografías por URL externa del catálogo importado.

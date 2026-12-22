@@ -8,8 +8,14 @@ import { sectionForScreen, sectionsOf } from '../utils/roleSections';
 import { useAdminBranch } from '../hooks/adminBranch';
 import { BranchSwitcher } from './BranchSwitcher';
 import { SlidingMarker } from './SlidingMarker';
+import { AppNotices } from './AppNotices';
+import { InstallHelpDialog, PushDialog } from './DeviceDialogs';
+import { promptInstall, useInstallMode } from '../utils/install';
+import { useAlertOpener } from '../hooks/useAlertOpener';
 import {
   AlertIcon,
+  BellIcon,
+  InstallAppIcon,
   BranchIcon,
   CartIcon,
   CashIcon,
@@ -35,6 +41,8 @@ interface AppShellProps {
   activeScreen: AppScreen;
   onNavigate: (screen: AppScreen) => void;
   onLogout: () => Promise<void>;
+  /** Se tocó un aviso del celular: abre lo que anuncia. */
+  onOpenAlert?: (path: string, branchId: number | null) => void;
   workstation: SelectedWorkstation | null;
   hasUncertainPosSale?: boolean;
   qrCheckoutEnabled?: boolean;
@@ -142,6 +150,7 @@ export function AppShell({
   activeScreen,
   onNavigate,
   onLogout,
+  onOpenAlert,
   workstation,
   hasUncertainPosSale = false,
   showPos = false,
@@ -155,6 +164,9 @@ export function AppShell({
   const [loggingOut, setLoggingOut] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const branchScope = useAdminBranch();
+  const installMode = useInstallMode();
+  const [deviceDialog, setDeviceDialog] = useState<'install' | 'push' | null>(null);
+  useAlertOpener(branchScope, onOpenAlert);
 
   const isNarrow = useMediaQuery('(max-width: 960px)');
   // En pantallas angostas el menú lateral no se muestra: navegan la barra inferior y la hoja "Más".
@@ -281,6 +293,20 @@ export function AppShell({
   function hideRailTip() {
     setRailTip(null);
   }
+
+  // Lo propio de este equipo: instalar la app y, para administración, recibir avisos.
+  const deviceActions = [
+    ...(installMode
+      ? [
+          {
+            label: 'Instalar app',
+            icon: <InstallAppIcon size={18} />,
+            run: () => (installMode === 'ios' ? setDeviceDialog('install') : void promptInstall()),
+          },
+        ]
+      : []),
+    ...(isAdmin ? [{ label: 'Avisos', icon: <BellIcon size={18} />, run: () => setDeviceDialog('push') }] : []),
+  ];
 
   async function handleLogoutClick() {
     setLoggingOut(true);
@@ -438,6 +464,18 @@ export function AppShell({
         </nav>
 
         <div className="mj-sidebar-footer">
+          {deviceActions.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              className="mj-sidebar-toggle is-device"
+              onClick={action.run}
+              data-tip={action.label}
+            >
+              {action.icon}
+              <span className={labelClass}>{action.label}</span>
+            </button>
+          ))}
           <button
             type="button"
             className="mj-sidebar-toggle"
@@ -559,6 +597,20 @@ export function AppShell({
                   {usesBranchScope && <BranchSwitcher tone="light" />}
                   <div className="mj-account-divider" aria-hidden="true" />
                   <div className="mj-account-actions">
+                    {deviceActions.map((action) => (
+                      <button
+                        key={action.label}
+                        type="button"
+                        className="mj-account-action"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          action.run();
+                        }}
+                      >
+                        {action.icon}
+                        <span>{action.label}</span>
+                      </button>
+                    ))}
                     <button
                       type="button"
                       className="mj-account-action is-danger"
@@ -578,6 +630,7 @@ export function AppShell({
           </div>
         </header>
 
+        <AppNotices />
         <main ref={mainRef} className="mj-main">{children}</main>
       </div>
 
@@ -628,6 +681,9 @@ export function AppShell({
           </button>
         )}
       </nav>
+
+      {deviceDialog === 'install' && <InstallHelpDialog onClose={() => setDeviceDialog(null)} />}
+      {deviceDialog === 'push' && <PushDialog onClose={() => setDeviceDialog(null)} />}
 
       {moreOpen && (
         <>

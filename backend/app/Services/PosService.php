@@ -245,6 +245,9 @@ class PosService {
                     'presentation'=>$presentation,'presentation_quantity'=>$presentation === null ? null : $presentationQuantity]);
             }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }
+            // Solo lo que esta venta dejó en cero, no lo que ya estaba agotado.
+            PushAlerts::outOfStock($branch,array_values(array_unique(array_map(fn($m)=>(int)$m['product_id'],
+                array_filter($movements,fn($m)=>$m['units_before'] !== null && $m['units_before'] > 0 && $m['units_after'] <= 0)))));
             if (config('cabana_print.online_enabled') === true) app(OnlinePrintQueue::class)->enqueueSale((int)$sale);
             app(LocalPrintPilot::class)->enqueue((int)$sale);
             if (in_array($method,['qr','mixed'],true)) DB::afterCommit(function () use ($sale) {
@@ -313,6 +316,7 @@ class PosService {
             if ($difference !== 0 && ($note === null || $note === '')) $this->fail('Explica la diferencia entre lo contado y lo esperado.','difference_note');
             $audit=['difference_note'=>$note,'closed_by_user_id'=>$user,'close_reason'=>null,'forced_close'=>false];
             DB::table('register_sessions')->where('id',$session)->update(['closed_at'=>now(),'counted_cents'=>$counted,'expected_cents'=>$totals['expected_cash_cents'],'difference_cents'=>$difference]+$audit);
+            if ($difference !== 0) PushAlerts::cashDifference($session);
             return $totals+['counted_cents'=>$counted,'difference_cents'=>$difference]+$audit;
         });
     }
@@ -330,6 +334,7 @@ class PosService {
             $totals=$this->totals($s); $difference=$counted-$totals['expected_cash_cents'];
             $audit=['difference_note'=>$difference !== 0 ? $reason : null,'closed_by_user_id'=>$admin,'close_reason'=>$reason,'forced_close'=>true];
             DB::table('register_sessions')->where('id',$session)->update(['closed_at'=>now(),'counted_cents'=>$counted,'expected_cents'=>$totals['expected_cash_cents'],'difference_cents'=>$difference]+$audit);
+            if ($difference !== 0) PushAlerts::cashDifference($session);
             return $totals+['counted_cents'=>$counted,'difference_cents'=>$difference]+$audit;
         });
     }

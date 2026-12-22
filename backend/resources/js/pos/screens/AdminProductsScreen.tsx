@@ -34,6 +34,7 @@ import {
 } from '../components/Icons';
 import { InventoryStockBadge, ProductPresentationsBadges } from '../components/ProductBadges';
 import { ProductDetailModal } from '../components/ProductDetailModal';
+import { ScanButton, type ScanResult } from '../components/ScanButton';
 import { useAdminBranch } from '../hooks/adminBranch';
 import { InventoryScreen, type InitialInventoryTarget } from './InventoryScreen';
 import {
@@ -72,7 +73,8 @@ import {
   formatUnits,
   getUtf8ByteLength,
 } from '../utils/money';
-import { setNavigationGuard } from '../utils/navigationGuard';
+import { hasNavigationGuards, setNavigationGuard } from '../utils/navigationGuard';
+import { findScannedAdminProductId, notFoundMessage } from '../utils/scanLookup';
 import {
   DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
   formatUsdCents,
@@ -434,6 +436,15 @@ export function AdminProductsScreen({
       void openProductById(id);
     }
   }, [initialOpenProductId, onConsumeInitialOpen, openProductById]);
+
+  /** Cámara del celular: abre la ficha, donde se ve y se corrige el stock. */
+  const handleCameraCode = async (code: string): Promise<ScanResult> => {
+    const id = await findScannedAdminProductId(branchId, code);
+    if (id === null) return { ok: false, message: notFoundMessage(code) };
+    if (user && branchId !== null) void openProductById(id);
+    else void handleViewDetail(id);
+    return { close: true };
+  };
 
   function closeOpenProduct() {
     openIdRef.current = null;
@@ -802,6 +813,7 @@ export function AdminProductsScreen({
           branchId={branchId}
           busy={loadingModalProduct}
           onBack={closeOpenProduct}
+          onScan={handleCameraCode}
           onEdit={() => void openEditById(openProduct.id)}
           onViewPhotos={() => setDetailProduct(openProduct)}
           error={pageError}
@@ -849,7 +861,7 @@ export function AdminProductsScreen({
 
       <div className="mj-card">
         <form className="mj-toolbar" onSubmit={handleSearchSubmit} noValidate>
-          <div className="mj-toolbar-search">
+          <div className="mj-toolbar-search mj-scan-field">
             <input
               type="search"
               className="mj-input"
@@ -859,6 +871,7 @@ export function AdminProductsScreen({
               maxLength={TEXT_MAX}
               onChange={(e) => setSearchInput(e.target.value)}
             />
+            <ScanButton title="Escanear un producto" onCode={handleCameraCode} />
           </div>
 
           <button type="submit" className="mj-btn mj-btn-primary" disabled={loading}>
@@ -1667,6 +1680,7 @@ interface ProductWorkspaceProps {
   success: string | null;
   onDismissError: () => void;
   onDismissSuccess: () => void;
+  onScan: (code: string) => Promise<ScanResult>;
 }
 
 /**
@@ -1687,7 +1701,11 @@ function ProductWorkspace({
   success,
   onDismissError,
   onDismissSuccess,
+  onScan,
 }: ProductWorkspaceProps) {
+  // Leer otro código cambia de ficha: lo que esté a medio escribir se perdería.
+  const canLeave = () =>
+    !hasNavigationGuards() || window.confirm('Tienes un movimiento sin guardar. ¿Pasar a otro producto y descartarlo?');
   const [brokenPhoto, setBrokenPhoto] = useState(false);
   const [branchStocks, setBranchStocks] = useState<ProductBranchStockRow[] | null>(null);
   const loadBranchStocks = useCallback(() => {
@@ -1778,6 +1796,7 @@ function ProductWorkspace({
           </div>
         </div>
         <div className="mj-page-actions">
+          <ScanButton title="Escanear otro producto" label="Escanear otro" onCode={onScan} canOpen={canLeave} disabled={busy} />
           <button type="button" className="mj-btn mj-btn-primary" onClick={onEdit} disabled={busy}>
             <EditIcon />
             <span>Editar producto</span>

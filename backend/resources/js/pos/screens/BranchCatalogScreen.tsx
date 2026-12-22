@@ -22,6 +22,8 @@ import {
   ProductPresentationsBadges,
 } from '../components/ProductBadges';
 import { ProductDetailModal } from '../components/ProductDetailModal';
+import { ScanButton, type ScanResult } from '../components/ScanButton';
+import { findScannedBranchProduct, notFoundMessage } from '../utils/scanLookup';
 import type {
   AppScreen,
   Branch,
@@ -202,6 +204,14 @@ export function BranchCatalogScreen({
     void fetchCatalog(branchId, term, 1, perPage);
   }
 
+  async function handleCameraCode(code: string): Promise<ScanResult> {
+    if (selectedBranchId === null) return { close: true };
+    const found = await findScannedBranchProduct(selectedBranchId, code);
+    if (!found) return { ok: false, message: notFoundMessage(code) };
+    setDetailProduct(found);
+    return { close: true };
+  }
+
   function handleClearCatalogSearch() {
     if (selectedBranchId === null) return;
     setSearchInput('');
@@ -333,7 +343,7 @@ export function BranchCatalogScreen({
             </div>
 
             <form className="mj-toolbar mj-inv-toolbar" onSubmit={handleCatalogSearchSubmit} noValidate>
-              <div className="mj-toolbar-search">
+              <div className="mj-toolbar-search mj-scan-field">
                 <input
                   type="search"
                   className="mj-input"
@@ -343,6 +353,7 @@ export function BranchCatalogScreen({
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                 />
+                <ScanButton title="Escanear un producto" onCode={handleCameraCode} />
               </div>
 
               <button type="submit" className="mj-btn mj-btn-primary" disabled={loadingCatalog}>

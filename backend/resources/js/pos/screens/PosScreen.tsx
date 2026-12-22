@@ -71,6 +71,9 @@ import { clearCartDraft, readCartDraft, saveCartDraft } from '../utils/cartDraft
 import { formatServerTime } from '../utils/datetime';
 import { useHasSection } from '../utils/roleSections';
 import { clearPendingSale, savePendingSale } from '../utils/pendingSale';
+import { setSaleInProgress } from '../utils/saleInProgress';
+import { findScannedBranchProduct, notFoundMessage } from '../utils/scanLookup';
+import { ScanButton, type ScanResult } from '../components/ScanButton';
 import { useQrPolling } from '../utils/useQrPolling';
 import {
   centsToDecimalInput,
@@ -430,6 +433,11 @@ export function PosScreen({
   }, [activeQrAttempt?.expiresAt, hasActiveQrLock]);
 
   cartLockedRef.current = saleUncertain || selling || hasActiveQrLock;
+  const saleInProgress = cart.length > 0 || saleUncertain || selling || hasActiveQrLock;
+  useEffect(() => {
+    setSaleInProgress(saleInProgress);
+    return () => setSaleInProgress(false);
+  }, [saleInProgress]);
 
   const loadSessionForBranch = useCallback(
     async (branch: Branch) => {
@@ -817,8 +825,13 @@ export function PosScreen({
     void loadSessionForBranch(branch);
   }
 
-  function addProductToCart(product: BranchCatalogProduct, quantityToAdd: number) {
-    if (cartLockedRef.current) return;
+  /** Devuelve por qué no se pudo agregar, o null si entró al carrito. */
+  function addProductToCart(product: BranchCatalogProduct, quantityToAdd: number, focusSearch = true): string | null {
+    if (cartLockedRef.current) return 'Termina el cobro en curso antes de agregar productos.';
+    const reject = (message: string) => {
+      setSkuError(message);
+      return message;
+    };
     setSkuError(null);
     setSkuInfo(null);
     setSaleError(null);
@@ -826,23 +839,20 @@ export function PosScreen({
     setLastCompletedSale(null);
 
     if (!product.stock_configured) {
-      setSkuError(
+      return reject(
         `«${product.name}» · ${product.sku} todavía no tiene stock configurado en esta sucursal. Pide a administración que lo configure.`,
       );
-      return;
     }
 
     if (product.stock_mode === 'controlled' && (product.stock_units ?? 0) <= 0) {
-      setSkuError(
+      return reject(
         `«${product.name}» · ${product.sku} está agotado.`,
       );
-      return;
     }
 
     const pres = defaultPresentation(product);
     if (!pres) {
-      setSkuError(`«${product.name}» no tiene una presentación de venta habilitada.`);
-      return;
+      return reject(`«${product.name}» no tiene una presentación de venta habilitada.`);
     }
 
     const unitsAdded = quantityToAdd * presentationUnits(pres, product.units_per_box);
@@ -857,24 +867,21 @@ export function PosScreen({
       (product.retail_cents === null || product.retail_cents <= 0) &&
       (product.wholesale_cents === null || product.wholesale_cents <= 0)
     ) {
-      setSkuError(
+      return reject(
         `«${product.name}» · ${product.sku} aún no tiene precios configurados. Solicita a administración asignarle precio antes de vender.`,
       );
-      return;
     }
 
     if (projectedUnits < minWholesale && (product.retail_cents === null || product.retail_cents <= 0)) {
-      setSkuError(
+      return reject(
         `«${product.name}» · ${product.sku} aún no tiene Precio público configurado. Solicita a administración asignarle precio antes de vender.`,
       );
-      return;
     }
 
     if (projectedUnits >= minWholesale && (product.wholesale_cents === null || product.wholesale_cents <= 0)) {
-      setSkuError(
+      return reject(
         `«${product.name}» · ${product.sku} no tiene Precio mayorista configurado para ${minWholesale} o más unidades. Solicita a administración configurarlo antes de cobrar.`,
       );
-      return;
     }
 
     const rowId = `${product.sku}::${pres}`;
@@ -918,7 +925,17 @@ export function PosScreen({
       }
       return normalized.rows;
     });
-    skuInputRef.current?.focus();
+    if (focusSearch) skuInputRef.current?.focus();
+    return null;
+  }
+
+  /** Cámara del celular: suma una unidad por lectura y sigue leyendo. */
+  async function handleCameraCode(code: string): Promise<ScanResult> {
+    if (selectedBranchId === null) return { close: true };
+    const product = await findScannedBranchProduct(selectedBranchId, code);
+    if (!product) return { ok: false, message: notFoundMessage(code) };
+    const problem = addProductToCart(product, 1, false);
+    return problem ? { ok: false, message: problem } : { ok: true, message: `Agregado: ${product.name}` };
   }
 
   const runCatalogSearch = useCallback(async (branchId: number, queryText: string) => {
@@ -2076,6 +2093,7 @@ export function PosScreen({
                         F2
                       </span>
                     </div>
+                    <div className="mj-scan-field">
                     <input
                       ref={skuInputRef}
                       id="pos-sku-input"
@@ -2107,6 +2125,12 @@ export function PosScreen({
                       onKeyDown={handleSearchKeyDown}
                       disabled={saleUncertain || selling || hasActiveQrLock}
                     />
+                    <ScanButton
+                      title="Escanear productos"
+                      onCode={handleCameraCode}
+                      disabled={saleUncertain || selling || hasActiveQrLock}
+                    />
+                    </div>
                     {catalogOpen && (
                       <ProductSearchResults
                         id={SEARCH_LIST_ID}

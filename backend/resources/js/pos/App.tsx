@@ -43,6 +43,7 @@ import { SectionsContext, sectionForScreen, sectionsOf } from './utils/roleSecti
 import { navOwner, normalizeScreen } from './utils/screens';
 import { claimViews, forgetViews, peekView, pendingPriceCount, rememberView } from './utils/viewMemory';
 import { useScrollMemory } from './hooks/useScrollMemory';
+import { leavePush, syncPush } from './utils/push';
 
 /** Lo que recuerda cada sección, para empezarla de cero al llegar desde un acceso del Panel. */
 const SCREEN_VIEWS: Partial<Record<AppScreen, string>> = {
@@ -90,6 +91,8 @@ export function App() {
   const posPreviewRequested = isLocalPosDesignPreviewRequested();
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
+  // Dirección con la que se abrió la página; vale solo para la primera entrada.
+  const entryHashRef = useRef(window.location.hash);
   const [user, setUser] = useState<MeResponse | null>(null);
   const [qrCheckoutEnabled, setQrCheckoutEnabled] = useState(false);
   const [qrReconciliationEnabled, setQrReconciliationEnabled] = useState(false);
@@ -275,12 +278,21 @@ export function App() {
     if (user) saveLastScreen(user.id, activeScreen, workstation);
   }, [user, activeScreen, workstation]);
 
+  const userId = user?.id;
+  const isAdminUser = user?.role === 'admin';
+  useEffect(() => {
+    if (userId !== undefined) void syncPush(isAdminUser).catch(() => undefined);
+  }, [userId, isAdminUser]);
+
   const verifySessionOnLoad = useCallback(async () => {
     setBooting(true);
     setBootError(null);
     try {
       const currentUser = await checkCurrentSession();
-      if (currentUser) claimViews(currentUser.id);
+      if (currentUser) {
+        claimViews(currentUser.id);
+        entryHashRef.current = '';
+      }
       setUser(currentUser);
       if (currentUser) {
         restoreSale(currentUser.id);
@@ -364,13 +376,25 @@ export function App() {
         : loggedUser.role === 'warehouse'
           ? { screen: 'admin-products' as AppScreen, ws: null }
           : { screen: 'dashboard' as AppScreen, ws: null };
+    // Se entró por un acceso directo de la app instalada (Reportes, Productos…): se respeta el destino.
+    const entry = hashToRoute(entryHashRef.current, loggedUser.role);
+    entryHashRef.current = '';
     claimViews(loggedUser.id);
     setUser(loggedUser);
     setHasOpenRegister(loggedUser.has_open_register === true);
     setWorkstation(landing.ws);
     restoreSale(loggedUser.id);
     setSessionNotice(null);
-    setActiveScreen(landing.screen);
+    setActiveScreen(
+      entry
+        ? normalizeScreen(
+            entry.screen,
+            loggedUser.role,
+            readPendingSaleSafe(loggedUser.id) || loggedUser.has_open_register === true,
+            sectionsOf(loggedUser),
+          )
+        : landing.screen,
+    );
   }
 
   async function handleLogout() {
@@ -384,6 +408,7 @@ export function App() {
       return;
     }
     if (user) clearLastScreen(user.id);
+    if (isAdminUser) await leavePush();
     await logoutSession();
     forgetViews();
     setUser(null);
@@ -468,6 +493,19 @@ export function App() {
       target === 'qr' ? 'admin-qr-incidents' : target === 'out-of-stock' ? 'admin-products' : 'admin-reports',
     );
     setAttentionTarget(target);
+  }
+
+  /** Destino de un aviso del celular (ver PushAlerts.php). */
+  function handleOpenAlert(path: string, branchId: number | null) {
+    const route = hashToRoute(`#/${path}`, 'admin');
+    if (!route || branchId === null) return;
+    if (route.screen === 'admin-qr-incidents') handleOpenAttention('qr', branchId);
+    else if (route.screen === 'admin-reports') handleOpenAttention('cash-differences', branchId);
+    else if (route.productId === null) handleOpenAttention('out-of-stock', branchId);
+    else {
+      handleNavigate('admin-products');
+      setOpenProductId(route.productId);
+    }
   }
 
   function handleOpenEditProduct(productId: number) {
@@ -577,6 +615,7 @@ export function App() {
       activeScreen={activeScreen}
       onNavigate={handleMenuNavigate}
       onLogout={handleLogout}
+      onOpenAlert={handleOpenAlert}
       workstation={workstation}
       hasUncertainPosSale={uncertainPosSale !== null}
       showPos={sections.includes('pos') || mustFinishSale}

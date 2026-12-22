@@ -35,4 +35,12 @@ return [
         ],
     ],
 
+    // Avisos al celular de administración. Las claves se crean con: php artisan cabana:avisos-claves
+    'webpush' => [
+        'public_key' => env('VAPID_PUBLIC_KEY'),
+        'private_key' => env('VAPID_PRIVATE_KEY'),
+        // Contacto que exigen los servicios de avisos: una dirección https:// o mailto:.
+        'subject' => env('VAPID_SUBJECT', env('APP_URL', 'http://localhost')),
+    ],
+
 ];

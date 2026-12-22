@@ -8,6 +8,7 @@ import {
 } from './Icons';
 import { useEffect, useState } from 'react';
 import { useDialog } from '../hooks/useDialog';
+import { useWakeLock } from '../hooks/useWakeLock';
 import type { QrAttemptSnapshotLine, QrAttemptStatus } from '../types/api';
 import { formatCentsToBolivianos } from '../utils/money';
 
@@ -139,6 +140,8 @@ function QrPaymentDialog({
   const showStage =
     !isCompletedWithSale && !isCancelled && !isReview && !(status === 'prepared' && !generating);
   const countdown = useCountdown(expiresAt, status === 'pending' && !isExpired);
+  // Que la pantalla no se apague mientras el cliente escanea y paga.
+  useWakeLock((status === 'pending' && !isExpired) || status === 'generating');
   // Esc minimiza (el intento sigue bloqueado); nunca cancela ni descarta el cobro.
   const boxRef = useDialog<HTMLDivElement>({
     onClose: isCompletedWithSale || isCancelled ? onFinishCompleted : onMinimizeLocked,

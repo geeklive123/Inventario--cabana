@@ -474,3 +474,21 @@ export function SettingsIcon({ size = 20 }: IconProps) {
     </svg>
   );
 }
+
+export function BellIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z" />
+      <path d="M10 20a2.2 2.2 0 0 0 4 0" />
+    </svg>
+  );
+}
+
+export function InstallAppIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+      <path d="M12 7v7M9 11.5l3 3 3-3M10.5 18.5h3" />
+    </svg>
+  );
+}
