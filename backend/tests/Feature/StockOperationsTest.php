@@ -92,4 +92,30 @@ class StockOperationsTest extends TestCase {
         $this->assertSame('F-2',$this->getJson('/api/catalog/products?available_first=1&branch_id='.$this->a)->assertOk()->json('data.0.sku'));
         $this->assertSame('F-1',$this->getJson('/api/catalog/products?branch_id='.$this->a)->json('data.0.sku'));
     }
+
+    public function test_warehouse_role_retries_replay_without_moving_stock_twice(): void {
+        $p=$this->product('R-1',10);
+        $warehouse=User::factory()->create(['role'=>'warehouse']);
+        foreach ([$this->a,$this->b] as $branch) DB::table('branch_user')->insert(['branch_id'=>$branch,'user_id'=>$warehouse->id]);
+        $this->actingAs($warehouse);
+        $admin="/api/admin/branches/{$this->a}";
+        // json() directo: postJson() de TestCase pone una clave al azar en recepciones y movimientos.
+        $send=fn(string $url,array $body,string $key)=>$this->json('POST',$url,$body,['Idempotency-Key'=>$key]);
+        foreach ([
+            ['receipts',"$admin/receipts",['lines'=>[['sku'=>'R-1','units'=>5]]],15],
+            ['transfers',"$admin/transfers",['to_branch_id'=>$this->b,'lines'=>[['sku'=>'R-1','units'=>4]]],11],
+            ['stock-count',"$admin/stock-count",['product_id'=>$p,'units'=>9,'expected_units'=>11],9],
+            ['movements',"/api/branches/{$this->a}/stocks/$p/movements",['type'=>'entry','quantity'=>2,'reason'=>'Reposición'],11],
+        ] as [$name,$url,$body,$units]) {
+            $first=$send($url,$body,"reintento-$name-0001")->assertCreated()->assertHeader('Idempotent-Replay','false')->json();
+            $this->assertSame($units,$this->units($this->a,$p),$name);
+            $movements=DB::table('inventory_movements')->count();
+            $send($url,$body,"reintento-$name-0001")->assertCreated()->assertHeader('Idempotent-Replay','true')->assertExactJson($first);
+            $this->assertSame($units,$this->units($this->a,$p),$name);
+            $this->assertSame($movements,DB::table('inventory_movements')->count(),$name);
+        }
+        // Sin la sucursal, ni siquiera se repite la respuesta guardada.
+        DB::table('branch_user')->where('user_id',$warehouse->id)->where('branch_id',$this->a)->delete();
+        $send("$admin/receipts",['lines'=>[['sku'=>'R-1','units'=>5]]],'reintento-receipts-0001')->assertForbidden();
+    }
 }

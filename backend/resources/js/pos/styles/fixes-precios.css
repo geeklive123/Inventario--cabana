@@ -62,8 +62,8 @@
 .mj-cart-table .cb-discount-toggle:disabled { display: none; }
 
 /* Reportes de ventas: las cinco cifras en una fila para que la tabla quede a la vista. */
-.mj-stats-grid.mj-report-stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-@media (min-width: 1025px) {
+.mj-stats-grid.mj-report-stats { grid-template-columns: repeat(auto-fit, minmax(172px, 1fr)); }
+@media (min-width: 641px) {
   .mj-stats-grid.mj-report-stats .mj-stat-card { padding: 12px; }
   .mj-stats-grid.mj-report-stats .mj-stat-icon { display: none; }
   .mj-stats-grid.mj-report-stats .mj-stat-value { font-size: 20px !important; }

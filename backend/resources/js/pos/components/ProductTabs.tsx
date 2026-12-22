@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { AppScreen } from '../types/api';
 import { useHasSection } from '../utils/roleSections';
 import { confirmNavigation } from '../utils/navigationGuard';
@@ -12,9 +13,18 @@ const TABS: { screen: AppScreen; label: string; section?: string }[] = [
 export function ProductTabs({ active, onNavigate }: { active: AppScreen; onNavigate: (screen: AppScreen) => void }) {
   const hasSection = useHasSection();
   const tabs = TABS.filter((tab) => !tab.section || hasSection(tab.section));
+  const navRef = useRef<HTMLElement>(null);
+  // En móvil las pestañas se deslizan: la activa siempre queda a la vista.
+  useEffect(() => {
+    const nav = navRef.current;
+    const tab = nav?.querySelector<HTMLElement>('.is-active');
+    if (!nav || !tab) return;
+    nav.scrollLeft += tab.getBoundingClientRect().left - nav.getBoundingClientRect().left - 24;
+  }, [active]);
+
   if (tabs.length < 2) return null;
   return (
-    <nav className="mj-subtabs mj-product-tabs" aria-label="Vistas de productos">
+    <nav ref={navRef} className="mj-subtabs mj-product-tabs" aria-label="Vistas de productos">
       {tabs.map((tab) => (
         <button
           key={tab.screen}

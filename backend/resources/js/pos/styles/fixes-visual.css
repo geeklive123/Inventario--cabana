@@ -1,0 +1,486 @@
+/* Correcciones de la revisión visual: contraste AA, alineación y desbordes por ancho de pantalla.
+   Se carga al final porque ajusta reglas de theme-fleet.css y de las hojas fixes-*. */
+
+:root {
+  /* Se usaba en Tipos de cambio sin estar definida. */
+  --mj-primary: var(--cb-primary);
+}
+
+/* ==================== CONTRASTE (AA 4.5:1) ==================== */
+.mj-input::placeholder,
+.mj-textarea::placeholder,
+.mj-bulk-input::placeholder,
+.mj-login-input .mj-input::placeholder,
+.mj-login-input .mj-input:focus::placeholder {
+  color: var(--fl-muted);
+  opacity: 1;
+}
+
+/* Texto blanco sobre el azul de marca (#2c87c8) da 3.9:1: aquí va el azul de interfaz. */
+.mj-avatar,
+.mj-avatar.is-cashier,
+.mj-account-btn,
+.mj-account-btn.is-cashier,
+.mj-fl-chip-avatar,
+.mj-btn-accent {
+  background: var(--cb-primary);
+}
+
+.mj-btn-accent:hover:not(:disabled) {
+  background: var(--cb-primary-hover);
+}
+
+.mj-link-btn,
+.mj-cart-table .cb-discount-toggle {
+  color: var(--cb-primary);
+}
+
+.mj-cart-table .cb-discount-toggle {
+  border-color: var(--cb-primary);
+}
+
+.mj-cart-table .cb-discount-toggle.is-active {
+  background: var(--cb-primary);
+  color: #ffffff;
+}
+
+.mj-fl-stat-of,
+.mj-fl-stat-note {
+  opacity: 0.95;
+}
+
+.mj-bulk-rownum {
+  color: var(--fl-muted);
+}
+
+.mj-bulk-stock-unlim-btn small {
+  color: var(--cb-success-ink);
+}
+
+/* Letra mínima legible en etiquetas pequeñas. */
+.mj-bulk-photo-lbl,
+.mj-bulk-stock-unlim-btn small,
+.mj-pos-shortcuts-bar kbd,
+.mj-label kbd {
+  font-size: 11px;
+}
+
+/* Estas dos variantes se usaban en Pagos QR sin tener estilo. */
+.mj-badge-green {
+  background: var(--cb-success-soft);
+  color: var(--cb-success-ink);
+}
+
+.mj-badge-amber {
+  background: var(--cb-warning-soft);
+  color: #92400e;
+}
+
+/* ==================== ALINEACIÓN ==================== */
+/* La cuadrícula ya separa las tarjetas: sin el margen de tarjetas apiladas quedan a la misma altura. */
+.mj-qr-summary > .mj-card,
+.mj-assignment-layout > .mj-card,
+.mj-qr-admin-layout > .mj-card {
+  margin-top: 0;
+}
+
+.mj-qr-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.mj-page-actions .mj-subtabs {
+  margin: 0;
+}
+
+/* Importes, unidades y fechas: una palabra o un número nunca se parte por la mitad. */
+.mj-table td {
+  overflow-wrap: break-word;
+}
+
+.mj-table td.mj-money,
+.mj-report-table td[data-label='Importe'],
+.mj-report-table td[data-label='Efectivo esperado'],
+.mj-report-table td[data-label='Diferencia'],
+.mj-report-table td[data-label='Caja'] {
+  white-space: nowrap;
+}
+
+/* ==================== DESBORDES ==================== */
+.mj-form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mj-form-grid > .mj-btn {
+  white-space: normal;
+}
+
+.mj-fl-ticks {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Con el menú abierto el detalle queda muy angosto junto a la lista de sesiones. */
+@media (max-width: 1300px) {
+  .mj-assignment-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mj-assignment-layout .mj-user-picker-list {
+    max-height: 280px;
+  }
+}
+
+/* Vender en pantallas de 1024 a 1300 px: cada línea del carrito en dos filas, para que el
+   subtotal y «Quitar» se vean sin desplazar la tabla. */
+@media (min-width: 981px) and (max-width: 1300px) {
+  .mj-pos-scanner-form {
+    flex-wrap: wrap;
+  }
+
+  .mj-pos-sku-field {
+    flex-basis: 100%;
+  }
+
+  .mj-cart-table thead {
+    display: none;
+  }
+
+  .mj-cart-table,
+  .mj-cart-table tbody {
+    display: block;
+  }
+
+  .mj-cart-table tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'prod prod prod prod'
+      'qty price sub act';
+    gap: 10px 14px;
+    align-items: center;
+    padding: 12px;
+    border-bottom: 1px solid var(--cb-border);
+  }
+
+  .mj-cart-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  .mj-table-wrap .mj-cart-table tbody td {
+    display: block;
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .mj-cart-table td:nth-child(1) { grid-area: prod; }
+  .mj-cart-table td:nth-child(2) { grid-area: qty; }
+  .mj-cart-table td:nth-child(3) { grid-area: price; }
+  .mj-cart-table td:nth-child(4) { grid-area: sub; }
+  .mj-cart-table td:nth-child(5) { grid-area: act; }
+}
+
+/* Productos por debajo de 1440 px: cada fila se reparte en bloques, con precios, stock y acciones
+   siempre a la vista y sin desplazar la tabla. */
+@media (min-width: 641px) and (max-width: 1439px) {
+  .mj-products-table thead {
+    display: none;
+  }
+
+  .mj-products-table,
+  .mj-products-table tbody {
+    display: block;
+  }
+
+  .mj-products-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 236px 128px 104px;
+    grid-template-areas:
+      'prod price stock act'
+      'code price stock act'
+      'sell price stock act';
+    gap: 6px 12px;
+    align-items: center;
+    padding: 12px 8px;
+    border-bottom: 1px solid var(--fl-line-soft);
+  }
+
+  .mj-products-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  .mj-products-table tbody > tr > td:nth-child(n) {
+    display: block;
+    width: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .mj-products-table td.is-stack-title { grid-area: prod; }
+  .mj-products-table td[data-label='SKU'] { grid-area: code; }
+  .mj-products-table td[data-label='Se vende por'] { grid-area: sell; }
+  .mj-products-table td.is-stack-prices { grid-area: price; }
+  .mj-products-table td[data-label='Stock'] { grid-area: stock; }
+  .mj-products-table td.is-stack-actions { grid-area: act; }
+  .mj-products-table td[colspan] { grid-column: 1 / -1; }
+
+  .mj-products-table td .mj-row-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mj-products-table .mj-product-cell > div:last-child {
+    flex: 1;
+  }
+
+  .mj-products-table .mj-product-cell-meta {
+    white-space: normal;
+  }
+
+  /* Usuarios, sucursales y cobros QR: las acciones siguen a la vista si la tabla se desplaza. */
+  .mj-people-table th,
+  .mj-people-table td {
+    padding-inline: 8px;
+  }
+
+  .mj-people-table .mj-row-actions {
+    flex-flow: column nowrap;
+    align-items: stretch;
+  }
+
+  .mj-qr-table th:last-child,
+  .mj-qr-table td.is-stack-actions,
+  .mj-people-table th:last-child,
+  .mj-people-table td.is-stack-actions {
+    position: sticky;
+    right: -6px;
+    z-index: 1;
+  }
+
+  .mj-qr-table td.is-stack-actions,
+  .mj-people-table td.is-stack-actions {
+    background: #ffffff;
+    box-shadow: -1px 0 0 var(--fl-line);
+  }
+}
+
+@media (min-width: 641px) and (max-width: 960px) {
+  /* En tablet las acciones pasan debajo del stock para dejarle ancho al nombre. */
+  .mj-products-table tr {
+    grid-template-columns: minmax(0, 1fr) 236px 128px;
+    grid-template-areas:
+      'prod price stock'
+      'code price act'
+      'sell price act';
+  }
+
+  /* Usuarios: rol, estado y sucursales caben sin desplazar la tabla. */
+  .mj-people-table:has(td[data-label='Rol']) thead {
+    display: none;
+  }
+
+  .mj-people-table:has(td[data-label='Rol']),
+  .mj-people-table:has(td[data-label='Rol']) tbody {
+    display: block;
+    min-width: 0;
+  }
+
+  .mj-people-table tr:has(> td[data-label='Rol']) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 140px;
+    grid-template-areas:
+      'user role act'
+      'state branches act';
+    gap: 6px 12px;
+    align-items: center;
+    padding: 12px 8px;
+    border-bottom: 1px solid var(--fl-line-soft);
+  }
+
+  .mj-people-table tr:has(> td[data-label='Rol']):last-child {
+    border-bottom: 0;
+  }
+
+  .mj-people-table tr:has(> td[data-label='Rol']) > td:is(.is-stack-title, [data-label='Rol'], [data-label='Estado'], [data-label='Sucursales']) {
+    padding: 0;
+    border: 0;
+  }
+
+  .mj-people-table tr:has(> td[data-label='Rol']) > td.is-stack-actions {
+    position: static;
+    grid-area: act;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .mj-people-table tr:has(> td[data-label='Rol']) > td.is-stack-title { grid-area: user; }
+  .mj-people-table td[data-label='Rol'] { grid-area: role; }
+  .mj-people-table td[data-label='Estado'] { grid-area: state; }
+  .mj-people-table td[data-label='Sucursales'] { grid-area: branches; }
+}
+
+@media (min-width: 641px) and (max-width: 740px) {
+  .mj-products-table tr {
+    grid-template-columns: minmax(0, 1fr) 128px;
+    grid-template-areas:
+      'prod stock'
+      'code act'
+      'sell act'
+      'price act';
+  }
+}
+
+@media (max-width: 960px) {
+  /* «Actualizar» flota en la esquina: se le reserva su lugar junto a los otros botones y al texto. */
+  .mj-page-header:has(.mj-refresh-btn):not(:has(.mj-page-title)) .mj-page-subtitle {
+    padding-right: 52px;
+  }
+
+  .mj-branch-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .mj-branch-tab {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  /* Dos renglones de texto sin que el icono se salga de la píldora. */
+  .mj-bottom-nav-btn {
+    gap: 2px;
+    padding: 2px;
+    line-height: 1.1;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 960px) {
+  .mj-page-header:has(.mj-refresh-btn) .mj-page-actions:has(> :not(.mj-refresh-btn)) {
+    margin-right: 52px;
+  }
+}
+
+@media (max-width: 640px) {
+  .mj-bulk-prices-screen .mj-page-actions .mj-btn > svg {
+    display: none;
+  }
+
+  .mj-bulk-prices-screen .mj-page-actions .mj-btn > span {
+    white-space: normal;
+  }
+
+  .mj-bulk-prices-screen .mj-page-actions .mj-refresh-btn > svg {
+    display: block;
+  }
+
+  /* Tarjetas de tabla: sin línea doble alrededor de los botones. */
+  .mj-stack-table td:last-child,
+  .mj-stack-table td:has(+ .is-stack-actions) {
+    border-bottom: 0;
+  }
+
+  .mj-stack-table tr:hover td {
+    background: transparent;
+  }
+
+  /* El stock va bajo el precio: al lado tapaba «desde 3 u.». */
+  .cb-search-thumb {
+    grid-row: 1 / span 3;
+  }
+
+  .cb-search-stock {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .mj-login-legal {
+    display: block;
+  }
+
+  .mj-login-legal svg {
+    display: inline-block;
+    margin-right: 6px;
+    vertical-align: -2px;
+  }
+
+  .mj-fl-ticks {
+    gap: 2px;
+  }
+
+  .mj-fl-ticks span {
+    width: 2px;
+  }
+}
+
+/* Teléfonos de 320 px. */
+@media (max-width: 360px) {
+  .mj-stats-grid.mj-report-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mj-report-filters .mj-field.mj-field {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .mj-product-cell-meta {
+    white-space: normal;
+  }
+
+  .mj-price-ladder {
+    column-gap: 6px;
+  }
+
+  .mj-price-ladder-note {
+    white-space: normal;
+  }
+
+  .mj-page-actions .mj-btn:not(.mj-refresh-btn) {
+    padding-inline: 8px;
+  }
+
+  .mj-page-actions .mj-btn:not(.mj-refresh-btn) > svg,
+  .mj-fl-group-meta > span {
+    display: none;
+  }
+
+  .mj-fl-row {
+    flex-wrap: wrap;
+  }
+
+  .mj-fl-row-main {
+    flex: 1 0 100%;
+  }
+}
+
+/* ==================== TACTO: 44 px (PRODUCT.md) ==================== */
+@media (pointer: coarse) {
+  .mj-select,
+  .mj-subtab-btn,
+  .mj-branch-tab,
+  .mj-account-btn,
+  .mj-topbar-status,
+  .mj-link-btn,
+  .mj-back-link,
+  .mj-date-toggle,
+  .mj-fl-stat-go {
+    min-height: 44px;
+  }
+
+  .mj-account-btn,
+  .mj-date-toggle,
+  .mj-fl-stat-go {
+    min-width: 44px;
+  }
+}

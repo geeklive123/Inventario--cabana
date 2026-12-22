@@ -918,7 +918,7 @@ export function AdminBulkPricesScreen({
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
             >
-              <option value="">Todas las categorías</option>
+              <option value="">Todas</option>
               {categories.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}

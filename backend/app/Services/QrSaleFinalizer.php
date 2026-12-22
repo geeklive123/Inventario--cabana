@@ -41,9 +41,11 @@ class QrSaleFinalizer {
                     $baseUnitPrice=array_key_exists('base_unit_price_cents',$line) && $line['base_unit_price_cents']!==null ? $line['base_unit_price_cents'] : $line['unit_price_cents'];
                     $discountPercent=$line['discount_percent'] ?? 0;
                     $discountCents=$line['discount_cents'] ?? 0;
+                    // El mínimo mayorista con que se cotizó; los intentos antiguos no lo guardaban.
+                    $minWholesale=max(1,(int)($line['wholesale_min_units'] ?? PosService::DEFAULT_WHOLESALE_MIN_UNITS));
                     if (!is_int($baseUnitPrice) || $baseUnitPrice<0 || $baseUnitPrice>intdiv(PosService::MAX_CENTS,$line['units'])
                         || !is_int($discountPercent) || !in_array($discountPercent,[0,PosService::INDIVIDUAL_DISCOUNT_PERCENT],true)
-                        || ($discountPercent > 0 && $line['units'] >= 3)
+                        || ($discountPercent > 0 && $line['units'] >= $minWholesale)
                         || !is_int($discountCents))
                         throw ValidationException::withMessages(['qr'=>'Carrito guardado inválido.']);
                     $baseSubtotal=$line['units']*$baseUnitPrice;
