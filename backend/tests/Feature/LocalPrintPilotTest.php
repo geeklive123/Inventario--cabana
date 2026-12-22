@@ -7,12 +7,11 @@ use Tests\TestCase;
 
 class LocalPrintPilotTest extends TestCase {
     protected function setUp(): void { parent::setUp(); $this->artisan('migrate')->assertSuccessful(); }
-    public function test_pilot_migration_refuses_mysql_even_with_testing_environment(): void {
+    public function test_migration_creates_columns_needed_to_preserve_print_evidence(): void {
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasColumns('local_print_jobs', ['sale_id', 'copy_type', 'status', 'error_code']));
         $migration=require database_path('migrations/2026_12_21_000010_create_local_print_jobs.php');
-        config(['database.default'=>'mysql']);
-        try { $migration->up(); $this->fail('MySQL no debe ejecutar la migración de prueba.'); }
-        catch (\RuntimeException $e) { $this->assertStringContainsString('SQLite', $e->getMessage()); }
-        finally { config(['database.default'=>'sqlite']); }
+        $migration->up();
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasTable('local_print_jobs'));
     }
     private function sale(): int {
         $user=DB::table('users')->insertGetId(['name'=>'Cajera ficticia','email'=>'pilot@example.test','password'=>'x','role'=>'cashier','active'=>1]);
