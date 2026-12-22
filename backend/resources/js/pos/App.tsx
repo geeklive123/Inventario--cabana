@@ -486,7 +486,7 @@ export function App() {
             {user.role === 'inventory'
               ? 'Tu cuenta de inventario solo tiene acceso a catálogo, precios USD y mercadería.'
               : user.role === 'warehouse'
-                ? 'Tu cuenta de almacén solo puede crear y editar productos.'
+                ? 'Tu cuenta de almacén solo puede crear y editar productos y cargar su stock inicial.'
                 : 'Tu cuenta de cajera no tiene acceso aquí. Vuelve a tu caja para seguir trabajando.'}
           </p>
           <button

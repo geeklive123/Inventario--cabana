@@ -15,6 +15,7 @@ import { AdminDialog } from '../components/AdminDialog';
 import { CameraIcon, EditIcon, LinkIcon, TableIcon, WarningIcon } from '../components/AdminIcons';
 import { AuditTimeline } from '../components/AuditTimeline';
 import { BulkProductSheet } from '../components/BulkProductSheet';
+import { InitialStockPanel } from '../components/InitialStockPanel';
 import { ProductTabs } from '../components/ProductTabs';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
@@ -307,6 +308,8 @@ export function AdminProductsScreen({
   const [viewMode, setViewMode] = useState<'catalog' | 'bulk-excel'>('catalog');
   const [formMode, setFormMode] = useState<'closed' | 'create' | 'edit'>('closed');
   const [editingId, setEditingId] = useState<number | null>(null);
+  // Costo y precios guardados, para mostrarlos a quien no puede cambiarlos.
+  const [editingProduct, setEditingProduct] = useState<AdminProduct | null>(null);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [initialForm, setInitialForm] = useState<ProductFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -451,6 +454,7 @@ export function AdminProductsScreen({
       const fresh = await getAdminProduct(productId);
       const state = productToFormState(fresh);
       setEditingId(fresh.id);
+      setEditingProduct(fresh);
       setForm(state);
       setInitialForm(state);
       setFormError(null);
@@ -502,6 +506,7 @@ export function AdminProductsScreen({
 
   function openCreateModal() {
     setEditingId(null);
+    setEditingProduct(null);
     setForm(EMPTY_FORM);
     setInitialForm(EMPTY_FORM);
     setFormError(null);
@@ -641,7 +646,7 @@ export function AdminProductsScreen({
       localErrors.description = ['La descripción es demasiado larga.'];
     }
 
-    if (!preservingLegacyBs) {
+    if (!isWarehouse && !preservingLegacyBs) {
       if (parsedCostUsd.error) {
         localErrors.cost_usd_cents = [parsedCostUsd.error];
       }
@@ -698,7 +703,7 @@ export function AdminProductsScreen({
     }
 
     const wholesaleMinUnits = Number(form.wholesaleMinUnits.trim());
-    if (!/^\d+$/.test(form.wholesaleMinUnits.trim()) || wholesaleMinUnits < 1 || wholesaleMinUnits > 100000) {
+    if (!isWarehouse && (!/^\d+$/.test(form.wholesaleMinUnits.trim()) || wholesaleMinUnits < 1 || wholesaleMinUnits > 100000)) {
       localErrors.wholesale_min_units = ['Escribe desde cuántas unidades se cobra mayorista (1 o más).'];
     }
 
@@ -710,6 +715,7 @@ export function AdminProductsScreen({
     setFieldErrors({});
 
     if (
+      !isWarehouse &&
       previewCostBsCents !== null &&
       previewCostBsCents > 0 &&
       ((previewRetailBsCents !== null && previewCostBsCents > previewRetailBsCents) ||
@@ -731,46 +737,42 @@ export function AdminProductsScreen({
 
     const optional = (value: string) => (value.trim() ? value.trim() : null);
 
-    const payload: AdminProductPayload = preservingLegacyBs
-      ? {
-          sku,
-          factory_code: optional(form.factoryCode),
-          name: trimmedName,
-          description: optional(form.description),
-          category: optional(form.category),
-          brand: optional(form.brand),
-          pricing_version: formMode === 'edit' ? form.pricingVersion : undefined,
-          cost_cents: form.legacyCostCents,
-          retail_cents: form.legacyRetailCents,
-          wholesale_cents: form.legacyWholesaleCents,
-          wholesale_min_units: wholesaleMinUnits,
-          image_urls: finalImageUrls,
-          sell_unit: form.sellUnit,
-          sell_dozen: form.sellDozen,
-          sell_box: form.sellBox,
-          units_per_box: form.sellBox ? unitsPerBox : null,
-          active: form.active,
-        }
-      : {
-          sku,
-          factory_code: optional(form.factoryCode),
-          name: trimmedName,
-          description: optional(form.description),
-          category: optional(form.category),
-          brand: optional(form.brand),
-          pricing_mode: 'usd',
-          pricing_version: formMode === 'edit' ? form.pricingVersion : undefined,
-          cost_usd_cents: parsedCostUsd.cents,
-          retail_usd_cents: parsedRetailUsd.cents,
-          wholesale_usd_cents: parsedWholesaleUsd.cents,
-          wholesale_min_units: wholesaleMinUnits,
-          image_urls: finalImageUrls,
-          sell_unit: form.sellUnit,
-          sell_dozen: form.sellDozen,
-          sell_box: form.sellBox,
-          units_per_box: form.sellBox ? unitsPerBox : null,
-          active: form.active,
-        };
+    const catalogData = {
+      sku,
+      factory_code: optional(form.factoryCode),
+      name: trimmedName,
+      description: optional(form.description),
+      category: optional(form.category),
+      brand: optional(form.brand),
+      image_urls: finalImageUrls,
+      sell_unit: form.sellUnit,
+      sell_dozen: form.sellDozen,
+      sell_box: form.sellBox,
+      units_per_box: form.sellBox ? unitsPerBox : null,
+      active: form.active,
+    };
+    const pricingVersion = formMode === 'edit' ? form.pricingVersion : undefined;
+    // Almacén no envía costo ni precios: el servidor conserva los que tenga el producto.
+    const payload: AdminProductPayload = isWarehouse
+      ? catalogData
+      : preservingLegacyBs
+        ? {
+            ...catalogData,
+            pricing_version: pricingVersion,
+            cost_cents: form.legacyCostCents,
+            retail_cents: form.legacyRetailCents,
+            wholesale_cents: form.legacyWholesaleCents,
+            wholesale_min_units: wholesaleMinUnits,
+          }
+        : {
+            ...catalogData,
+            pricing_mode: 'usd',
+            pricing_version: pricingVersion,
+            cost_usd_cents: parsedCostUsd.cents,
+            retail_usd_cents: parsedRetailUsd.cents,
+            wholesale_usd_cents: parsedWholesaleUsd.cents,
+            wholesale_min_units: wholesaleMinUnits,
+          };
 
     setSaving(true);
     try {
@@ -785,6 +787,8 @@ export function AdminProductsScreen({
           onOpenProductChange?.(created.id);
           setSuccessMsg(`Producto «${created.name}» creado. Configura su stock en cada sucursal.`);
         } else {
+          // Almacén sigue en el detalle: ahí carga el stock inicial.
+          if (isWarehouse) setDetailProduct(created);
           setSuccessMsg(`Producto «${created.name}» creado.`);
         }
       } else if (formMode === 'edit' && editingId !== null) {
@@ -817,7 +821,7 @@ export function AdminProductsScreen({
   if (viewMode === 'bulk-excel') {
     return (
       <BulkProductSheet
-        catalogOnly={isWarehouse}
+        quantityOnly={isWarehouse}
         onBackToCatalog={(createdAny) => {
           setViewMode('catalog');
           if (createdAny) {
@@ -857,7 +861,9 @@ export function AdminProductsScreen({
           <p className="mj-page-subtitle">
             {branchName
               ? `Catálogo, precios USD/Bs y stock en ${branchName}. Abre un producto para ver su stock y kárdex.`
-              : 'Crea y edita productos, precios USD/Bs, fotos y formas de venta.'}
+              : isWarehouse
+                ? 'Crea y edita productos con sus fotos y formas de venta, y carga su stock inicial.'
+                : 'Crea y edita productos, precios USD/Bs, fotos y formas de venta.'}
           </p>
         </div>
 
@@ -1224,7 +1230,10 @@ export function AdminProductsScreen({
         isAdminView={true}
         onClose={() => setDetailProduct(null)}
         onEditProduct={(id) => void openEditById(id)}
-      />
+        stockSection={isWarehouse && detailProduct ? <InitialStockPanel productId={detailProduct.id} /> : undefined}
+      >
+        {isWarehouse && detailProduct && <ProductChangeHistory product={detailProduct} />}
+      </ProductDetailModal>
 
       {formMode !== 'closed' && (
         <AdminDialog
@@ -1383,218 +1392,245 @@ export function AdminProductsScreen({
               </div>
             </div>
 
-            <div className="mj-form-section">
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 8,
-                  marginBottom: 10,
-                }}
-              >
-                <h3 className="mj-form-section-title" style={{ margin: 0 }}>
-                  Precios base en USD y cálculo en bolivianos
+            {isWarehouse ? (
+              <section className="mj-form-section" aria-labelledby="prod-prices-readonly">
+                <h3 id="prod-prices-readonly" className="mj-form-section-title">
+                  Costo y precios
                 </h3>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 12 }}>
-                  <span className="mj-badge mj-badge-info">
-                    TC Compra: {activeRates.purchase.rate_decimal} Bs/USD
-                  </span>
-                  <span className="mj-badge mj-badge-info">
-                    TC Público: {activeRates.retail.rate_decimal} Bs/USD
-                  </span>
-                  <span className="mj-badge mj-badge-info">
-                    TC Mayorista: {activeRates.wholesale.rate_decimal} Bs/USD
-                  </span>
-                  <span className="mj-badge mj-badge-wholesale">
-                    Margen mín. mayorista: {formatCentsToBolivianos(minWholesaleMarginCents)}
-                  </span>
-                </div>
-              </div>
-
-              {preservingLegacyBs && (
+                {editingProduct && (
+                  <dl className="mj-workspace-facts">
+                    {(
+                      [
+                        ['Costo de compra', editingProduct.cost_cents],
+                        ['Precio público', editingProduct.retail_cents],
+                        [`Precio mayorista (desde ${editingProduct.wholesale_min_units ?? 3} u.)`, editingProduct.wholesale_cents],
+                      ] as const
+                    ).map(([label, cents]) => (
+                      <div key={label} className="mj-workspace-fact">
+                        <dt>{label}</dt>
+                        <dd>{formatNullableCents(cents, 'Sin configurar')}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                <span className="mj-field-hint" style={{ display: 'block', marginTop: 8 }}>
+                  El costo y los precios los asigna administración o inventario.
+                </span>
+              </section>
+            ) : (
+              <div className="mj-form-section">
                 <div
                   style={{
-                    padding: '10px 12px',
-                    borderRadius: 8,
-                    background: 'var(--mj-info-soft, #EAF6FC)',
-                    border: '1px solid var(--mj-border)',
-                    fontSize: 12.5,
-                    marginBottom: 12,
                     display: 'flex',
                     flexWrap: 'wrap',
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     gap: 8,
+                    marginBottom: 10,
                   }}
                 >
-                  <span>
-                    Este producto conserva precios históricos en Bs sin vincular a USD. Al escribir cualquier precio USD arriba pasará al cálculo automático en dólares.
-                  </span>
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn-ghost mj-btn-sm"
-                    onClick={() => updateField('clearLegacyPrices', true)}
-                    disabled={saving}
+                  <h3 className="mj-form-section-title" style={{ margin: 0 }}>
+                    Precios base en USD y cálculo en bolivianos
+                  </h3>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 12 }}>
+                    <span className="mj-badge mj-badge-info">
+                      TC Compra: {activeRates.purchase.rate_decimal} Bs/USD
+                    </span>
+                    <span className="mj-badge mj-badge-info">
+                      TC Público: {activeRates.retail.rate_decimal} Bs/USD
+                    </span>
+                    <span className="mj-badge mj-badge-info">
+                      TC Mayorista: {activeRates.wholesale.rate_decimal} Bs/USD
+                    </span>
+                    <span className="mj-badge mj-badge-wholesale">
+                      Margen mín. mayorista: {formatCentsToBolivianos(minWholesaleMarginCents)}
+                    </span>
+                  </div>
+                </div>
+
+                {preservingLegacyBs && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      background: 'var(--mj-info-soft, #EAF6FC)',
+                      border: '1px solid var(--mj-border)',
+                      fontSize: 12.5,
+                      marginBottom: 12,
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
                   >
-                    Dejar sin precios (pendiente)
-                  </button>
-                </div>
-              )}
-
-              <div className="mj-form-row-3" style={{ marginBottom: 12 }}>
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="prod-cost-usd">
-                    Costo de compra USD
-                  </label>
-                  <input
-                    id="prod-cost-usd"
-                    type="text"
-                    inputMode="decimal"
-                    className={`mj-input ${fieldErrors.cost_usd_cents || fieldErrors.cost_cents ? 'has-error' : ''}`}
-                    placeholder="Pendiente (ej. 9.00)"
-                    value={form.costUsd}
-                    maxLength={14}
-                    onChange={(e) => updateField('costUsd', e.target.value, 'cost_usd_cents')}
-                    disabled={saving}
-                    aria-invalid={Boolean(fieldErrors.cost_usd_cents || fieldErrors.cost_cents)}
-                  />
-                  <span className="mj-field-hint">Solo visible para administración.</span>
-                  <FieldErrors messages={fieldErrors.cost_usd_cents ?? fieldErrors.cost_cents} />
-                </div>
-
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="prod-retail-usd">
-                    Precio público USD
-                  </label>
-                  <input
-                    id="prod-retail-usd"
-                    type="text"
-                    inputMode="decimal"
-                    className={`mj-input ${fieldErrors.retail_usd_cents || fieldErrors.retail_cents ? 'has-error' : ''}`}
-                    placeholder="Pendiente (ej. 9.00)"
-                    value={form.retailUsd}
-                    maxLength={14}
-                    onChange={(e) => updateField('retailUsd', e.target.value, 'retail_usd_cents')}
-                    disabled={saving}
-                    aria-invalid={Boolean(fieldErrors.retail_usd_cents || fieldErrors.retail_cents)}
-                  />
-                  <span className="mj-field-hint">Para 1 o 2 unidades del mismo SKU.</span>
-                  <FieldErrors messages={fieldErrors.retail_usd_cents ?? fieldErrors.retail_cents} />
-                </div>
-
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="prod-wholesale-usd">
-                    Precio mayorista USD
-                  </label>
-                  <input
-                    id="prod-wholesale-usd"
-                    type="text"
-                    inputMode="decimal"
-                    className={`mj-input ${fieldErrors.wholesale_usd_cents || fieldErrors.wholesale_cents ? 'has-error' : ''}`}
-                    placeholder="Pendiente (ej. 9.00)"
-                    value={form.wholesaleUsd}
-                    maxLength={14}
-                    onChange={(e) => updateField('wholesaleUsd', e.target.value, 'wholesale_usd_cents')}
-                    disabled={saving}
-                    aria-invalid={Boolean(fieldErrors.wholesale_usd_cents || fieldErrors.wholesale_cents)}
-                  />
-                  <span className="mj-field-hint">Desde 3 unidades del mismo SKU.</span>
-                  <FieldErrors messages={fieldErrors.wholesale_usd_cents ?? fieldErrors.wholesale_cents} />
-                </div>
-              </div>
-
-              <div className="mj-form-row-3">
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="prod-cost-bs-calc">
-                    Costo de compra Bs (calculado)
-                  </label>
-                  <input
-                    id="prod-cost-bs-calc"
-                    type="text"
-                    className="mj-input"
-                    style={{ background: 'var(--mj-surface-subtle, #F4F6F9)', fontWeight: 700 }}
-                    value={formatNullableCents(previewCostBsCents, 'Sin configurar')}
-                    readOnly
-                    tabIndex={-1}
-                  />
-                  <span className="mj-field-hint">Conserva 2 decimales exactos.</span>
-                </div>
-
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="prod-retail-bs-calc">
-                    Precio público Bs (calculado)
-                  </label>
-                  <input
-                    id="prod-retail-bs-calc"
-                    type="text"
-                    className="mj-input"
-                    style={{ background: 'var(--mj-surface-subtle, #F4F6F9)', fontWeight: 800 }}
-                    value={formatNullableCents(previewRetailBsCents, 'Sin configurar')}
-                    readOnly
-                    tabIndex={-1}
-                  />
-                  <span className="mj-field-hint">Redondeado hacia arriba al Bs entero.</span>
-                </div>
-
-                <div className="mj-field">
-                  <label className="mj-label" htmlFor="prod-wholesale-bs-calc">
-                    Precio mayorista Bs (calculado)
-                  </label>
-                  <input
-                    id="prod-wholesale-bs-calc"
-                    type="text"
-                    className="mj-input"
-                    style={{ background: 'var(--mj-surface-subtle, #F4F6F9)', fontWeight: 800 }}
-                    value={formatNullableCents(previewWholesaleBsCents, 'Sin configurar')}
-                    readOnly
-                    tabIndex={-1}
-                  />
-                  <span className="mj-field-hint">Redondeado hacia arriba al Bs entero.</span>
-                </div>
-              </div>
-
-              {previewCostBsCents !== null &&
-                [previewRetailBsCents, previewWholesaleBsCents].some(
-                  (price) => price !== null && price < previewCostBsCents,
-                ) && (
-                  <p className="mj-sense-warning" role="alert">
-                    Ojo: hay un precio de venta menor que el costo. Puedes guardarlo, pero revisa que sea a propósito.
-                  </p>
+                    <span>
+                      Este producto conserva precios históricos en Bs sin vincular a USD. Al escribir cualquier precio USD arriba pasará al cálculo automático en dólares.
+                    </span>
+                    <button
+                      type="button"
+                      className="mj-btn mj-btn-ghost mj-btn-sm"
+                      onClick={() => updateField('clearLegacyPrices', true)}
+                      disabled={saving}
+                    >
+                      Dejar sin precios (pendiente)
+                    </button>
+                  </div>
                 )}
 
-              <div className="mj-field" style={{ maxWidth: 280, marginTop: 12 }}>
-                <label className="mj-label" htmlFor="prod-wholesale-min">
-                  Mayorista desde
-                </label>
-                <div className="mj-input-suffix">
-                  <input
-                    id="prod-wholesale-min"
-                    type="text"
-                    inputMode="numeric"
-                    className={`mj-input ${fieldErrors.wholesale_min_units ? 'has-error' : ''}`}
-                    value={form.wholesaleMinUnits}
-                    maxLength={6}
-                    onChange={(e) =>
-                      updateField('wholesaleMinUnits', e.target.value, 'wholesale_min_units')
-                    }
-                    disabled={saving}
-                    aria-invalid={Boolean(fieldErrors.wholesale_min_units)}
-                    aria-describedby="prod-wholesale-min-hint"
-                  />
-                  <span aria-hidden="true">u.</span>
-                </div>
-                <span className="mj-field-hint" id="prod-wholesale-min-hint">
-                  Unidades del mismo SKU en una venta (por defecto 3 u.).
-                </span>
-                <FieldErrors messages={fieldErrors.wholesale_min_units} />
-              </div>
+                <div className="mj-form-row-3" style={{ marginBottom: 12 }}>
+                  <div className="mj-field">
+                    <label className="mj-label" htmlFor="prod-cost-usd">
+                      Costo de compra USD
+                    </label>
+                    <input
+                      id="prod-cost-usd"
+                      type="text"
+                      inputMode="decimal"
+                      className={`mj-input ${fieldErrors.cost_usd_cents || fieldErrors.cost_cents ? 'has-error' : ''}`}
+                      placeholder="Pendiente (ej. 9.00)"
+                      value={form.costUsd}
+                      maxLength={14}
+                      onChange={(e) => updateField('costUsd', e.target.value, 'cost_usd_cents')}
+                      disabled={saving}
+                      aria-invalid={Boolean(fieldErrors.cost_usd_cents || fieldErrors.cost_cents)}
+                    />
+                    <span className="mj-field-hint">Las cajeras no lo ven.</span>
+                    <FieldErrors messages={fieldErrors.cost_usd_cents ?? fieldErrors.cost_cents} />
+                  </div>
 
-              <span className="mj-field-hint" style={{ display: 'block', marginTop: 8 }}>
-                Puedes registrar el producto dejando los precios en blanco para asignarlos después de forma individual o en Edición masiva de precios.
-              </span>
-            </div>
+                  <div className="mj-field">
+                    <label className="mj-label" htmlFor="prod-retail-usd">
+                      Precio público USD
+                    </label>
+                    <input
+                      id="prod-retail-usd"
+                      type="text"
+                      inputMode="decimal"
+                      className={`mj-input ${fieldErrors.retail_usd_cents || fieldErrors.retail_cents ? 'has-error' : ''}`}
+                      placeholder="Pendiente (ej. 9.00)"
+                      value={form.retailUsd}
+                      maxLength={14}
+                      onChange={(e) => updateField('retailUsd', e.target.value, 'retail_usd_cents')}
+                      disabled={saving}
+                      aria-invalid={Boolean(fieldErrors.retail_usd_cents || fieldErrors.retail_cents)}
+                    />
+                    <span className="mj-field-hint">Para 1 o 2 unidades del mismo SKU.</span>
+                    <FieldErrors messages={fieldErrors.retail_usd_cents ?? fieldErrors.retail_cents} />
+                  </div>
+
+                  <div className="mj-field">
+                    <label className="mj-label" htmlFor="prod-wholesale-usd">
+                      Precio mayorista USD
+                    </label>
+                    <input
+                      id="prod-wholesale-usd"
+                      type="text"
+                      inputMode="decimal"
+                      className={`mj-input ${fieldErrors.wholesale_usd_cents || fieldErrors.wholesale_cents ? 'has-error' : ''}`}
+                      placeholder="Pendiente (ej. 9.00)"
+                      value={form.wholesaleUsd}
+                      maxLength={14}
+                      onChange={(e) => updateField('wholesaleUsd', e.target.value, 'wholesale_usd_cents')}
+                      disabled={saving}
+                      aria-invalid={Boolean(fieldErrors.wholesale_usd_cents || fieldErrors.wholesale_cents)}
+                    />
+                    <span className="mj-field-hint">Desde 3 unidades del mismo SKU.</span>
+                    <FieldErrors messages={fieldErrors.wholesale_usd_cents ?? fieldErrors.wholesale_cents} />
+                  </div>
+                </div>
+
+                <div className="mj-form-row-3">
+                  <div className="mj-field">
+                    <label className="mj-label" htmlFor="prod-cost-bs-calc">
+                      Costo de compra Bs (calculado)
+                    </label>
+                    <input
+                      id="prod-cost-bs-calc"
+                      type="text"
+                      className="mj-input"
+                      style={{ background: 'var(--mj-surface-subtle, #F4F6F9)', fontWeight: 700 }}
+                      value={formatNullableCents(previewCostBsCents, 'Sin configurar')}
+                      readOnly
+                      tabIndex={-1}
+                    />
+                    <span className="mj-field-hint">Conserva 2 decimales exactos.</span>
+                  </div>
+
+                  <div className="mj-field">
+                    <label className="mj-label" htmlFor="prod-retail-bs-calc">
+                      Precio público Bs (calculado)
+                    </label>
+                    <input
+                      id="prod-retail-bs-calc"
+                      type="text"
+                      className="mj-input"
+                      style={{ background: 'var(--mj-surface-subtle, #F4F6F9)', fontWeight: 800 }}
+                      value={formatNullableCents(previewRetailBsCents, 'Sin configurar')}
+                      readOnly
+                      tabIndex={-1}
+                    />
+                    <span className="mj-field-hint">Redondeado hacia arriba al Bs entero.</span>
+                  </div>
+
+                  <div className="mj-field">
+                    <label className="mj-label" htmlFor="prod-wholesale-bs-calc">
+                      Precio mayorista Bs (calculado)
+                    </label>
+                    <input
+                      id="prod-wholesale-bs-calc"
+                      type="text"
+                      className="mj-input"
+                      style={{ background: 'var(--mj-surface-subtle, #F4F6F9)', fontWeight: 800 }}
+                      value={formatNullableCents(previewWholesaleBsCents, 'Sin configurar')}
+                      readOnly
+                      tabIndex={-1}
+                    />
+                    <span className="mj-field-hint">Redondeado hacia arriba al Bs entero.</span>
+                  </div>
+                </div>
+
+                {previewCostBsCents !== null &&
+                  [previewRetailBsCents, previewWholesaleBsCents].some(
+                    (price) => price !== null && price < previewCostBsCents,
+                  ) && (
+                    <p className="mj-sense-warning" role="alert">
+                      Ojo: hay un precio de venta menor que el costo. Puedes guardarlo, pero revisa que sea a propósito.
+                    </p>
+                  )}
+
+                <div className="mj-field" style={{ maxWidth: 280, marginTop: 12 }}>
+                  <label className="mj-label" htmlFor="prod-wholesale-min">
+                    Mayorista desde
+                  </label>
+                  <div className="mj-input-suffix">
+                    <input
+                      id="prod-wholesale-min"
+                      type="text"
+                      inputMode="numeric"
+                      className={`mj-input ${fieldErrors.wholesale_min_units ? 'has-error' : ''}`}
+                      value={form.wholesaleMinUnits}
+                      maxLength={6}
+                      onChange={(e) =>
+                        updateField('wholesaleMinUnits', e.target.value, 'wholesale_min_units')
+                      }
+                      disabled={saving}
+                      aria-invalid={Boolean(fieldErrors.wholesale_min_units)}
+                      aria-describedby="prod-wholesale-min-hint"
+                    />
+                    <span aria-hidden="true">u.</span>
+                  </div>
+                  <span className="mj-field-hint" id="prod-wholesale-min-hint">
+                    Unidades del mismo SKU en una venta (por defecto 3 u.).
+                  </span>
+                  <FieldErrors messages={fieldErrors.wholesale_min_units} />
+                </div>
+
+                <span className="mj-field-hint" style={{ display: 'block', marginTop: 8 }}>
+                  Puedes registrar el producto dejando los precios en blanco para asignarlos después de forma individual o en Edición masiva de precios.
+                </span>
+              </div>
+            )}
 
             <div className="mj-form-section">
               <h3 className="mj-form-section-title">Formas de venta</h3>

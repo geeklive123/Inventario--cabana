@@ -26,13 +26,24 @@ class WarehouseRoleTest extends TestCase
         'POST api/admin/products',
         'PUT api/admin/products/{product}',
         'POST api/admin/product-images',
+        'GET api/admin/products/{product}/stocks',
+        'GET api/admin/products/{product}/audit-logs',
+        'GET api/branches',
+        'PUT api/branches/{branch}/stocks/{product}/configure',
     ];
+
+    private function warehouse(?int $branch = null): User
+    {
+        $user = User::factory()->create(['role' => 'warehouse']);
+        if ($branch !== null) DB::table('branch_user')->insert(['branch_id' => $branch, 'user_id' => $user->id]);
+
+        return $user;
+    }
 
     private function productPayload(array $changes = []): array
     {
         return $changes + [
-            'sku' => '00451', 'name' => 'Camión de madera', 'pricing_mode' => 'usd',
-            'cost_usd_cents' => 500, 'retail_usd_cents' => 900, 'wholesale_usd_cents' => 800,
+            'sku' => '00451', 'name' => 'Camión de madera',
             'image_urls' => [], 'sell_unit' => true, 'sell_dozen' => false, 'sell_box' => false, 'active' => true,
         ];
     }
@@ -110,6 +121,101 @@ class WarehouseRoleTest extends TestCase
             if ($status === 200) $response->assertJsonPath('data.0.stock.units', 77);
             $this->getJson('/api/admin/products')->assertOk()->assertJsonMissingPath('data.0.stock');
         }
+    }
+
+    public function test_warehouse_sees_cost_and_prices_but_cannot_set_them(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $usd = ['pricing_mode' => 'usd', 'cost_usd_cents' => 500, 'retail_usd_cents' => 900, 'wholesale_usd_cents' => 800, 'wholesale_min_units' => 6];
+        $linked = $this->actingAs($admin)->postJson('/api/admin/products', $this->productPayload($usd))->assertCreated()->json('id');
+        $legacy = $this->postJson('/api/admin/products', $this->productPayload([
+            'sku' => '00452', 'cost_cents' => 500, 'retail_cents' => 1000, 'wholesale_cents' => 800,
+        ]))->assertCreated()->json('id');
+        $audits = DB::table('product_price_audits')->count();
+
+        $this->actingAs($this->warehouse());
+        foreach ([$linked => '00451', $legacy => '00452'] as $id => $sku) {
+            $before = (array) DB::table('products')->find($id);
+            $this->getJson("/api/admin/products/{$id}")->assertOk()
+                ->assertJsonPath('cost_cents', $before['cost_cents'])->assertJsonPath('retail_cents', $before['retail_cents']);
+
+            // Editar los datos conserva costo, precios, versión y mínimo mayorista tal como estaban.
+            $this->putJson("/api/admin/products/{$id}", $this->productPayload(['sku' => $sku, 'name' => 'Camión azul']))
+                ->assertOk()->assertJsonPath('name', 'Camión azul')->assertJsonPath('retail_cents', $before['retail_cents']);
+            $after = (array) DB::table('products')->find($id);
+            $prices = array_flip(['cost_cents', 'retail_cents', 'wholesale_cents', 'cost_usd_cents', 'retail_usd_cents', 'wholesale_usd_cents',
+                'wholesale_min_units', 'pricing_version', 'prices_updated_at', 'prices_updated_by_user_id']);
+            $this->assertSame(array_intersect_key($before, $prices), array_intersect_key($after, $prices));
+        }
+
+        foreach (['pricing_mode' => 'usd', 'cost_usd_cents' => 1, 'retail_usd_cents' => 1, 'wholesale_usd_cents' => null,
+            'cost_cents' => 1, 'retail_cents' => 1, 'wholesale_cents' => null, 'wholesale_min_units' => 1] as $field => $value) {
+            $this->putJson("/api/admin/products/{$linked}", $this->productPayload(['name' => 'No guardar', $field => $value]))
+                ->assertUnprocessable()->assertJsonValidationErrors($field);
+            $this->postJson('/api/admin/products', $this->productPayload(['sku' => 'NUEVO', $field => $value]))
+                ->assertUnprocessable()->assertJsonValidationErrors($field);
+        }
+        $this->assertDatabaseHas('products', ['id' => $linked, 'name' => 'Camión azul']);
+        $this->assertDatabaseMissing('products', ['sku' => 'NUEVO']);
+
+        $this->postJson('/api/admin/products', $this->productPayload(['sku' => 'NUEVO']))->assertCreated()
+            ->assertJsonPath('cost_cents', null)->assertJsonPath('retail_cents', null)->assertJsonPath('wholesale_cents', null);
+        $this->assertSame($audits, DB::table('product_price_audits')->count());
+    }
+
+    public function test_warehouse_loads_initial_stock_once_and_only_in_an_assigned_branch(): void
+    {
+        $own = DB::table('branches')->insertGetId(['name' => 'Central']);
+        $other = DB::table('branches')->insertGetId(['name' => 'Norte']);
+        $product = DB::table('products')->insertGetId(['sku' => '00451', 'name' => 'Camión', 'sell_unit' => true, 'active' => true]);
+        $warehouse = $this->warehouse($own);
+        $this->actingAs($warehouse);
+        $load = fn (int $branch, array $changes = []) => $this->putJson("/api/branches/{$branch}/stocks/{$product}/configure",
+            $changes + ['mode' => 'controlled', 'physical_units' => 24, 'reason' => 'Stock inicial']);
+
+        $this->getJson('/api/branches')->assertOk()->assertExactJson([['id' => $own, 'name' => 'Central']]);
+        $this->getJson("/api/admin/products/{$product}/stocks")->assertOk()->assertJsonCount(1)
+            ->assertJsonPath('0.branch_id', $own)->assertJsonPath('0.configured', false);
+
+        $load($other)->assertForbidden();
+        // «Ilimitado» deja el producto sin control de existencias: lo decide inventario o administración.
+        $load($own, ['mode' => 'unlimited', 'physical_units' => null])->assertUnprocessable()->assertJsonValidationErrors('mode');
+        $this->assertDatabaseCount('stocks', 0);
+
+        // Mismo tope que los movimientos: almacén no puede corregir un número mal escrito.
+        $load($own, ['physical_units' => 100001])->assertUnprocessable()->assertJsonValidationErrors('physical_units');
+        $load($own)->assertCreated()->assertJsonPath('units', 24);
+        $this->assertDatabaseHas('inventory_movements', ['branch_id' => $own, 'product_id' => $product, 'user_id' => $warehouse->id, 'type' => 'initial', 'units_after' => 24]);
+        $load($own, ['physical_units' => 99])->assertUnprocessable();
+        $this->postJson("/api/branches/{$own}/stocks/{$product}/movements", ['type' => 'count', 'quantity' => 5, 'reason' => 'Conteo'])->assertForbidden();
+        $this->putJson("/api/branches/{$own}/stocks/{$product}/mode", ['mode' => 'unlimited'])->assertForbidden();
+        $this->assertDatabaseHas('stocks', ['branch_id' => $own, 'product_id' => $product, 'mode' => 'controlled', 'units' => 24]);
+        $this->getJson("/api/admin/products/{$product}/stocks")->assertOk()->assertJsonPath('0.units', 24);
+    }
+
+    public function test_initial_stock_rules_do_not_change_for_other_roles(): void
+    {
+        $branch = DB::table('branches')->insertGetId(['name' => 'Central']);
+        foreach (['admin' => 201, 'inventory' => 201, 'cashier' => 403] as $role => $status) {
+            $product = DB::table('products')->insertGetId(['sku' => $role, 'name' => 'Camión', 'sell_unit' => true, 'active' => true]);
+            $user = User::factory()->create(['role' => $role]);
+            DB::table('branch_user')->insert(['branch_id' => $branch, 'user_id' => $user->id]);
+            $this->actingAs($user)->putJson("/api/branches/{$branch}/stocks/{$product}/configure", ['mode' => 'unlimited', 'reason' => 'Stock inicial'])
+                ->assertStatus($status);
+        }
+    }
+
+    public function test_warehouse_reads_a_product_history_but_not_the_general_log(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Ana Admin']);
+        $id = $this->actingAs($admin)->postJson('/api/admin/products', $this->productPayload())->assertCreated()->json('id');
+        $this->getJson("/api/admin/products/{$id}/audit-logs")->assertOk()->assertJsonPath('data.0.ip', '127.0.0.1');
+
+        $this->actingAs($this->warehouse());
+        $this->getJson("/api/admin/products/{$id}/audit-logs")->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.action', 'product.created')->assertJsonPath('data.0.user_name', 'Ana Admin')
+            ->assertJsonPath('data.0.ip', null);
+        $this->getJson('/api/admin/audit-logs')->assertForbidden();
     }
 
     public function test_existing_roles_keep_their_access(): void

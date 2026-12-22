@@ -30,13 +30,20 @@ function json(body: unknown, status = 200): Response {
 
 describe('Rol Almacén', () => {
   let forbidden: string[];
+  let writes: Array<{ method: string; url: string; body: Record<string, unknown> }>;
+  let stocks: Array<Record<string, unknown>>;
 
   beforeEach(() => {
     forbidden = [];
+    writes = [];
+    stocks = [
+      { branch_id: 1, branch_name: 'Central', configured: false, mode: null, units: null, label: 'Sin configurar' },
+      { branch_id: 2, branch_name: 'Norte', configured: true, mode: 'controlled', units: 12, label: '12' },
+    ];
     window.history.replaceState(null, '', '/#/productos/42');
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url === '/api/csrf') return json({ csrf_token: 't' });
         if (url === '/api/me')
@@ -44,7 +51,24 @@ describe('Rol Almacén', () => {
         if (url === '/api/pos-capabilities') return json({});
         if (url === '/api/admin/product-categories') return json([]);
         if (url.startsWith('/api/admin/exchange-rates')) return json({ rates: null }, 500);
+        if (init?.method && init.method !== 'GET') {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          writes.push({ method: init.method, url, body });
+          if (url === '/api/admin/products') return json({ ...PRODUCT, ...body, id: 43, cost_cents: null, retail_cents: null, wholesale_cents: null }, 201);
+          if (url === '/api/admin/products/42') return json({ ...PRODUCT, ...body });
+          if (/^\/api\/branches\/1\/stocks\/\d+\/configure$/.test(url)) {
+            stocks[0] = { ...stocks[0], configured: true, mode: 'controlled', units: body.physical_units, label: String(body.physical_units) };
+            return json(stocks[0], 201);
+          }
+        }
         if (url === '/api/admin/products/42') return json(PRODUCT);
+        if (/^\/api\/admin\/products\/\d+\/stocks$/.test(url)) return json(stocks);
+        if (/^\/api\/admin\/products\/\d+\/audit-logs/.test(url))
+          return json({
+            data: [{ id: 1, created_at: '2026-12-22 12:00:00', user_id: 1, user_name: 'Ana Admin', action: 'product.updated', subject_type: 'product', subject_id: 42, subject_label: 'Camión', branch_id: null, branch_name: null, changes: [{ field: 'name', from: 'Camión', to: 'Camión de madera' }], meta: {}, ip: null }],
+            current_page: 1, per_page: 5, total: 1, last_page: 1,
+          });
+        if (url === '/api/branches') return json([{ id: 1, name: 'Central' }]);
         if (url.startsWith('/api/admin/products?'))
           return json({ data: [PRODUCT], current_page: 1, per_page: 25, total: 1, last_page: 1 });
         // Igual que el servidor: todo lo demás está prohibido para este rol.
@@ -85,7 +109,56 @@ describe('Rol Almacén', () => {
     expect(forbidden).toEqual([]);
   });
 
-  it('la cuenta de almacén se crea sin sucursal; la de cajera la sigue exigiendo', async () => {
+  it('muestra costo y precios sin campos para cambiarlos y no los envía al guardar', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar Camión de madera' }));
+    expect(await screen.findByLabelText('SKU *')).toHaveValue('00451');
+    const prices = screen.getByRole('region', { name: 'Costo y precios' });
+    expect(prices).toHaveTextContent('Bs. 5.00');
+    expect(prices).toHaveTextContent('Bs. 10.00');
+    expect(prices).toHaveTextContent('Bs. 8.00');
+    expect(prices.querySelector('input')).toBeNull();
+    for (const id of ['prod-cost-usd', 'prod-retail-usd', 'prod-wholesale-usd', 'prod-wholesale-min']) {
+      expect(document.getElementById(id)).toBeNull();
+    }
+
+    fireEvent.change(document.getElementById('prod-name')!, { target: { value: 'Camión azul' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].body.name).toBe('Camión azul');
+    expect(Object.keys(writes[0].body).filter((key) => /cents|pricing|wholesale/.test(key))).toEqual([]);
+  });
+
+  it('después de crear un producto ofrece cargar su stock inicial, una sola vez, y muestra el historial', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nuevo producto' }));
+    fireEvent.change(document.getElementById('prod-sku')!, { target: { value: '00999' } });
+    fireEvent.change(document.getElementById('prod-name')!, { target: { value: 'Tren' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear producto' }));
+
+    const quantity = await screen.findByLabelText('Stock inicial en Central');
+    expect(screen.getByText('12 u.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Stock inicial en Norte')).not.toBeInTheDocument();
+    expect(await screen.findByText(/Ana Admin/)).toBeInTheDocument();
+
+    fireEvent.change(quantity, { target: { value: '1,5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cargar stock en Central' }));
+    expect(await screen.findByText(/Usa solo números enteros/)).toBeInTheDocument();
+    expect(writes).toHaveLength(1);
+
+    fireEvent.change(quantity, { target: { value: '24' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cargar stock en Central' }));
+    expect(await screen.findByText('24 u.')).toBeInTheDocument();
+    expect(writes[1]).toEqual({
+      method: 'PUT',
+      url: '/api/branches/1/stocks/43/configure',
+      body: { mode: 'controlled', physical_units: 24, reason: 'Stock inicial' },
+    });
+    expect(screen.queryByLabelText('Stock inicial en Central')).not.toBeInTheDocument();
+    expect(forbidden).toEqual([]);
+  });
+
+  it('la cuenta de almacén también exige sucursal, porque carga stock en ella', async () => {
     const posts: string[] = [];
     vi.stubGlobal(
       'fetch',
@@ -94,7 +167,8 @@ describe('Rol Almacén', () => {
         if (url === '/api/csrf') return json({ csrf_token: 't' });
         if (init?.method && init.method !== 'GET') {
           posts.push(`${init.method} ${url} ${String(init.body)}`);
-          return json({ id: 9, name: 'Alma Cen', email: 'alma@example.test', role: 'warehouse', active: true, branch_ids: [] }, 201);
+          const branch_ids = url.endsWith('/branches') ? [1] : [];
+          return json({ id: 9, name: 'Alma Cen', email: 'alma@example.test', role: 'warehouse', active: true, branch_ids }, 201);
         }
         if (url === '/api/admin/branches') return json([{ id: 1, name: 'Central' }, { id: 2, name: 'Norte' }]);
         return json([]);
@@ -105,25 +179,60 @@ describe('Rol Almacén', () => {
     fireEvent.change(screen.getByLabelText('Nombre completo'), { target: { value: 'Alma Cen' } });
     fireEvent.change(screen.getByLabelText('Correo electrónico'), { target: { value: 'alma@example.test' } });
     fireEvent.change(document.querySelector('[data-field="password"]')!, { target: { value: 'ClaveSeguraAlmacen2026!' } });
+    fireEvent.change(document.getElementById('create-user-role')!, { target: { value: 'warehouse' } });
     const form = document.querySelector('form.mj-form-grid')!;
 
     fireEvent.submit(form);
     expect(await screen.findByText(/Marca al menos una sucursal/)).toBeInTheDocument();
     expect(posts).toEqual([]);
 
-    fireEvent.change(document.getElementById('create-user-role')!, { target: { value: 'warehouse' } });
-    expect(document.querySelector('[data-field="branch_ids"]')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Central/ }));
     fireEvent.submit(form);
-    await waitFor(() => expect(posts).toHaveLength(1));
+    await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[0]).toContain('"role":"warehouse"');
-    expect(await screen.findByText('No necesita sucursal')).toBeInTheDocument();
+    expect(posts[1]).toContain('/api/admin/users/9/branches');
   });
 
-  it('agrega varios productos solo al catálogo, sin elegir sucursal ni stock', async () => {
+  it('agrega varios productos sin precios y con su cantidad de stock', async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Agregar varios' }));
-    await waitFor(() => expect(screen.getAllByText('Sin stock inicial').length).toBeGreaterThan(0));
-    expect(document.getElementById('bulk-branch-select')).toBeNull();
+    const quantity = await screen.findByLabelText('Cantidad de stock fila 1');
+    expect(screen.queryByLabelText('Precio público fila 1')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Precio mayorista fila 1')).not.toBeInTheDocument();
+    expect(screen.queryByText(/ilimitado/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/ilimitado/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: 'Mostrar código de fábrica' }));
+    expect(screen.queryByLabelText('Costo fila 1')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Código SKU fila 1'), { target: { value: '00999' } });
+    fireEvent.change(screen.getByLabelText('Nombre del juguete fila 1'), { target: { value: 'Tren' } });
+    // Sin cantidad la fila no se guarda: la carga es una sola vez.
+    expect(screen.getByRole('button', { name: 'Guardar productos' })).toBeDisabled();
+    fireEvent.change(quantity, { target: { value: '30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar 1 producto listo' }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(Object.keys(writes[0].body).filter((key) => /cents|pricing|wholesale/.test(key))).toEqual([]);
+    expect(writes[1].body).toMatchObject({ mode: 'controlled', physical_units: 30 });
     expect(forbidden).toEqual([]);
+  });
+
+  it('no confunde precios pegados desde Excel con cantidades de stock', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Agregar varios' }));
+    const sku = await screen.findByLabelText('Código SKU fila 1');
+    const paste = (text: string) => fireEvent.paste(sku, { clipboardData: { files: [], getData: () => text } });
+
+    paste('00999\tTren\tVehículos\t55\t48\t24');
+    expect(await screen.findByText(/más columnas/)).toBeInTheDocument();
+    expect(sku).toHaveValue('');
+
+    paste('Código\tNombre\tCategoría\tPrecio público\n00999\tTren\tVehículos\t55');
+    expect(await screen.findByText(/trae columnas de costo o precio/)).toBeInTheDocument();
+    expect(sku).toHaveValue('');
+
+    paste('00999\tTren\tVehículos\t24\n00998\tBarco\tVehículos\t');
+    await waitFor(() => expect(sku).toHaveValue('00999'));
+    expect(screen.getByLabelText('Cantidad de stock fila 1')).toHaveValue('24');
+    expect(screen.getByLabelText('Cantidad de stock fila 2')).toHaveValue('');
   });
 });

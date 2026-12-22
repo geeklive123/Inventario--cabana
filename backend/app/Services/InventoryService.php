@@ -7,17 +7,22 @@ use Illuminate\Validation\ValidationException;
 class InventoryService {
     private const MAX_UNITS = 4294967295;
     private function fail(string $message): never { throw ValidationException::withMessages(['inventory'=>$message]); }
-    public function authorize(int $user, int $branch, bool $write=false): void {
+    private const WRITE_ROLES = ['admin','inventory'];
+    /** La carga inicial también la hace almacén; el resto de los movimientos no. */
+    private const INITIAL_ROLES = ['admin','inventory','warehouse'];
+    public function authorizeInitial(int $user, int $branch): void { $this->authorize($user,$branch,true,self::INITIAL_ROLES); }
+    public function authorize(int $user, int $branch, bool $write=false, array $writeRoles=self::WRITE_ROLES): void {
         if (!DB::table('branch_user')->where('user_id',$user)->where('branch_id',$branch)->exists()) abort(403);
-        if ($write && !in_array(DB::table('users')->where('id',$user)->value('role'),['admin','inventory'],true)) abort(403);
+        if ($write && !in_array(DB::table('users')->where('id',$user)->value('role'),$writeRoles,true)) abort(403);
     }
     private function lockProduct(int $product): void {
         if (!DB::table('products')->where('id',$product)->lockForUpdate()->first()) abort(404);
     }
-    private function lockAuthorization(int $user, int $branch): void {
+    private function lockAuthorization(int $user, int $branch, array $roles=self::WRITE_ROLES): object {
         $actor=DB::table('users')->where('id',$user)->lockForUpdate()->first();
-        if (!$actor || !$actor->active || !in_array($actor->role,['admin','inventory'],true)
+        if (!$actor || !$actor->active || !in_array($actor->role,$roles,true)
             || !DB::table('branch_user')->where('user_id',$user)->where('branch_id',$branch)->exists()) abort(403);
+        return $actor;
     }
     private function lockStock(int $branch, int $product): ?object {
         return DB::table('stocks')->where('branch_id',$branch)->where('product_id',$product)->lockForUpdate()->first();
@@ -41,13 +46,16 @@ class InventoryService {
         return $quantity;
     }
     public function configure(int $user,int $branch,int $product,string $mode,?int $physical,string $reason): void {
-        $this->authorize($user,$branch,true);
+        $this->authorizeInitial($user,$branch);
         if (!in_array($mode,['controlled','unlimited'],true)) $this->fail('Modalidad inválida.');
         if (trim($reason)==='' || mb_strlen($reason)>255) $this->fail('Motivo inválido.');
         if ($mode === 'controlled') $physical=$this->quantity($physical);
         elseif ($physical !== null) $this->fail('No se admite cantidad para inventario ilimitado.');
         DB::transaction(function () use ($user,$branch,$product,$mode,$physical,$reason) {
-            $this->lockAuthorization($user,$branch);
+            $actor=$this->lockAuthorization($user,$branch,self::INITIAL_ROLES);
+            // «Ilimitado» deja el producto sin control de existencias: no lo decide almacén.
+            if ($actor->role === 'warehouse' && $mode !== 'controlled')
+                throw ValidationException::withMessages(['mode'=>'Almacén carga el stock inicial como cantidad.']);
             $this->lockProduct($product);
             if ($this->lockStock($branch,$product)) $this->fail('El inventario ya está configurado.');
             DB::table('stocks')->insert(['branch_id'=>$branch,'product_id'=>$product,'mode'=>$mode,'units'=>$physical ?? 0]);

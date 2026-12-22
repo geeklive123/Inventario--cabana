@@ -100,7 +100,7 @@ class ProductController extends Controller {
         $scope=$request->validate(['branch_id'=>'sometimes|integer|min:1','stock'=>'sometimes|in:controlled,unlimited,unconfigured,out',
             'category'=>'sometimes|nullable|string|max:255','sort'=>'sometimes|in:name,newest,price_asc,price_desc,stock_asc,stock_desc']);
         $branch=$scope['branch_id'] ?? null;
-        // Almacén trabaja solo con el catálogo: no consulta stock, aunque tenga una sucursal asignada.
+        // Almacén trabaja solo con el catálogo: no lista el stock por sucursal; el de cada producto lo ve en su ficha.
         abort_if($branch !== null && $request->user()->role === 'warehouse',403);
         if ($branch !== null)
             abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
@@ -219,6 +219,13 @@ class ProductController extends Controller {
             throw ValidationException::withMessages(['presentations'=>'Un producto activo requiere al menos una presentación.']);
         }
 
+        // Almacén ve costo y precios pero no los define: se rechaza el intento y se conserva lo que ya tenía el producto.
+        $keepPrices=$request->user()->role === 'warehouse';
+        if ($keepPrices) {
+            $sent=array_intersect(self::PRICE_FIELDS,array_keys($request->all()));
+            if ($sent !== []) throw ValidationException::withMessages(array_fill_keys($sent,'Tu cuenta de almacén no puede cambiar costo ni precios.'));
+        }
+
         $hasUsdKeys=$request->input('pricing_mode') === 'usd'
             || array_key_exists('cost_usd_cents',$request->all())
             || array_key_exists('retail_usd_cents',$request->all())
@@ -228,7 +235,11 @@ class ProductController extends Controller {
         $isExplicitUnpriced=!$hasUsdKeys
             && (!$hasDirectBsKeys || ($request->input('retail_cents') === null && $request->input('wholesale_cents') === null && $request->input('cost_cents') === null));
 
-        if ($hasUsdKeys || $isExplicitUnpriced) {
+        if ($keepPrices) {
+            $prices=self::priceSnapshot($existing);
+            [$costUsd,$retailUsd,$wholesaleUsd]=[$prices['cost_usd_cents'],$prices['retail_usd_cents'],$prices['wholesale_usd_cents']];
+            [$costCents,$retailCents,$wholesaleCents]=[$prices['cost_cents'],$prices['retail_cents'],$prices['wholesale_cents']];
+        } elseif ($hasUsdKeys || $isExplicitUnpriced) {
             $costUsd=$this->pricing->parseNullableUsdCents($request->input('cost_usd_cents'),'cost_usd_cents','El costo de compra USD',true);
             $retailUsd=$this->pricing->parseNullableUsdCents($request->input('retail_usd_cents'),'retail_usd_cents','El precio público USD',true);
             $wholesaleUsd=$this->pricing->parseNullableUsdCents($request->input('wholesale_usd_cents'),'wholesale_usd_cents','El precio mayorista USD',true);
@@ -306,6 +317,10 @@ class ProductController extends Controller {
             'active'=>$data['active'],
         ] + (array_key_exists('wholesale_min_units',$data) ? ['wholesale_min_units'=>$data['wholesale_min_units']] : []);
     }
+
+    /** Todo lo que define costo o precios en una solicitud de producto. */
+    private const PRICE_FIELDS=['pricing_mode','cost_usd_cents','retail_usd_cents','wholesale_usd_cents',
+        'cost_cents','retail_cents','wholesale_cents','wholesale_min_units'];
 
     /** Campos del producto que registra la bitácora, con tipos estables para comparar. */
     private const AUDIT_FIELDS=['sku','factory_code','name','description','category','brand',
