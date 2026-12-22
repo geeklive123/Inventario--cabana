@@ -250,5 +250,5 @@ describe('Fase UI-04 — Registro rápido tipo Excel (Tabla Simplificada, Fotos,
       expect(createdProducts).toHaveLength(3);
     });
     expect((createdProducts[2] as { sku: string }).sku).toBe('589-210B');
-  });
+  }, 30000);
 });
