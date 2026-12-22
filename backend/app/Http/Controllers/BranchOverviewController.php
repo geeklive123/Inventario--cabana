@@ -64,7 +64,7 @@ class BranchOverviewController extends Controller {
     public function count(Request $request, InventoryService $inventory, PosIdempotency $idempotency, int $branch) {
         $this->branch($request,$branch);
         $integer=fn($attribute,$value,$fail)=>is_int($value) && $value >= 0 ? null : $fail('Debe ser un número entero desde 0.');
-        $data=$request->validate(['product_id'=>'required|integer|min:1','units'=>['required',$integer],'expected_units'=>['present','nullable',$integer]]);
+        $data=$request->validate(['product_id'=>'required|integer|min:1','units'=>['required',$integer,InventoryController::saneUnits()],'expected_units'=>['present','nullable',$integer]]);
         $payload=['branch_id'=>$branch,'product_id'=>(int)$data['product_id'],'units'=>$data['units'],'expected_units'=>$data['expected_units']];
         return $idempotency->execute($request,'stock_count',$payload,201,function () use ($request,$inventory,$payload,$branch) {
             $inventory->physicalCount($request->user()->id,$branch,$payload['product_id'],$payload['units'],$payload['expected_units']);

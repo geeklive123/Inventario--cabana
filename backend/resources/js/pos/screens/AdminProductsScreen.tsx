@@ -1549,6 +1549,15 @@ export function AdminProductsScreen({
                 </div>
               </div>
 
+              {previewCostBsCents !== null &&
+                [previewRetailBsCents, previewWholesaleBsCents].some(
+                  (price) => price !== null && price < previewCostBsCents,
+                ) && (
+                  <p className="mj-sense-warning" role="alert">
+                    Ojo: hay un precio de venta menor que el costo. Puedes guardarlo, pero revisa que sea a propósito.
+                  </p>
+                )}
+
               <div className="mj-field" style={{ maxWidth: 280, marginTop: 12 }}>
                 <label className="mj-label" htmlFor="prod-wholesale-min">
                   Mayorista desde

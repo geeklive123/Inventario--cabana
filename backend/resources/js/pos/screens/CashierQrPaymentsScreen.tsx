@@ -302,7 +302,7 @@ export function CashierQrPaymentsScreen({
     <section className="mj-page">
       <div className="mj-page-header">
         <div>
-          <h1 className="mj-page-title">Pagos QR de Caja</h1>
+          <h1 className="mj-page-title">Cobros QR</h1>
           <p className="mj-page-subtitle">
             Revisa si un QR ya fue pagado.
           </p>

@@ -135,7 +135,7 @@ function installPosMock(opts: MockOptions = {}) {
 async function openPos() {
   render(<App />);
   // La cajera entra directo a Vender: con su caja ya abierta, pasa al cobro sin pasos intermedios.
-  await waitFor(() => expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument());
   await waitFor(() => expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled());
 }
 
@@ -186,7 +186,7 @@ describe('Caja QA — Vender', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Mi turno$/i }));
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Mi turno' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /^Vender$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Caja$/i }));
 
     await waitFor(() => expect(screen.getByLabelText('Cantidad de Pelota Saltarina')).toHaveValue('2'));
     expect(screen.getByText(/Recuperamos el carrito/)).toBeInTheDocument();
@@ -292,7 +292,7 @@ describe('Caja QA — llegada después de iniciar sesión', () => {
     fireEvent.change(screen.getByLabelText('Contraseña', { exact: true }), { target: { value: 'clave-segura-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ingresar' }));
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument());
     // Con la caja ya abierta entra al cobro, no al selector de cajas.
     await waitFor(() => expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled());
     expect(screen.getByText(/Caja 2 · Sesión #88/)).toBeInTheDocument();
@@ -301,7 +301,7 @@ describe('Caja QA — llegada después de iniciar sesión', () => {
       .getAllByRole('button')
       .filter((b) => b.classList.contains('mj-nav-btn'))
       .map((b) => b.textContent?.trim());
-    expect(items).toEqual(['Vender', 'Mi turno', 'Productos']);
-    expect(within(nav).getByRole('button', { name: /^Vender$/ })).toHaveAttribute('aria-current', 'page');
+    expect(items).toEqual(['Caja', 'Mi turno', 'Productos']);
+    expect(within(nav).getByRole('button', { name: /^Caja$/ })).toHaveAttribute('aria-current', 'page');
   });
 });

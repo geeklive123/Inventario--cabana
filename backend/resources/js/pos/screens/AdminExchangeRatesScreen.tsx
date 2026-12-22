@@ -63,6 +63,37 @@ function formatUsdCents(cents: number): string {
   return `USD ${whole}.${frac}`;
 }
 
+/** Cambios que suelen ser un error de tecleo o que hacen vender a pérdida. No bloquean: avisan. */
+function riskyRateMessages(
+  current: Record<ExchangeRateType, { rate_decimal: string }>,
+  purchase: string,
+  retail: string,
+  wholesale: string,
+): string[] {
+  const value = (raw: string) => Number(raw.trim().replace(',', '.'));
+  const messages: string[] = [];
+  const entries = [
+    ['compra', 'purchase', purchase],
+    ['público', 'retail', retail],
+    ['mayorista', 'wholesale', wholesale],
+  ] as const;
+  for (const [label, type, raw] of entries) {
+    const before = Number(current[type].rate_decimal);
+    const change = before > 0 ? (value(raw) - before) / before : 0;
+    if (Math.abs(change) >= 0.2) {
+      messages.push(
+        `El tipo de cambio ${label} ${change > 0 ? 'sube' : 'baja'} ${Math.round(Math.abs(change) * 100)} %. Revisa el número antes de confirmar.`,
+      );
+    }
+  }
+  for (const [label, , raw] of entries.slice(1)) {
+    if (value(raw) < value(purchase)) {
+      messages.push(`El tipo de cambio ${label} queda por debajo del de compra: podrías vender a pérdida.`);
+    }
+  }
+  return messages;
+}
+
 export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScreenProps) {
   const [rates, setRates] = useState<ExchangeRatesMap | null>(null);
   const [minMargin, setMinMargin] = useState<MinWholesaleMarginInfo>(DEFAULT_MIN_MARGIN);
@@ -562,6 +593,12 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
               {preview.total_distinct_affected_products === 1 ? 'producto vinculado' : 'productos vinculados'}.
               Las ventas históricas y los intentos QR ya generados no se modifican.
             </div>
+
+            {rates && riskyRateMessages(rates, purchaseInput, retailInput, wholesaleInput).map((message) => (
+              <p key={message} className="mj-sense-warning" role="alert">
+                {message}
+              </p>
+            ))}
 
             {(preview.wholesale_above_retail_warnings_count ?? 0) > 0 && (
               <div

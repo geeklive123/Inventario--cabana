@@ -45,7 +45,7 @@ class InventoryController extends Controller {
     }
     public function configure(Request $request, InventoryService $inventory, int $branch, int $product) {
         $inventory->authorize($request->user()->id,$branch,true);
-        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger()], 'reason'=>['required','string','max:255',TextInput::plain()]]);
+        $data=$request->validate(['mode'=>'required|in:controlled,unlimited','physical_units'=>['nullable',$this->exactInteger()], 'reason'=>['required','string','max:255',TextInput::plain(),TextInput::meaningful(3)]]);
         $inventory->configure($request->user()->id,$branch,$product,$data['mode'],$data['physical_units'] ?? null,$data['reason']);
         return response()->json($inventory->read($request->user()->id,$branch,$product),201);
     }
@@ -57,7 +57,7 @@ class InventoryController extends Controller {
     }
     public function move(Request $request, InventoryService $inventory, PosIdempotency $idempotency, int $branch, int $product) {
         $inventory->authorize($request->user()->id,$branch,true);
-        $data=$request->validate(['type'=>'required|in:entry,adjustment,count','quantity'=>['required',$this->exactInteger()], 'reason'=>['required','string','max:255',TextInput::plain()]]);
+        $data=$request->validate(['type'=>'required|in:entry,adjustment,count','quantity'=>['required',$this->exactInteger(),self::saneUnits()], 'reason'=>['required','string','max:255',TextInput::plain(),TextInput::meaningful(3)]]);
         // Igual que ventas y caja: misma clave + mismo cuerpo repite la respuesta; otro cuerpo responde 409.
         $payload=['branch_id'=>$branch,'product_id'=>$product,'type'=>$data['type'],'quantity'=>$data['quantity'],'reason'=>(string)TextInput::trim($data['reason'])];
         return $idempotency->execute($request,'inventory_movement',$payload,201,function () use ($request,$inventory,$payload,$branch,$product) {
@@ -108,5 +108,12 @@ class InventoryController extends Controller {
             return $row;
         }));
         return response()->json($page);
+    }
+    /** Evita cargar cantidades absurdas por un error de tecleo. */
+    public static function saneUnits(): \Closure {
+        return function ($attribute,$value,$fail) {
+            $max=(int)config('pos.max_stock_units',100000);
+            if (is_int($value) && abs($value) > $max) $fail('La cantidad no puede superar '.number_format($max,0,',','.').' unidades. Revisa el número.');
+        };
     }
 }

@@ -74,3 +74,24 @@
   .mj-stats-grid.mj-report-stats .mj-stat-icon { display: none; }
   .mj-stats-grid.mj-report-stats .mj-stat-value { font-size: 16px !important; }
 }
+
+/* Avisos de valores que parecen un error. */
+.mj-sense-warning { margin: 8px 0 0; padding: 10px 14px; border: 1px solid #f59e0b; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: 13px; font-weight: 600; }
+
+/* Menú: grupo «QR Económico». */
+.mj-sidebar .mj-nav-group > svg:last-child { margin-left: auto; transition: transform 0.15s ease; }
+.mj-sidebar .mj-nav-group[aria-expanded='true'] > svg:last-child { transform: rotate(90deg); }
+.mj-sidebar .mj-nav-sub { display: flex; flex-direction: column; gap: 2px; margin-left: 20px; }
+
+/* Método de pago: tres botones iguales, icono arriba y una sola línea de nombre. */
+.mj-pay-methods-grid.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mj-pay-methods-grid.is-three > :nth-child(3) { grid-column: auto; }
+.mj-pay-methods-grid.is-three > .mj-pay-method-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 76px; padding: 10px 4px; text-align: center; }
+.mj-pay-methods-grid.is-three .mj-pay-method-title { font-size: 13px; line-height: 1.25; }
+/* La descripción queda para lectores de pantalla; solo se muestra si explica por qué no se puede usar. */
+.mj-pay-methods-grid.is-three .mj-pay-method-btn:not(.is-qr-disabled) .mj-pay-method-sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mj-pay-methods-grid.is-three .is-qr-disabled .mj-pay-method-sub { font-size: 11px; line-height: 1.2; }
+.mj-pay-methods-grid.is-three > .mj-pay-method-btn { position: relative; }
+
+/* El panel de cobro nunca se ensancha más que su tarjeta (pago mixto). */
+.mj-pos-checkout-panel .mj-form-grid { grid-template-columns: minmax(0, 1fr); }

@@ -231,7 +231,7 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
 
     // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
       expect(screen.getByText(/Caja 1 · Sesión #88/i)).toBeInTheDocument();
     });
     // El encabezado ya no repite el nombre de la cajera (está en el menú lateral)
@@ -433,7 +433,7 @@ describe('Sprint 04 — Punto de Venta, cotización mayorista y reintento seguro
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
       expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled();
     });
 
@@ -658,7 +658,7 @@ describe('Sprint 04 — Apertura idempotente, movimientos de caja, cierre y valo
 
     // 1) Sin caja abierta, Vender muestra las cajas para abrir una
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
       expect(screen.getByText('Caja 2')).toBeInTheDocument();
     });
 

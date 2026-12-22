@@ -76,7 +76,7 @@ class ReceiptController extends Controller {
             'lines'=>'required|array|list|min:1|max:'.ReceiptService::MAX_LINES,
             'lines.*'=>'required|array',
             'lines.*.sku'=>['required','string','max:255',TextInput::plain()],
-            'lines.*.units'=>['required',$integer(1)],
+            'lines.*.units'=>['required',$integer(1),InventoryController::saneUnits()],
             'lines.*.unit_cost_cents'=>['nullable',$integer(0)],
         ],['lines.required'=>'Agrega al menos un producto.','lines.min'=>'Agrega al menos un producto.']);
         $lines=array_map(fn($l)=>['sku'=>(string)TextInput::trim($l['sku']),'units'=>$l['units'],'unit_cost_cents'=>$l['unit_cost_cents'] ?? null],$data['lines']);

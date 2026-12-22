@@ -65,7 +65,7 @@ class RegisterSessionController extends Controller {
         $data=$request->validate(['type'=>'required|in:in,out','amount_cents'=>['required',function ($attribute,$value,$fail) use ($max) {
             if (!is_int($value) || $value<1) $fail('El monto debe ser un entero positivo de centavos.');
             elseif ($value>$max) $fail('El monto máximo por movimiento es Bs '.number_format($max/100,0,',','.').'.');
-        }], 'reason'=>['required','string','max:255',TextInput::plain()]]);
+        }], 'reason'=>['required','string','max:255',TextInput::plain(),TextInput::meaningful(3)]]);
         $data['reason']=(string)TextInput::trim($data['reason']);
         $payload=['session_id'=>$session,'type'=>$data['type'],'amount_cents'=>$data['amount_cents'],'reason'=>$data['reason']];
         return $idempotency->execute($request,'cash_movement',$payload,201,fn()=>['movement_id'=>$pos->cashMovement($request->user()->id,$session,$payload['type'],$payload['amount_cents'],$payload['reason'])]);

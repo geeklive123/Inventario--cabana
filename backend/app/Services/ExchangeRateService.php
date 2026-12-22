@@ -169,9 +169,11 @@ class ExchangeRateService
         $frac = (int) $fracStr;
 
         $scaled = $whole * self::SCALE + $frac;
-        if ($scaled < 100 || $scaled > self::MAX_RATE_SCALED) {
+        $min = (int) config('pos.min_exchange_rate', 1);
+        $max = (int) config('pos.max_exchange_rate', 100);
+        if ($scaled < $min * self::SCALE || $scaled > $max * self::SCALE) {
             throw ValidationException::withMessages([
-                $field => 'El tipo de cambio debe ser mayor a 0.01 y menor o igual a 100000.00 Bs/USD.',
+                $field => "El tipo de cambio debe estar entre {$min} y {$max} Bs por dólar. Revisa el número.",
             ]);
         }
 

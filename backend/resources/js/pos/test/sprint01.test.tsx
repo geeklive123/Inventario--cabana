@@ -159,7 +159,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
 
     // La cajera entra directo a Vender (sin Panel)
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
     });
 
     // No debe ver secciones administrativas en el menú lateral: solo Vender, Mi turno y Productos
@@ -169,7 +169,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
         .getAllByRole('button')
         .filter((b) => b.classList.contains('mj-nav-btn'))
         .map((b) => b.textContent?.trim()),
-    ).toEqual(['Vender', 'Mi turno', 'Productos']);
+    ).toEqual(['Caja', 'Mi turno', 'Productos']);
     expect(screen.queryByText('Asignación de sucursales')).not.toBeInTheDocument();
     expect(screen.queryByText('Cajas por sucursal')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Panel$/i })).not.toBeInTheDocument();
@@ -184,7 +184,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
     expect(window.localStorage.getItem('cabana:sidebar-collapsed')).toBe('1');
     // En modo compacto los nombres siguen disponibles para lectores de pantalla.
-    expect(screen.getByRole('button', { name: /^Vender$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Caja$/i })).toBeInTheDocument();
     fireEvent.click(expandBtn);
     expect(screen.getByRole('button', { name: 'Contraer menú' })).toBeInTheDocument();
     expect(window.localStorage.getItem('cabana:sidebar-collapsed')).toBe('0');
@@ -237,7 +237,7 @@ describe('Sprint 01 — Pantallas y visibilidad por rol', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Sucursal Sur' })).toBeInTheDocument();
     });
 

@@ -99,7 +99,7 @@ describe('Fase UI-09 — Bloqueo estricto del cobro QR en aplicación normal y p
 
     // 1) En el POS normal (cajera con caja abierta) el cobro QR sigue estrictamente deshabilitado
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
     });
     expect(await screen.findByRole('button', { name: /Pago QR.*Aún no disponible/i })).toBeDisabled();
     cashierView.unmount();
@@ -112,13 +112,14 @@ describe('Fase UI-09 — Bloqueo estricto del cobro QR en aplicación normal y p
       expect(screen.getByRole('heading', { name: 'Panel' })).toBeInTheDocument();
     });
     const mainNav = screen.getByRole('complementary', { name: 'Navegación principal' });
-    expect(within(mainNav).queryByRole('button', { name: /^Vender$/i })).not.toBeInTheDocument();
+    expect(within(mainNav).queryByRole('button', { name: /^Caja$/i })).not.toBeInTheDocument();
     expect(within(mainNav).queryByRole('button', { name: /^Mi turno$/i })).not.toBeInTheDocument();
 
     // 3) En Cobros QR bajo modo producción no aparece el laboratorio simulado
-    fireEvent.click(screen.getByRole('button', { name: /^Cobros QR$/i }));
+    fireEvent.click(within(mainNav).getByRole('button', { name: /^QR Económico$/i }));
+    fireEvent.click(within(mainNav).getByRole('button', { name: /^Incidencias$/i }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Cobros QR' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Incidencias QR' })).toBeInTheDocument();
     });
     expect(
       screen.queryByText(/ENTORNO DE PRUEBA VISUAL UI-09/i),
@@ -265,7 +266,7 @@ describe('Fase UI-09 — Flujo completo de cobro QR simulado en pruebas (espera,
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
     });
 
     fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
