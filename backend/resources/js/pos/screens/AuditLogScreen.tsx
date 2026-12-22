@@ -1,3 +1,4 @@
+import { useRemembered } from '../utils/viewMemory';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listAdminUsers, listAuditLogs } from '../api/client';
 import { ApiError } from '../api/errors';
@@ -36,12 +37,12 @@ export function AuditLogScreen({ onOpenProduct }: AuditLogScreenProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [people, setPeople] = useState<AdminUser[]>([]);
 
-  const [searchInput, setSearchInput] = useState('');
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<AuditCategory | ''>('');
-  const [userId, setUserId] = useState<number | null>(null);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [query, setQuery] = useRemembered('audit.query', '');
+  const [searchInput, setSearchInput] = useState(query);
+  const [category, setCategory] = useRemembered<AuditCategory | ''>('audit.category', '');
+  const [userId, setUserId] = useRemembered<number | null>('audit.user', null);
+  const [from, setFrom] = useRemembered('audit.from', '');
+  const [to, setTo] = useRemembered('audit.to', '');
   const requestId = useRef(0);
 
   const load = useCallback(
@@ -205,7 +206,7 @@ export function AuditLogScreen({ onOpenProduct }: AuditLogScreenProps) {
           </span>
           {filtered && (
             <button type="button" className="mj-btn mj-btn-ghost mj-btn-sm" onClick={clearFilters}>
-              Quitar filtros
+              Limpiar filtros
             </button>
           )}
         </div>

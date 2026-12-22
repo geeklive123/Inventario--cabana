@@ -1978,6 +1978,7 @@ button.mj-branch-switcher.is-light:focus-visible {
   }
 
   .mj-account-btn:focus-visible {
+    border-radius: 50%;
     outline: 2px solid var(--cb-primary);
     outline-offset: 2px;
   }
@@ -2014,8 +2015,8 @@ button.mj-branch-switcher.is-light:focus-visible {
   /* Tarjeta de cuenta a todo el ancho, con una punta que señala el avatar. */
   .mj-account-pop {
     position: fixed;
-    left: 12px;
-    right: 12px;
+    left: 8px;
+    right: 8px;
     top: 66px;
     z-index: 61;
     padding: 16px;
@@ -2024,19 +2025,20 @@ button.mj-branch-switcher.is-light:focus-visible {
     gap: 12px;
     background: #ffffff;
     border: 1px solid #d8e1ea;
-    border-radius: 20px;
+    border-radius: 16px;
     box-shadow: 0 16px 40px rgba(15, 42, 64, 0.18);
-    transform-origin: calc(100% - 22px) 0;
+    transform-origin: calc(100% - 26px) 0;
     animation: mj-account-in 0.18s ease-out;
   }
 
+  /* Centrada bajo el avatar y fuera de la esquina redondeada: su base apoya entera en el borde. */
   .mj-account-pop::before {
     content: '';
     position: absolute;
-    top: -8px;
-    right: 14px;
-    width: 14px;
-    height: 14px;
+    top: -7px;
+    right: 19px;
+    width: 12px;
+    height: 12px;
     background: #ffffff;
     border-left: 1px solid #d8e1ea;
     border-top: 1px solid #d8e1ea;

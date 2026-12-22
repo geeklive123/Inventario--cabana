@@ -40,7 +40,24 @@ import { AdminBranchProvider } from './hooks/adminBranch';
 import { confirmNavigation } from './utils/navigationGuard';
 import { hashToRoute, routeToHash } from './utils/route';
 import { SectionsContext, sectionForScreen, sectionsOf } from './utils/roleSections';
-import { normalizeScreen } from './utils/screens';
+import { navOwner, normalizeScreen } from './utils/screens';
+import { claimViews, forgetViews, peekView, pendingPriceCount, rememberView } from './utils/viewMemory';
+import { useScrollMemory } from './hooks/useScrollMemory';
+
+/** Lo que recuerda cada sección, para empezarla de cero al llegar desde un acceso del Panel. */
+const SCREEN_VIEWS: Partial<Record<AppScreen, string>> = {
+  'admin-products': 'products.',
+  'admin-reports': 'reports.',
+  'admin-qr-incidents': 'qr.',
+  'admin-users': 'users.',
+};
+
+/** Vista de una sección que tiene varias (Productos, Sucursales y cajas) donde quedó la persona. */
+interface SectionSpot {
+  screen: AppScreen;
+  productId: number | null;
+  branchId: number | null;
+}
 
 const STRICT_ADMIN_ONLY_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-exchange-rates',
@@ -235,6 +252,25 @@ export function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [user, booting, currentHash, mustFinishSale, sections]);
 
+  useScrollMemory(signedIn ? currentHash : null);
+
+  useEffect(() => {
+    if (!user || user.role === 'cashier') return;
+    const spot: SectionSpot = { screen: activeScreen, productId: openProductId, branchId: targetBranchIdForRegisters };
+    rememberView(`spot.${navOwner(activeScreen, true)}`, spot);
+  }, [user, activeScreen, openProductId, targetBranchIdForRegisters]);
+
+  // Los precios sin guardar sobreviven al cambio de sección, pero no a recargar la página.
+  useEffect(() => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (pendingPriceCount() === 0) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
+
   useEffect(() => {
     if (user) saveLastScreen(user.id, activeScreen, workstation);
   }, [user, activeScreen, workstation]);
@@ -244,6 +280,7 @@ export function App() {
     setBootError(null);
     try {
       const currentUser = await checkCurrentSession();
+      if (currentUser) claimViews(currentUser.id);
       setUser(currentUser);
       if (currentUser) {
         restoreSale(currentUser.id);
@@ -327,6 +364,7 @@ export function App() {
         : loggedUser.role === 'warehouse'
           ? { screen: 'admin-products' as AppScreen, ws: null }
           : { screen: 'dashboard' as AppScreen, ws: null };
+    claimViews(loggedUser.id);
     setUser(loggedUser);
     setHasOpenRegister(loggedUser.has_open_register === true);
     setWorkstation(landing.ws);
@@ -336,8 +374,18 @@ export function App() {
   }
 
   async function handleLogout() {
+    const unsaved = pendingPriceCount();
+    if (
+      unsaved > 0 &&
+      !window.confirm(
+        `Tienes ${unsaved} ${unsaved === 1 ? 'producto con el precio cambiado' : 'productos con el precio cambiado'} sin guardar en Edición masiva. ¿Cerrar sesión y descartarlo?`,
+      )
+    ) {
+      return;
+    }
     if (user) clearLastScreen(user.id);
     await logoutSession();
+    forgetViews();
     setUser(null);
     setWorkstation(null);
     setUncertainPosSale(null);
@@ -376,7 +424,37 @@ export function App() {
     );
   }
 
+  /** Desde el menú se vuelve a la vista donde se dejó la sección; tocarla otra vez lleva a su inicio. */
+  function handleMenuNavigate(screen: AppScreen) {
+    const spot = peekView<SectionSpot>(`spot.${screen}`);
+    if (
+      !user ||
+      !spot ||
+      (screen !== 'admin-products' && screen !== 'admin-branches') ||
+      user.role === 'cashier' ||
+      navOwner(activeScreen, true) === screen ||
+      navOwner(spot.screen, true) !== screen ||
+      normalizeScreen(spot.screen, user.role, mustFinishSale, sections) !== spot.screen
+    ) {
+      handleNavigate(screen);
+      return;
+    }
+    handleNavigate(spot.screen);
+    if (spot.screen === 'admin-products') setOpenProductId(spot.productId);
+    if (spot.screen === 'admin-registers') {
+      setTargetBranchIdForRegisters(peekView<number>('registers.branch') ?? spot.branchId);
+    }
+  }
+
+  /** Los accesos del Panel muestran lo que anuncian, sin filtros de una visita anterior. */
+  function handleOpenFromDashboard(screen: AppScreen) {
+    const views = SCREEN_VIEWS[screen];
+    if (views) forgetViews(views);
+    handleNavigate(screen);
+  }
+
   function handleOpenRegistersForBranch(branchId: number) {
+    rememberView('registers.branch', branchId);
     setTargetBranchIdForRegisters(branchId);
     setActiveScreen('admin-registers');
   }
@@ -386,7 +464,7 @@ export function App() {
       handleOpenRegistersForBranch(branchId);
       return;
     }
-    handleNavigate(
+    handleOpenFromDashboard(
       target === 'qr' ? 'admin-qr-incidents' : target === 'out-of-stock' ? 'admin-products' : 'admin-reports',
     );
     setAttentionTarget(target);
@@ -497,7 +575,7 @@ export function App() {
     <AppShell
       user={user}
       activeScreen={activeScreen}
-      onNavigate={handleNavigate}
+      onNavigate={handleMenuNavigate}
       onLogout={handleLogout}
       workstation={workstation}
       hasUncertainPosSale={uncertainPosSale !== null}
@@ -529,7 +607,7 @@ export function App() {
               user={user}
               workstation={workstation}
               onSelectWorkstation={selectWorkstation}
-              onNavigate={handleNavigate}
+              onNavigate={handleOpenFromDashboard}
               onOpenAttention={handleOpenAttention}
             />
           )}

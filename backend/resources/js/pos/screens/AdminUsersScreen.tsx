@@ -1,3 +1,5 @@
+import { useRemembered } from '../utils/viewMemory';
+import { SlidingMarker } from '../components/SlidingMarker';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   assignUserBranches,
@@ -162,17 +164,17 @@ function focusFirstError(form: HTMLFormElement | null, fields: string[]) {
 }
 
 export function AdminUsersScreen({ currentUser, onRoleSectionsChanged }: AdminUsersScreenProps) {
-  const [tab, setTab] = useState<'accounts' | 'roles'>('accounts');
+  const [tab, setTab] = useRemembered<'accounts' | 'roles'>('users.tab', 'accounts');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
+  const [search, setSearch] = useRemembered('users.search', '');
+  const [roleFilter, setRoleFilter] = useRemembered('users.role', 'all');
   // Las cuentas dadas de baja se conservan por su historial, pero no ocupan la lista de cada día.
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
+  const [statusFilter, setStatusFilter] = useRemembered<'all' | 'active' | 'inactive'>('users.status', 'active');
 
   const [roles, setRoles] = useState<RoleOption[]>(BASE_ROLE_OPTIONS);
 
@@ -227,7 +229,7 @@ export function AdminUsersScreen({ currentUser, onRoleSectionsChanged }: AdminUs
           <h1 className="mj-page-title">Usuarios y roles</h1>
           <p className="mj-page-subtitle">
             {tab === 'accounts'
-              ? 'Crea cuentas para cajeras y administradores, elige sus sucursales, edita sus datos o desactiva el acceso sin perder su historial.'
+              ? 'Crea cuentas, elige sus sucursales o desactívalas sin perder su historial.'
               : 'Elige qué vistas tiene cada rol, o crea uno a tu medida.'}
           </p>
         </div>
@@ -259,6 +261,7 @@ export function AdminUsersScreen({ currentUser, onRoleSectionsChanged }: AdminUs
       </div>
 
       <div className="mj-subtabs" role="tablist" aria-label="Secciones de Usuarios y roles" style={{ marginBottom: 16 }}>
+        <SlidingMarker />
         {(
           [
             ['accounts', 'Cuentas'],
@@ -349,6 +352,20 @@ export function AdminUsersScreen({ currentUser, onRoleSectionsChanged }: AdminUs
             <option value="inactive">Inactivos ({inactiveCount})</option>
             <option value="all">Todos ({users.length})</option>
           </select>
+
+          {(search !== '' || roleFilter !== 'all' || statusFilter !== 'active') && (
+            <button
+              type="button"
+              className="mj-btn mj-btn-ghost"
+              onClick={() => {
+                setSearch('');
+                setRoleFilter('all');
+                setStatusFilter('active');
+              }}
+            >
+              Limpiar filtros
+            </button>
+          )}
         </div>
 
         {loading ? (

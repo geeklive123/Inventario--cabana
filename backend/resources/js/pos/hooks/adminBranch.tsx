@@ -1,3 +1,4 @@
+import { forgetBranchViews } from '../utils/viewMemory';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { listAssignedBranches } from '../api/client';
 import type { Branch } from '../types/api';
@@ -64,6 +65,7 @@ export function AdminBranchProvider({ userId, children }: { userId: number; chil
   const setBranchId = useCallback(
     (id: number) => {
       setBranchIdState(id);
+      forgetBranchViews();
       try {
         localStorage.setItem(storageKey(userId), String(id));
       } catch {

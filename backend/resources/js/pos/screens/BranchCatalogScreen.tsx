@@ -1,3 +1,4 @@
+import { useRemembered } from '../utils/viewMemory';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   findBranchProductByExactSku,
@@ -61,10 +62,12 @@ export function BranchCatalogScreen({
 
   // Catálogo paginado
   const [products, setProducts] = useState<BranchCatalogProduct[]>([]);
-  const [searchInput, setSearchInput] = useState('');
-  const [appliedQuery, setAppliedQuery] = useState('');
-  const [page, setPage] = useState(1);
-  const [perPage, setPerPage] = useState(25);
+  const [appliedQuery, setAppliedQuery] = useRemembered('catalog.query', '');
+  const [searchInput, setSearchInput] = useState(appliedQuery);
+  const [page, setPage] = useRemembered('catalog.page', 1);
+  const [perPage, setPerPage] = useRemembered('catalog.perPage', 25);
+  const startRef = useRef({ appliedQuery, page, perPage });
+  startRef.current = { appliedQuery, page, perPage };
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
 
@@ -86,6 +89,11 @@ export function BranchCatalogScreen({
           page: targetPage,
           perPage: targetPerPage,
         });
+        // La página en la que estaba ya no existe: va a la última.
+        if (res.data.length === 0 && targetPage > 1 && res.last_page < targetPage) {
+          await fetchCatalog(branchId, q, Math.max(1, res.last_page), targetPerPage);
+          return;
+        }
         setProducts(res.data);
         setPage(res.current_page);
         setTotal(res.total);
@@ -134,7 +142,8 @@ export function BranchCatalogScreen({
           ? ws.branchId
           : assigned[0].id;
       setSelectedBranchId(initialBranchId);
-      await fetchCatalog(initialBranchId, '', 1, 25);
+      const start = startRef.current;
+      await fetchCatalog(initialBranchId, start.appliedQuery, start.page, start.perPage);
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMsg(err.message);

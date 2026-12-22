@@ -1,3 +1,4 @@
+import { peekView, rememberView, useRemembered } from '../utils/viewMemory';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   checkQrAttempt,
@@ -121,8 +122,8 @@ export function CashierQrPaymentsScreen({
   const [sessionsPage, setSessionsPage] = useState({ current: 1, last: 1 });
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(workstation?.sessionId ?? null);
   const [attempts, setAttempts] = useState<QrAttemptRecord[]>([]);
-  const [filter, setFilter] = useState<QrListFilter>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useRemembered<QrListFilter>('qrShift.filter', 'all');
+  const [searchQuery, setSearchQuery] = useRemembered('qrShift.search', '');
   const [loadingContext, setLoadingContext] = useState(true);
   const [loadingAttempts, setLoadingAttempts] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -162,6 +163,7 @@ export function CashierQrPaymentsScreen({
   );
 
   function selectSession(sessionId: number) {
+    rememberView('qrShift.session', sessionId);
     setSelectedSessionId(sessionId);
     setAttempts([]);
     setFilter('all');
@@ -213,7 +215,10 @@ export function CashierQrPaymentsScreen({
         const preferred = [menuBranchId, workstation?.branchId].find((id) => assigned.some((b) => b.id === id));
         const initialBranchId = preferred ?? assigned[0]?.id ?? null;
         setSelectedBranchId(initialBranchId);
-        if (initialBranchId !== null) await loadBranchContext(initialBranchId, workstation?.sessionId ?? null);
+        if (initialBranchId !== null) {
+          // El turno que se estaba revisando; si no eligió ninguno, el de su caja.
+          await loadBranchContext(initialBranchId, peekView<number>('qrShift.session') ?? workstation?.sessionId ?? null);
+        }
         else setLoadingContext(false);
       } catch (err) {
         if (!mounted) return;

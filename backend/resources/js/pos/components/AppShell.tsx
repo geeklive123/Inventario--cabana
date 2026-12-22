@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { pendingPriceCount } from '../utils/viewMemory';
+import React, { startTransition, useEffect, useLayoutEffect, useOptimistic, useRef, useState } from 'react';
 import type { AppScreen, MeResponse, SelectedWorkstation } from '../types/api';
 import { BrandLogo, BrandMark } from './BrandLogo';
 import { confirmNavigation } from '../utils/navigationGuard';
@@ -6,6 +7,7 @@ import { navOwner } from '../utils/screens';
 import { sectionForScreen, sectionsOf } from '../utils/roleSections';
 import { useAdminBranch } from '../hooks/adminBranch';
 import { BranchSwitcher } from './BranchSwitcher';
+import { SlidingMarker } from './SlidingMarker';
 import {
   AlertIcon,
   BranchIcon,
@@ -65,6 +67,9 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
+/** Nombres cortos para que en la barra del celular entren en un renglón. */
+const BAR_LABELS: Partial<Record<AppScreen, string>> = { pos: 'PDV', 'qr-payments': 'Pagos QR' };
+
 const SIDEBAR_PREF_KEY = 'cabana:sidebar-collapsed';
 
 function readSidebarPreference(): boolean {
@@ -122,8 +127,8 @@ const ADMIN_ITEMS: NavItem[] = [
     label: 'Sucursales y cajas',
     icon: <BranchIcon />,
   },
-  { screen: 'admin-audit-log', label: 'Bitácora', icon: <HistoryIcon /> },
   { screen: 'admin-print', label: 'Cabana Print', icon: <RegisterIcon /> },
+  { screen: 'admin-audit-log', label: 'Bitácora', icon: <HistoryIcon /> },
 ];
 
 interface RailTip {
@@ -190,7 +195,21 @@ export function AppShell({
       ]
     : operationItems;
 
-  const currentNav = navOwner(activeScreen, !isCashier);
+  // El menú responde al instante aunque la pantalla nueva tarde en dibujarse. Si al final no se
+  // cambia de pantalla, vuelve solo a la que está abierta.
+  const [shownScreen, showScreen] = useOptimistic(activeScreen);
+  const currentNav = navOwner(shownScreen, !isCashier);
+
+  // La sección nueva aparece con un fundido corto. Solo opacidad: no mueve lo que está fijo.
+  const mainRef = useRef<HTMLElement>(null);
+  const openNav = navOwner(activeScreen, !isCashier);
+  const lastNavRef = useRef(openNav);
+  useLayoutEffect(() => {
+    if (lastNavRef.current === openNav) return;
+    lastNavRef.current = openNav;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    mainRef.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+  }, [openNav]);
 
   const menuItems = isAdmin ? [...adminOperationNavItems, ...adminItems] : isCashier ? cashierNavItems : catalogItems;
   // Barra inferior del móvil: lo de cada día. El resto queda en «Más».
@@ -222,7 +241,10 @@ export function AppShell({
   function handleSelect(screen: AppScreen) {
     if (screen !== activeScreen && !confirmNavigation()) return;
     setMoreOpen(false);
-    onNavigate(screen);
+    startTransition(() => {
+      showScreen(screen);
+      onNavigate(screen);
+    });
   }
 
   function closeMore() {
@@ -277,6 +299,19 @@ export function AppShell({
 
   const labelClass = compact ? 'mj-sr-only' : undefined;
 
+  // Contraído conserva su alto (con una línea en lugar del texto) para que los iconos no salten.
+  function renderSectionLabel(text: string) {
+    return (
+      <div className="mj-nav-section-label">
+        <span className={labelClass}>{text}</span>
+      </div>
+    );
+  }
+
+  // Estando en Productos lo avisa su pestaña.
+  const hasUnsaved = (screen: AppScreen) =>
+    screen === 'admin-products' && currentNav !== screen && pendingPriceCount() > 0;
+
   function renderNavItem(item: NavItem) {
     const isActive = currentNav === item.screen;
     return (
@@ -290,6 +325,11 @@ export function AppShell({
       >
         {item.icon}
         <span className={labelClass}>{item.label}</span>
+        {hasUnsaved(item.screen) && (
+          <span className="mj-unsaved-dot" title="Tienes precios sin guardar en Edición masiva">
+            <span className="mj-sr-only">, con precios sin guardar</span>
+          </span>
+        )}
       </button>
     );
   }
@@ -377,22 +417,19 @@ export function AppShell({
         )}
 
         <nav className="mj-nav-scroll" onScroll={hideRailTip}>
+          <SlidingMarker />
           {isAdmin ? (
             <>
-              {!compact && <div className="mj-nav-section-label">Operación</div>}
+              {renderSectionLabel('Operación')}
               <div className="mj-nav-list">{adminOperationNavItems.map(renderNavItem)}</div>
-              {compact ? (
-                <div className="mj-nav-divider" aria-hidden="true" />
-              ) : (
-                <div className="mj-nav-section-label">Administración</div>
-              )}
+              {renderSectionLabel('Administración')}
               <div className="mj-nav-list">
                 {adminItems.map(renderNavItem)}
               </div>
             </>
           ) : isWarehouse ? (
             <>
-              {!compact && <div className="mj-nav-section-label">Catálogo y stock</div>}
+              {renderSectionLabel('Catálogo y stock')}
               <div className="mj-nav-list">{catalogItems.map(renderNavItem)}</div>
             </>
           ) : (
@@ -541,10 +578,11 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mj-main">{children}</main>
+        <main ref={mainRef} className="mj-main">{children}</main>
       </div>
 
       <nav className="mj-bottom-nav" aria-label="Acceso rápido">
+        <SlidingMarker />
         {quickItems.map((item) => {
           const isActive = !moreOpen && currentNav === item.screen;
           const alert = item.screen === 'pos' && hasUncertainPosSale;
@@ -553,16 +591,20 @@ export function AppShell({
               key={item.screen}
               type="button"
               className={`mj-bottom-nav-btn ${isActive ? 'is-active' : ''}`}
-              data-label={item.label}
+              data-label={BAR_LABELS[item.screen] ?? item.label}
               aria-label={
-                alert ? `Ir a ${item.label}, hay un cobro sin verificar` : `Ir a ${item.label}`
+                alert
+                  ? `Ir a ${item.label}, hay un cobro sin verificar`
+                  : hasUnsaved(item.screen)
+                    ? `Ir a ${item.label}, hay precios sin guardar`
+                    : `Ir a ${item.label}`
               }
               aria-current={currentNav === item.screen ? 'page' : undefined}
               onClick={() => handleSelect(item.screen)}
             >
               <span className="mj-bottom-nav-icon">
                 {item.icon}
-                {alert && <span className="mj-bottom-nav-alert" aria-hidden="true" />}
+                {(alert || hasUnsaved(item.screen)) && <span className="mj-bottom-nav-alert" aria-hidden="true" />}
               </span>
             </button>
           );

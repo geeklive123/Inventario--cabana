@@ -1,3 +1,5 @@
+import { useRemembered } from '../utils/viewMemory';
+import { SlidingMarker } from '../components/SlidingMarker';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getAdminExchangeRates,
@@ -228,12 +230,13 @@ export function ReportsPreviewScreen({
   const scopedBranchRef = useRef(scopedBranchId);
   scopedBranchRef.current = scopedBranchId;
 
-  const [activeTab, setActiveTab] = useState<ReportTab>(
+  const [activeTab, setActiveTab] = useRemembered<ReportTab>(
+    'reports.tab',
     isAdmin ? (showClosings ? 'cash' : 'sales') : 'inventory',
   );
 
   // Ver los montos en dólares: conversión de solo lectura con el tipo de cambio público vigente.
-  const [currency, setCurrency] = useState<'BOB' | 'USD'>('BOB');
+  const [currency, setCurrency] = useRemembered<'BOB' | 'USD'>('reports.currency', 'BOB');
   const [usdRate, setUsdRate] = useState<string | null>(null);
   useEffect(() => {
     if (!isAdmin) return;
@@ -256,7 +259,7 @@ export function ReportsPreviewScreen({
     cents === null || cents === undefined ? empty : money(cents);
 
   // Dentro de «Productos vendidos»: los que más salen o los que no se mueven.
-  const [productsView, setProductsView] = useState<'top' | 'stagnant'>('top');
+  const [productsView, setProductsView] = useRemembered<'top' | 'stagnant'>('reports.productsView', 'top');
   const stagnantView = activeTab === 'products' && productsView === 'stagnant';
 
   // Sucursales autorizadas y catálogos auxiliares de filtros
@@ -267,24 +270,27 @@ export function ReportsPreviewScreen({
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
 
   // Período en fechas de Bolivia (por defecto, últimos 30 días)
-  const [dateFrom, setDateFrom] = useState<string>(() => getUtcDateDaysAgo(29));
-  const [dateTo, setDateTo] = useState<string>(() => getTodayUtcDateString());
-  const [perPage, setPerPage] = useState<number>(25);
-  const [page, setPage] = useState<number>(1);
+  // Se recuerda por día: con la página abierta desde ayer, el período vuelve a llegar hasta hoy.
+  const [openedOn] = useState(getTodayUtcDateString);
+  const [dateFrom, setDateFrom] = useRemembered<string>(`reports.from.${openedOn}`, () => getUtcDateDaysAgo(29));
+  const [dateTo, setDateTo] = useRemembered<string>(`reports.to.${openedOn}`, () => getTodayUtcDateString());
+  const [perPage, setPerPage] = useRemembered<number>('reports.perPage', 25);
+  const [page, setPage] = useRemembered<number>('reports.page', 1);
 
   // Filtros opcionales según endpoint
-  const [registerIdFilter, setRegisterIdFilter] = useState<string>('');
-  const [cashierIdFilter, setCashierIdFilter] = useState<string>('');
-  const [cashEventTypeFilter, setCashEventTypeFilter] = useState<CashReportEventType | ''>(
+  const [registerIdFilter, setRegisterIdFilter] = useRemembered<string>('reports.register', '');
+  const [cashierIdFilter, setCashierIdFilter] = useRemembered<string>('reports.cashier', '');
+  const [cashEventTypeFilter, setCashEventTypeFilter] = useRemembered<CashReportEventType | ''>(
+    'reports.cashEvent',
     showClosings ? 'closing' : '',
   );
 
-  const [inventoryModeFilter, setInventoryModeFilter] = useState<InventoryModeFilter>('all');
-  const [inventorySearchInput, setInventorySearchInput] = useState<string>('');
-  const [appliedInventorySearch, setAppliedInventorySearch] = useState<string>('');
+  const [inventoryModeFilter, setInventoryModeFilter] = useRemembered<InventoryModeFilter>('reports.stockMode', 'all');
+  const [appliedInventorySearch, setAppliedInventorySearch] = useRemembered<string>('reports.stockQuery', '');
+  const [inventorySearchInput, setInventorySearchInput] = useState<string>(appliedInventorySearch);
 
-  const [movementTypeFilter, setMovementTypeFilter] = useState<InventoryMovementType | ''>('');
-  const [movementUserIdFilter, setMovementUserIdFilter] = useState<string>('');
+  const [movementTypeFilter, setMovementTypeFilter] = useRemembered<InventoryMovementType | ''>('reports.movementType', '');
+  const [movementUserIdFilter, setMovementUserIdFilter] = useRemembered<string>('reports.movementUser', '');
   const [movementProductIdFilter] = useState<string>('');
 
   // Estados de consulta y respuestas
@@ -429,6 +435,13 @@ export function ReportsPreviewScreen({
       movementProductIdFilter.trim() !== '' ? Number(movementProductIdFilter) : undefined;
 
 
+    // La página en la que estaba ya no existe (hay menos filas): va a la última.
+    const pageIsGone = (meta?: { last_page: number }) => {
+      if (!meta || page <= 1 || meta.last_page >= page) return false;
+      setPage(Math.max(1, meta.last_page));
+      return true;
+    };
+
     const seq = ++requestSeqRef.current;
     setLoadingReport(true);
     setReportError(null);
@@ -445,6 +458,7 @@ export function ReportsPreviewScreen({
           perPage,
         });
         if (seq !== requestSeqRef.current) return;
+        if (pageIsGone(res.details)) return;
         setSalesReport(res);
       } else if (activeTab === 'products') {
         const res = await getBranchProductsReport({
@@ -457,6 +471,7 @@ export function ReportsPreviewScreen({
           perPage,
         });
         if (seq !== requestSeqRef.current) return;
+        if (pageIsGone(res.details)) return;
         setProductsReport(res);
       } else if (activeTab === 'cash') {
         const res = await getBranchCashReport({
@@ -470,6 +485,7 @@ export function ReportsPreviewScreen({
           perPage,
         });
         if (seq !== requestSeqRef.current) return;
+        if (pageIsGone(res.events)) return;
         setCashReport(res);
       } else if (activeTab === 'inventory') {
         const res = await listBranchInventory({
@@ -480,6 +496,7 @@ export function ReportsPreviewScreen({
           perPage,
         });
         if (seq !== requestSeqRef.current) return;
+        if (pageIsGone(res)) return;
         setInventoryReport(res);
       } else if (activeTab === 'inventory-movements') {
         const res = await getBranchInventoryMovementsReport({
@@ -493,6 +510,7 @@ export function ReportsPreviewScreen({
           perPage,
         });
         if (seq !== requestSeqRef.current) return;
+        if (pageIsGone(res.movements)) return;
         setMovementsReport(res);
       }
     } catch (err) {
@@ -550,6 +568,39 @@ export function ReportsPreviewScreen({
     }
     setActiveTab(nextTab);
     setPage(1);
+  }
+
+  // Solo cuentan los filtros que se ven en la pestaña abierta.
+  const defaultPeriod = dateFrom === getUtcDateDaysAgo(29) && dateTo === today;
+  const hasFilters =
+    activeTab === 'inventory'
+      ? inventoryModeFilter !== 'all' || appliedInventorySearch !== ''
+      : !defaultPeriod ||
+        (activeTab === 'inventory-movements'
+          ? movementTypeFilter !== '' || movementUserIdFilter !== ''
+          : !stagnantView &&
+            (registerIdFilter !== '' ||
+              cashierIdFilter !== '' ||
+              (activeTab === 'cash' && cashEventTypeFilter !== '')));
+
+  function handleClearFilters() {
+    setPage(1);
+    if (activeTab === 'inventory') {
+      setInventoryModeFilter('all');
+      setInventorySearchInput('');
+      setAppliedInventorySearch('');
+      return;
+    }
+    setDateFrom(getUtcDateDaysAgo(29));
+    setDateTo(today);
+    if (activeTab === 'inventory-movements') {
+      setMovementTypeFilter('');
+      setMovementUserIdFilter('');
+      return;
+    }
+    setRegisterIdFilter('');
+    setCashierIdFilter('');
+    setCashEventTypeFilter('');
   }
 
   function handleApplyInventorySearch(e: React.FormEvent) {
@@ -784,6 +835,8 @@ export function ReportsPreviewScreen({
     );
   }
 
+  const isStockTab = activeTab === 'inventory' || activeTab === 'inventory-movements';
+
   return (
     <div>
       <div className="mj-page-header">
@@ -797,8 +850,15 @@ export function ReportsPreviewScreen({
         </div>
 
         <div className="mj-page-actions">
-          {usdRate !== null && activeTab !== 'inventory' && activeTab !== 'inventory-movements' && (
-            <div className="mj-subtabs" role="group" aria-label="Moneda del reporte">
+          {/* El inventario no tiene importes: se oculta sin soltar su lugar, para que nada se mueva. */}
+          {isAdmin && usdRate !== null && (
+            <div
+              className="mj-subtabs"
+              role="group"
+              aria-label="Moneda del reporte"
+              style={{ visibility: isStockTab ? 'hidden' : undefined }}
+            >
+              <SlidingMarker />
               {(['BOB', 'USD'] as const).map((option) => (
                 <button
                   key={option}
@@ -839,13 +899,6 @@ export function ReportsPreviewScreen({
       </div>
 
       <FeedbackBanner kind="error" message={reportError} onDismiss={() => setReportError(null)} />
-      {inUsd && activeTab !== 'inventory' && activeTab !== 'inventory-movements' && (
-        <p className="mj-report-usd-note" role="note">
-          Montos convertidos al tipo de cambio público de hoy: {Number(usdRate).toFixed(2)} Bs por dólar. Las ventas se cobraron en bolivianos.
-        </p>
-      )}
-
-
       {loadingBranches ? (
         <div className="mj-card mj-empty-state">
           <div className="mj-spinner" role="status" aria-label="Cargando sucursales" />
@@ -879,6 +932,7 @@ export function ReportsPreviewScreen({
                 role="tablist"
                 aria-label="Tipo de reporte"
               >
+                <SlidingMarker />
                 {isAdmin && (
                   <>
                     <button
@@ -945,6 +999,11 @@ export function ReportsPreviewScreen({
                 {isPeriodTab ? '' : ' · stock de hoy'}
               </p>
             </div>
+            {inUsd && !isStockTab && (
+              <p className="mj-report-usd-note" role="note">
+                Montos convertidos al tipo de cambio público de hoy: {Number(usdRate).toFixed(2)} Bs por dólar. Las ventas se cobraron en bolivianos.
+              </p>
+            )}
 
             <div className="mj-report-filters">
               <div className="mj-field" style={{ display: branchScope || branches.length === 1 ? 'none' : undefined, flex: '1 1 210px' }}>
@@ -1121,19 +1180,6 @@ export function ReportsPreviewScreen({
                         <SearchIcon size={15} />
                         <span>Buscar</span>
                       </button>
-                      {appliedInventorySearch !== '' && (
-                        <button
-                          type="button"
-                          className="mj-btn mj-btn-ghost mj-btn-sm"
-                          onClick={() => {
-                            setInventorySearchInput('');
-                            setAppliedInventorySearch('');
-                            setPage(1);
-                          }}
-                        >
-                          Limpiar
-                        </button>
-                      )}
                     </div>
                   </form>
                 </>
@@ -1211,6 +1257,12 @@ export function ReportsPreviewScreen({
                   <option value={100}>100 filas</option>
                 </select>
               </div>
+
+              {hasFilters && (
+                <button type="button" className="mj-btn mj-btn-ghost mj-report-clear" onClick={handleClearFilters}>
+                  Limpiar filtros
+                </button>
+              )}
             </div>
 
             {isPeriodTab && periodError && (
@@ -1357,6 +1409,7 @@ export function ReportsPreviewScreen({
                 {/* 2) PRODUCTOS VENDIDOS POR SKU HISTÓRICO */}
                 {activeTab === 'products' && isAdmin && (
                   <div className="mj-subtabs mj-report-subview" role="group" aria-label="Qué productos ver">
+                    <SlidingMarker />
                     {([['top', 'Más vendidos'], ['stagnant', 'Sin ventas']] as const).map(([view, label]) => (
                       <button
                         key={view}

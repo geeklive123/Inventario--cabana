@@ -1,3 +1,4 @@
+import { rememberView } from '../utils/viewMemory';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createAdminRegister,
@@ -91,6 +92,7 @@ export function AdminRegistersScreen({ initialBranchId, onBack }: AdminRegisters
   }, [loadBranches]);
 
   function handleSelectBranch(branchId: number) {
+    rememberView('registers.branch', branchId);
     setSelectedBranchId(branchId);
     setSuccessMsg(null);
     setCreateFieldErrors({});

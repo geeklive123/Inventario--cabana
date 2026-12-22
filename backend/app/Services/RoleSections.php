@@ -31,8 +31,8 @@ class RoleSections {
         'qr-review'=>['Cobros QR','Revisar los cobros QR de la sucursal y la conexión del banco.'],
         'users'=>['Usuarios y roles','Crear cuentas y decidir qué ve cada rol.'],
         'branches'=>['Sucursales y cajas','Crear sucursales y cajas, y cerrar cajas olvidadas.'],
-        'audit-log'=>['Bitácora','Ver quién cambió qué y cuándo.'],
         'print'=>['Cabana Print','Vincular equipos y reimprimir ventas.'],
+        'audit-log'=>['Bitácora','Ver quién cambió qué y cuándo.'],
     ];
     /** rol base → vista → activa al inicio */
     private const OPTIONAL=[

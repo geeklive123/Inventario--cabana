@@ -484,3 +484,423 @@
     min-width: 44px;
   }
 }
+
+/* ==================== MENÚ LATERAL: CONTRAER Y EXPANDIR ====================
+   Los iconos quedan en la misma columna (centro a 38 px) y con el mismo alto en los dos estados:
+   lo único que cambia es el ancho del menú. */
+@media (min-width: 961px) {
+  .mj-shell {
+    transition: grid-template-columns 0.22s cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .mj-sidebar .mj-sidebar-top,
+  .mj-sidebar.is-collapsed .mj-sidebar-top {
+    justify-content: flex-start;
+    height: 66px;
+    padding: 8px 12px 0 19px;
+  }
+
+  .mj-sidebar-top .mj-sidebar-monogram,
+  .mj-sidebar-top .mj-brand-mark {
+    flex: none;
+    width: 38px;
+    height: 38px;
+  }
+
+  .mj-sidebar .mj-nav-scroll,
+  .mj-sidebar.is-collapsed .mj-nav-scroll {
+    padding: 8px 12px 12px;
+    overflow-x: hidden;
+  }
+
+  .mj-sidebar .mj-nav-btn,
+  .mj-sidebar.is-collapsed .mj-nav-btn {
+    justify-content: flex-start;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding-inline: 16px 12px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .mj-sidebar.is-collapsed .mj-nav-btn {
+    min-height: 40px;
+  }
+
+  .mj-sidebar .mj-nav-section-label {
+    position: relative;
+    box-sizing: border-box;
+    height: 40px;
+    white-space: nowrap;
+  }
+
+  .mj-sidebar.is-collapsed .mj-nav-list + .mj-nav-section-label::before {
+    content: '';
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    top: 50%;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  .mj-sidebar .mj-sidebar-footer,
+  .mj-sidebar.is-collapsed .mj-sidebar-footer {
+    display: block;
+    padding: 12px 12px 14px;
+  }
+
+  .mj-sidebar .mj-sidebar-toggle,
+  .mj-sidebar.is-collapsed .mj-sidebar-toggle {
+    justify-content: flex-start;
+    width: 100%;
+    height: 38px;
+    min-height: 0;
+    margin: 0 0 12px;
+    padding: 0 12px 0 17px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .mj-sidebar .mj-user-summary,
+  .mj-sidebar.is-collapsed .mj-user-summary {
+    justify-content: flex-start;
+    height: 36px;
+    margin-bottom: 10px;
+    padding-left: 9px;
+  }
+
+  .mj-sidebar .mj-branch-switcher,
+  .mj-sidebar .mj-branch-rail {
+    box-sizing: border-box;
+    width: 100%;
+    height: 52px;
+    min-height: 0;
+    padding: 0 12px 0 16px;
+    border-radius: 16px;
+  }
+
+  .mj-sidebar .mj-branch-rail {
+    display: flex;
+    justify-content: flex-start;
+    margin: 4px 0 10px;
+  }
+
+  .mj-sidebar .mj-sidebar-footer .mj-btn-block,
+  .mj-sidebar.is-collapsed .mj-sidebar-footer .mj-btn-block {
+    justify-content: flex-start;
+    width: 100%;
+    height: auto;
+    padding-inline: 16px 12px;
+    overflow: hidden;
+  }
+
+  /* Caja de la cajera: mismo alto contraída, con el punto de estado bajo el icono. */
+  .mj-sidebar .mj-workstation-pill,
+  .mj-sidebar.is-collapsed .mj-workstation-pill {
+    box-sizing: border-box;
+    flex: none;
+    width: auto;
+    height: 82px;
+    margin: 8px 12px 4px;
+    overflow: hidden;
+  }
+
+  .mj-sidebar.is-collapsed .mj-workstation-pill {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  /* El texto toma su ancho final desde el inicio: se descubre, no se reacomoda. */
+  .mj-sidebar:not(.is-collapsed) .mj-workstation-pill > div {
+    width: calc(var(--cb-sidebar-width) - 50px);
+  }
+
+  .mj-sidebar:not(.is-collapsed) :is(.mj-nav-btn > span, .mj-nav-section-label > span, .mj-sidebar-toggle > span, .mj-btn-block > span, .mj-user-meta, .mj-workstation-pill > div, .mj-branch-switcher-text, .mj-sidebar-brand-wrap .mj-brand-wordmark) {
+    animation: mj-rail-text-in 0.22s ease-out;
+  }
+
+  @keyframes mj-rail-text-in {
+    from { opacity: 0; }
+  }
+}
+
+@media (min-width: 1025px) and (max-height: 860px) {
+  .mj-sidebar .mj-sidebar-top.mj-sidebar-top { height: 54px; }
+  .mj-sidebar .mj-nav-scroll.mj-nav-scroll { padding-block: 0 4px; }
+  .mj-sidebar .mj-nav-section-label { height: 28px; }
+  .mj-sidebar.is-collapsed .mj-nav-btn { min-height: 30px; padding-block: 4px; }
+  .mj-sidebar .mj-sidebar-footer.mj-sidebar-footer { padding-block: 6px 8px; }
+  .mj-sidebar .mj-sidebar-toggle.mj-sidebar-toggle { height: 30px; margin-bottom: 8px; }
+  .mj-sidebar .mj-user-summary.mj-user-summary { margin-bottom: 6px; }
+  .mj-sidebar .mj-branch-switcher,
+  .mj-sidebar .mj-branch-rail { height: 46px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-shell { transition: none; }
+  .mj-sidebar :is(span, div) { animation: none !important; }
+}
+
+/* ==================== MÓVIL: BARRA FLOTANTE ====================
+   Igual que el menú de escritorio: separada de los bordes y redondeada. Lo que se apoya encima
+   (la hoja «Más» y el total de la venta) usa las mismas medidas para no taparse. */
+@media (max-width: 960px) {
+  :root {
+    --mj-dock-side: max(12px, calc((100vw - 520px) / 2));
+    --mj-dock-bottom: calc(10px + env(safe-area-inset-bottom));
+    /* Alto de la barra (64 px) y 8 px de aire. */
+    --mj-dock-top: calc(var(--mj-dock-bottom) + 72px);
+  }
+
+  .mj-bottom-nav {
+    box-sizing: border-box;
+    left: var(--mj-dock-side);
+    right: var(--mj-dock-side);
+    bottom: var(--mj-dock-bottom);
+    height: 64px;
+    padding: 5px;
+    gap: 2px;
+    border-radius: 24px;
+    box-shadow: 0 8px 24px rgba(15, 42, 64, 0.24);
+  }
+
+  .mj-bottom-nav-btn,
+  .mj-bottom-nav-btn:focus-visible {
+    min-height: 0;
+    padding-inline: 4px;
+    border-radius: 19px;
+    white-space: nowrap;
+  }
+
+  .mj-bottom-nav-btn {
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .mj-bottom-nav-alert {
+    box-shadow: 0 0 0 2px var(--fl-rail);
+  }
+
+  .mj-more-sheet {
+    left: var(--mj-dock-side);
+    right: var(--mj-dock-side);
+    bottom: var(--mj-dock-top);
+    max-height: calc(100dvh - var(--mj-dock-top) - 68px);
+    border-radius: 24px;
+    box-shadow: 0 12px 32px rgba(15, 42, 64, 0.2);
+  }
+
+  .mj-main {
+    padding-bottom: calc(var(--mj-dock-top) + 16px);
+  }
+}
+
+@media (max-width: 720px) {
+  .cb-pos-mobile-bar {
+    left: var(--mj-dock-side);
+    right: var(--mj-dock-side);
+    bottom: var(--mj-dock-top);
+    border: 1px solid var(--fl-line);
+    border-radius: 20px;
+    box-shadow: 0 8px 24px rgba(15, 42, 64, 0.16);
+  }
+}
+
+/* ==================== MOVIMIENTO ====================
+   Una sola marca se desliza a la opción elegida (SlidingMarker.tsx); el resto son fundidos cortos. */
+:root {
+  --mj-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+.mj-nav-scroll,
+.mj-subtabs {
+  position: relative;
+}
+
+.mj-marker {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 999px;
+  background: var(--fl-yellow);
+  pointer-events: none;
+  transition: transform 0.26s var(--mj-ease), width 0.26s var(--mj-ease), height 0.26s var(--mj-ease);
+}
+
+[data-marker] > .mj-marker {
+  display: block;
+}
+
+.mj-subtabs > .mj-marker {
+  background: var(--fl-ink);
+}
+
+.mj-bottom-nav > .mj-marker {
+  border-radius: 19px;
+}
+
+/* Por encima de la marca. */
+.mj-subtab-btn,
+.mj-bottom-nav-btn {
+  position: relative;
+}
+
+[data-marker] :is(.mj-nav-btn, .mj-subtab-btn, .mj-bottom-nav-btn).is-active,
+[data-marker] :is(.mj-nav-btn, .mj-subtab-btn, .mj-bottom-nav-btn).is-active:hover {
+  background: transparent;
+  transition: color 0.2s ease;
+}
+
+.mj-subtab-btn {
+  transition: background-color 0.15s ease, color 0.2s ease;
+}
+
+@keyframes mj-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes mj-rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
+/* Ventanas */
+.mj-modal-overlay {
+  animation: mj-fade-in 0.16s ease-out;
+}
+
+.mj-modal-overlay > * {
+  animation: mj-rise-in 0.22s var(--mj-ease);
+}
+
+/* Avisos */
+.mj-banner {
+  animation: mj-fade-in 0.2s ease-out;
+}
+
+/* «Cargando…» solo aparece si de verdad tarda: en cargas rápidas no parpadea. */
+.mj-empty-state:has(> .mj-spinner) {
+  animation: mj-fade-in 0.2s ease-out 0.18s backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-marker { transition: none; }
+  .mj-modal-overlay,
+  .mj-modal-overlay > *,
+  .mj-banner { animation: none; }
+}
+
+/* ==================== PESTAÑAS SIEMPRE A LA MISMA ALTURA ==================== */
+.mj-bulk-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+/* Los botones no bajan de fila: si falta ancho, la descripción usa dos renglones ya reservados. */
+@media (min-width: 961px) {
+  .mj-page-header:has(+ .mj-subtabs):has(.mj-page-subtitle) {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    min-height: 68px;
+  }
+
+  .mj-page-header:has(+ .mj-subtabs):has(.mj-page-subtitle) > .mj-page-actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+}
+
+@media (min-width: 961px) and (max-width: 1439px) {
+  .mj-page-header:has(+ .mj-subtabs):has(.mj-page-subtitle) {
+    min-height: 94px;
+  }
+}
+
+/* En celular y tableta van justo bajo el título; la descripción y los botones de cada vista, después. */
+@media (max-width: 960px) {
+  .mj-main div:has(> .mj-page-header .mj-page-subtitle):has(> .mj-page-header + .mj-subtabs) {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mj-page-header:has(+ .mj-subtabs):has(.mj-page-subtitle),
+  .mj-page-header:has(+ .mj-subtabs):has(.mj-page-subtitle) > div:not(.mj-page-actions) {
+    display: contents;
+  }
+
+  .mj-page-header:has(+ .mj-subtabs):has(.mj-page-subtitle) .mj-page-title {
+    order: -4;
+    margin-bottom: 16px;
+  }
+
+  .mj-page-header:has(.mj-page-subtitle) + .mj-subtabs {
+    order: -3;
+    align-self: flex-start;
+  }
+
+  .mj-page-header:has(+ .mj-subtabs):has(.mj-page-subtitle) .mj-page-subtitle {
+    order: -2;
+    margin: 0 0 14px;
+    padding-right: 0;
+  }
+
+  .mj-page-header:has(+ .mj-subtabs):has(.mj-page-subtitle) .mj-page-actions {
+    order: -1;
+    margin-right: 0;
+  }
+
+  .mj-page-header:has(+ .mj-subtabs):has(.mj-page-subtitle) .mj-page-actions:has(> :not(.mj-refresh-btn)) {
+    margin-right: 0;
+    margin-bottom: 14px;
+  }
+}
+
+@media (max-width: 640px) {
+  .mj-bulk-tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mj-bulk-tools .mj-btn {
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  .mj-bulk-tools .mj-btn > svg {
+    display: none;
+  }
+}
+
+/* El aro del teclado sigue la forma de la pestaña. */
+.mj-subtab-btn:focus-visible {
+  border-radius: 999px;
+}
+
+/* ==================== TRABAJO SIN GUARDAR ==================== */
+.mj-unsaved-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.mj-subtab-btn .mj-unsaved-dot {
+  margin-left: 0;
+}
+
+.mj-sidebar.is-collapsed .mj-nav-btn .mj-unsaved-dot {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+}
+
+.mj-report-clear {
+  align-self: flex-end;
+}

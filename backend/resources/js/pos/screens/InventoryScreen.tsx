@@ -1,3 +1,4 @@
+import { SlidingMarker } from '../components/SlidingMarker';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   changeProductBranchStockMode,
@@ -1600,6 +1601,7 @@ export function InventoryScreen({
                     )}
 
                     <div className="mj-subtabs" role="tablist" aria-label="Vistas históricas">
+                      <SlidingMarker />
                       <button
                         type="button"
                         role="tab"

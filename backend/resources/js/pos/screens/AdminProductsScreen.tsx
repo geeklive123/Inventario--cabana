@@ -1,3 +1,4 @@
+import { useRemembered } from '../utils/viewMemory';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createAdminProduct,
@@ -265,9 +266,9 @@ export function AdminProductsScreen({
   const branchScope = useAdminBranch();
   const branchId = branchScope?.branchId ?? null;
   const branchName = branchScope?.branch?.name ?? null;
-  const [stockFilter, setStockFilter] = useState<ProductStockFilter>(initialStockFilter);
-  const [category, setCategory] = useState('');
-  const [sort, setSort] = useState<ProductSort>('name');
+  const [stockFilter, setStockFilter] = useRemembered<ProductStockFilter>('products.stock', initialStockFilter);
+  const [category, setCategory] = useRemembered('products.category', '');
+  const [sort, setSort] = useRemembered<ProductSort>('products.sort', 'name');
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [brands, setBrands] = useState<ProductCategory[]>([]);
   const usedCategories = categories.filter((c) => c.products > 0);
@@ -278,17 +279,19 @@ export function AdminProductsScreen({
   const [minWholesaleMarginCents, setMinWholesaleMarginCents] = useState<number>(
     DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
   );
-  const [searchInput, setSearchInput] = useState('');
-  const [appliedQuery, setAppliedQuery] = useState('');
-  const [page, setPage] = useState(1);
-  const [perPage, setPerPage] = useState(25);
+  const [appliedQuery, setAppliedQuery] = useRemembered('products.query', '');
+  const [searchInput, setSearchInput] = useState(appliedQuery);
+  const [page, setPage] = useRemembered('products.page', 1);
+  const [perPage, setPerPage] = useRemembered('products.perPage', 25);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
 
   const appliedQueryRef = useRef('');
   appliedQueryRef.current = appliedQuery;
-  const perPageRef = useRef(25);
+  const perPageRef = useRef(perPage);
   perPageRef.current = perPage;
+  const pageRef = useRef(page);
+  pageRef.current = page;
 
   const [loading, setLoading] = useState(true);
   const [loadingModalProduct, setLoadingModalProduct] = useState(false);
@@ -357,6 +360,11 @@ export function AdminProductsScreen({
           category: scope.category || undefined,
           sort: scope.sort,
         });
+        // La página en la que estaba ya no existe (hay menos productos): va a la última.
+        if (res.data.length === 0 && targetPage > 1 && res.last_page < targetPage) {
+          await loadProducts(q, Math.max(1, res.last_page), targetPerPage, change);
+          return;
+        }
         setProducts(res.data);
         setPage(res.current_page);
         setTotal(res.total);
@@ -375,10 +383,13 @@ export function AdminProductsScreen({
     void loadExchangeRates();
   }, [loadExchangeRates]);
 
+  const loadedBranchRef = useRef<number | null | undefined>(undefined);
   // Carga inicial y al cambiar la sucursal activa (el stock mostrado es el de esa sucursal).
   useEffect(() => {
     if (branchScope?.loading) return;
-    void loadProducts(appliedQueryRef.current, 1, perPageRef.current);
+    const sameBranch = loadedBranchRef.current === undefined || loadedBranchRef.current === branchId;
+    loadedBranchRef.current = branchId;
+    void loadProducts(appliedQueryRef.current, sameBranch ? pageRef.current : 1, perPageRef.current);
   }, [loadProducts, branchId, branchScope?.loading]);
 
   useEffect(() => {
@@ -438,7 +449,7 @@ export function AdminProductsScreen({
     if (routeProductId === null) {
       openIdRef.current = null;
       setOpenProduct(null);
-      void loadProducts(appliedQueryRef.current, 1, perPageRef.current);
+      void loadProducts(appliedQueryRef.current, pageRef.current, perPageRef.current);
     } else {
       void openProductById(routeProductId);
     }
@@ -497,9 +508,19 @@ export function AdminProductsScreen({
   function handleClearSearch() {
     setSearchInput('');
     setAppliedQuery('');
+    setStockFilter('all');
+    setCategory('');
     setPage(1);
-    void loadProducts('', 1, perPage);
+    void loadProducts('', 1, perPage, { stockFilter: 'all', category: '' });
   }
+
+  // La categoría filtrada se renombró o eliminó mientras tanto: el filtro ya no vale.
+  const categoryGone = category !== '' && categories.length > 0 && !usedCategories.some((c) => c.name === category);
+  useEffect(() => {
+    if (!categoryGone) return;
+    setCategory('');
+    void loadProducts(appliedQueryRef.current, 1, perPageRef.current, { category: '' });
+  }, [categoryGone, loadProducts, setCategory]);
 
   function openCreateModal() {
     setEditingId(null);
@@ -795,7 +816,7 @@ export function AdminProductsScreen({
           <h1 className="mj-page-title">Productos</h1>
           <p className="mj-page-subtitle">
             {branchName
-              ? `Catálogo, precios USD/Bs y stock en ${branchName}. Abre un producto para ver su stock y kárdex.`
+              ? `Precios y stock en ${branchName}. Abre un producto para ver su kárdex.`
               : 'Crea y edita productos, precios USD/Bs, fotos y formas de venta.'}
           </p>
         </div>
@@ -844,12 +865,6 @@ export function AdminProductsScreen({
             <SearchIcon />
             <span>Buscar</span>
           </button>
-
-          {appliedQuery !== '' && (
-            <button type="button" className="mj-btn mj-btn-ghost" onClick={handleClearSearch} disabled={loading}>
-              Limpiar
-            </button>
-          )}
 
           {branchId !== null && (
             <select
@@ -908,6 +923,12 @@ export function AdminProductsScreen({
               </option>
             ))}
           </select>
+
+          {(appliedQuery !== '' || stockFilter !== 'all' || category !== '') && (
+            <button type="button" className="mj-btn mj-btn-ghost" onClick={handleClearSearch} disabled={loading}>
+              Limpiar filtros
+            </button>
+          )}
         </form>
 
         {loading ? (

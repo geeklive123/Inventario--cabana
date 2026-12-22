@@ -1,3 +1,5 @@
+import { useRemembered } from '../utils/viewMemory';
+import { SlidingMarker } from '../components/SlidingMarker';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createRegisterCashMovement,
@@ -95,14 +97,14 @@ export function CashSessionsScreen({
 
   // Listado paginado de sesiones / cierres en la sucursal
   const [sessions, setSessions] = useState<RegisterSessionListItem[]>([]);
-  const [statusFilter, setStatusFilter] = useState<SessionStatusFilter>('all');
+  const [statusFilter, setStatusFilter] = useRemembered<SessionStatusFilter>('shift.status', 'all');
   const [sessionsPage, setSessionsPage] = useState(1);
   const [sessionsLastPage, setSessionsLastPage] = useState(1);
   const [sessionsTotal, setSessionsTotal] = useState(0);
 
   // Sesión inspeccionada (resumen/cierre + ventas + movimientos)
   const [inspectedSession, setInspectedSession] = useState<RegisterSessionDetail | null>(null);
-  const [detailTab, setDetailTab] = useState<'sales' | 'movements'>('sales');
+  const [detailTab, setDetailTab] = useRemembered<'sales' | 'movements'>('shift.detailTab', 'sales');
   const [sessionSales, setSessionSales] = useState<SessionSaleRecord[]>([]);
   const [salesPage, setSalesPage] = useState(1);
   const [salesLastPage, setSalesLastPage] = useState(1);
@@ -810,6 +812,7 @@ export function CashSessionsScreen({
               </div>
 
               <div className="mj-subtabs" style={{ marginBottom: 12 }}>
+                <SlidingMarker />
                 <button
                   type="button"
                   className={`mj-subtab-btn ${statusFilter === 'all' ? 'is-active' : ''}`}
@@ -1042,6 +1045,7 @@ export function CashSessionsScreen({
                   )}
 
                   <div className="mj-subtabs" style={{ marginTop: 18 }}>
+                    <SlidingMarker />
                     <button
                       type="button"
                       className={`mj-subtab-btn ${detailTab === 'sales' ? 'is-active' : ''}`}

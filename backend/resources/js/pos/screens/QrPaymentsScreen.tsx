@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRemembered } from '../utils/viewMemory';
+import { SlidingMarker } from '../components/SlidingMarker';
+import { useEffect, useRef } from 'react';
 import { AdminQrIncidentsScreen } from './AdminQrIncidentsScreen';
 import { BankSettingsScreen } from './BankSettingsScreen';
 import { CashierQrPaymentsScreen } from './CashierQrPaymentsScreen';
@@ -37,7 +39,10 @@ export function QrPaymentsScreen({
   const canManageBank = user.can_manage_bank_settings === true;
   const resolvedInitialTab: QrPaymentsTab =
     initialTab === 'bank' && !canManageBank ? 'review' : initialTab;
-  const [tab, setTab] = useState<QrPaymentsTab>(resolvedInitialTab);
+  // Un enlace directo al banco o a los turnos manda sobre la última pestaña abierta.
+  const [tab, setTab] = useRemembered<QrPaymentsTab>('qr.tab', resolvedInitialTab, {
+    ignoreSaved: initialTab !== 'review',
+  });
   const tabsRef = useRef<HTMLDivElement>(null);
 
   // En el celular las pestañas no entran todas: la elegida siempre queda a la vista.
@@ -56,6 +61,7 @@ export function QrPaymentsScreen({
       </div>
 
       <div ref={tabsRef} className="mj-subtabs" role="tablist" aria-label="Secciones de Cobros QR" style={{ marginBottom: 16 }}>
+        <SlidingMarker />
         <button
           type="button"
           role="tab"

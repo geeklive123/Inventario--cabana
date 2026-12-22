@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PENDING_PRICES_KEY, rememberView, useRemembered } from '../utils/viewMemory';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   listAdminBulkProductPrices,
   listAdminProductPriceAudits,
@@ -29,7 +30,6 @@ import type {
 import { formatServerDateTime } from '../utils/datetime';
 import { resolveImageUrl } from '../utils/imageUrl';
 import { formatNullableCents } from '../utils/money';
-import { setNavigationGuard } from '../utils/navigationGuard';
 import { ProductTabs } from '../components/ProductTabs';
 import { BsPriceInput } from '../components/BsPriceInput';
 import {
@@ -81,8 +81,6 @@ interface ComputedRowState {
   hasError: boolean;
   effectiveStatus: ProductPriceStatus;
 }
-
-const BULK_PRICES_GUARD_KEY = 'admin-bulk-prices';
 
 const HEADER_PASTE_TOKEN =
   /^(sku|c[oó]digo|nombre|producto|categor[ií]a|costo|cost_usd|costo_compra_usd|precio[ _]unitario|p[uú]blico|precio_publico_usd|retail_usd|mayorista|precio_mayorista_usd|wholesale_usd)/i;
@@ -173,21 +171,21 @@ export function AdminBulkPricesScreen({
   });
 
   // Filtros
-  const [filterName, setFilterName] = useState('');
-  const [filterSku, setFilterSku] = useState('');
-  const [filterFactory, setFilterFactory] = useState('');
-  const [filterCategory, setFilterCategory] = useState('');
-  const [filterStatus, setFilterStatus] = useState<BulkPriceStatusFilter>('all');
-  const [appliedFilters, setAppliedFilters] = useState({
+  const [appliedFilters, setAppliedFilters] = useRemembered('bulk.filters', {
     name: '',
     sku: '',
     factory_code: '',
     category: '',
     price_status: 'all' as BulkPriceStatusFilter,
   });
+  const [filterName, setFilterName] = useState(appliedFilters.name);
+  const [filterSku, setFilterSku] = useState(appliedFilters.sku);
+  const [filterFactory, setFilterFactory] = useState(appliedFilters.factory_code);
+  const [filterCategory, setFilterCategory] = useState(appliedFilters.category);
+  const [filterStatus, setFilterStatus] = useState<BulkPriceStatusFilter>(appliedFilters.price_status);
 
-  const [page, setPage] = useState(1);
-  const [perPage, setPerPage] = useState<20 | 50 | 100>(50);
+  const [page, setPage] = useRemembered('bulk.page', 1);
+  const [perPage, setPerPage] = useRemembered<20 | 50 | 100>('bulk.perPage', 50);
   const [total, setTotal] = useState(0);
   const [lastPage, setLastPage] = useState(1);
 
@@ -198,10 +196,10 @@ export function AdminBulkPricesScreen({
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<number, boolean>>({});
 
-  // Cambios pendientes conservados al cambiar de página o aplicar filtros
-  const [pendingEdits, setPendingEdits] = useState<Record<number, PendingPriceEdit>>({});
+  // Cambios pendientes conservados al cambiar de página, aplicar filtros o ir a otra sección
+  const [pendingEdits, setPendingEdits] = useRemembered<Record<number, PendingPriceEdit>>('bulk.pending', {});
   // Selección múltiple (IDs seleccionados, conservando el producto para acciones en lote)
-  const [selectedProducts, setSelectedProducts] = useState<Record<number, AdminProduct>>({});
+  const [selectedProducts, setSelectedProducts] = useRemembered<Record<number, AdminProduct>>('bulk.selected', {});
 
   // Herramientas masivas sobre seleccionados
   const [batchFixedValue, setBatchFixedValue] = useState('');
@@ -259,16 +257,13 @@ export function AdminBulkPricesScreen({
   const pendingCount = activePendingList.length;
   const pendingErrorsCount = activePendingList.filter((e) => e.computed.hasError).length;
 
-  useEffect(() => {
-    setNavigationGuard(
-      BULK_PRICES_GUARD_KEY,
-      pendingCount > 0
-        ? `Tienes ${pendingCount} ${pendingCount === 1 ? 'producto con precios modificados' : 'productos con precios modificados'} sin guardar. ¿Salir y descartarlos?`
-        : null,
-    );
-    return () => setNavigationGuard(BULK_PRICES_GUARD_KEY, null);
+  // Salir no los pierde: se avisa en el menú, y al recargar o cerrar sesión.
+  useLayoutEffect(() => {
+    rememberView(PENDING_PRICES_KEY, pendingCount);
   }, [pendingCount]);
 
+  // Dónde se dejó la planilla la última vez.
+  const startRef = useRef({ appliedFilters, page, perPage });
   const loadGrid = useCallback(
     async (
       filters: typeof appliedFilters,
@@ -283,6 +278,19 @@ export function AdminBulkPricesScreen({
           page: targetPage,
           per_page: targetPerPage,
         });
+        // La categoría filtrada se renombró o eliminó: el filtro ya no vale.
+        if (filters.category && !res.categories.includes(filters.category)) {
+          const next = { ...filters, category: '' };
+          setFilterCategory('');
+          setAppliedFilters(next);
+          await loadGrid(next, 1, targetPerPage);
+          return;
+        }
+        // La página en la que estaba ya no existe: va a la última.
+        if (res.products.data.length === 0 && targetPage > 1 && res.products.last_page < targetPage) {
+          await loadGrid(filters, Math.max(1, res.products.last_page), targetPerPage);
+          return;
+        }
         setProducts(res.products.data);
         setPage(res.products.current_page);
         setTotal(res.products.total);
@@ -308,11 +316,7 @@ export function AdminBulkPricesScreen({
   );
 
   useEffect(() => {
-    void loadGrid(
-      { name: '', sku: '', factory_code: '', category: '', price_status: 'all' },
-      1,
-      50,
-    );
+    void loadGrid(startRef.current.appliedFilters, startRef.current.page, startRef.current.perPage);
   }, [loadGrid]);
 
   function handleFilterSubmit(event: React.FormEvent) {
@@ -689,39 +693,11 @@ export function AdminBulkPricesScreen({
         <div>
           <h1 className="mj-page-title">Productos</h1>
           <p className="mj-page-subtitle">
-            Escribe el precio unitario en dólares y se calculan los tres en bolivianos. Para un caso especial, escribe encima.
+            Escribe el precio en dólares y se calculan los tres en bolivianos. Puedes ajustarlos a mano.
           </p>
         </div>
 
         <div className="mj-page-actions">
-          {excelToolsSlot ?? (
-            <BulkPriceExcelTools
-              disabled={saving}
-              onImportConfirmed={(updatedCount) => {
-                setSuccessMsg(
-                  `Importación Excel completada. Se actualizaron los precios de ${updatedCount} ${updatedCount === 1 ? 'producto' : 'productos'}.`,
-                );
-                void loadGrid(appliedFilters, page, perPage);
-              }}
-            />
-          )}
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => setPasteModalOpen(true)}
-            disabled={saving}
-          >
-            <TableIcon />
-            <span>Pegar desde Excel</span>
-          </button>
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => void openAuditsDialog()}
-            disabled={saving}
-          >
-            <span>Historial de cambios</span>
-          </button>
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
@@ -735,6 +711,38 @@ export function AdminBulkPricesScreen({
       </div>
 
       <ProductTabs active="admin-bulk-prices" onNavigate={onNavigate} />
+
+      {/* Debajo de las pestañas: así quedan a la misma altura en las tres vistas de Productos. */}
+      <div className="mj-bulk-tools">
+        {excelToolsSlot ?? (
+          <BulkPriceExcelTools
+            disabled={saving}
+            onImportConfirmed={(updatedCount) => {
+              setSuccessMsg(
+                `Importación Excel completada. Se actualizaron los precios de ${updatedCount} ${updatedCount === 1 ? 'producto' : 'productos'}.`,
+              );
+              void loadGrid(appliedFilters, page, perPage);
+            }}
+          />
+        )}
+        <button
+          type="button"
+          className="mj-btn mj-btn-secondary mj-btn-sm"
+          onClick={() => setPasteModalOpen(true)}
+          disabled={saving}
+        >
+          <TableIcon />
+          <span>Pegar desde Excel</span>
+        </button>
+        <button
+          type="button"
+          className="mj-btn mj-btn-secondary mj-btn-sm"
+          onClick={() => void openAuditsDialog()}
+          disabled={saving}
+        >
+          <span>Historial de cambios</span>
+        </button>
+      </div>
 
       <FeedbackBanner kind="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
       <FeedbackBanner kind="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />

@@ -1,3 +1,5 @@
+import { pendingPriceCount } from '../utils/viewMemory';
+import { SlidingMarker } from './SlidingMarker';
 import { useEffect, useRef } from 'react';
 import type { AppScreen } from '../types/api';
 import { useHasSection } from '../utils/roleSections';
@@ -25,6 +27,7 @@ export function ProductTabs({ active, onNavigate }: { active: AppScreen; onNavig
   if (tabs.length < 2) return null;
   return (
     <nav ref={navRef} className="mj-subtabs mj-product-tabs" aria-label="Vistas de productos">
+      <SlidingMarker memoryKey="product-tabs" />
       {tabs.map((tab) => (
         <button
           key={tab.screen}
@@ -36,6 +39,11 @@ export function ProductTabs({ active, onNavigate }: { active: AppScreen; onNavig
           }}
         >
           {tab.label}
+          {tab.screen === 'admin-bulk-prices' && active !== tab.screen && pendingPriceCount() > 0 && (
+            <span className="mj-unsaved-dot" title="Tienes precios sin guardar">
+              <span className="mj-sr-only">, con precios sin guardar</span>
+            </span>
+          )}
         </button>
       ))}
     </nav>

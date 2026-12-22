@@ -1,3 +1,4 @@
+import { useRemembered } from '../utils/viewMemory';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   apiRequest,
@@ -141,7 +142,7 @@ export function AdminQrIncidentsScreen({ user, embedded = false }: AdminQrIncide
   scopedBranchRef.current = scopedBranchId;
 
   const [incidents, setIncidents] = useState<QrAttemptRecord[]>([]);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useRemembered('qr.page', 1);
   const [lastPage, setLastPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loadingList, setLoadingList] = useState(false);
@@ -162,6 +163,7 @@ export function AdminQrIncidentsScreen({ user, embedded = false }: AdminQrIncide
   const [dismissing, setDismissing] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
+  const startPageRef = useRef(page);
   const loadIncidentsForBranch = useCallback(async (branchId: number, targetPage: number) => {
     setLoadingList(true);
     setErrorMsg(null);
@@ -169,6 +171,11 @@ export function AdminQrIncidentsScreen({ user, embedded = false }: AdminQrIncide
     setUsingSimulatedIncidents(false);
     try {
       const res = await listAdminQrIncidents(branchId, targetPage, 25);
+      // La página en la que estaba ya no existe: va a la última.
+      if (res.data.length === 0 && targetPage > 1 && res.last_page < targetPage) {
+        await loadIncidentsForBranch(branchId, Math.max(1, res.last_page));
+        return;
+      }
       setIncidents(res.data);
       setPage(res.current_page);
       setLastPage(Math.max(1, res.last_page));
@@ -201,7 +208,7 @@ export function AdminQrIncidentsScreen({ user, embedded = false }: AdminQrIncide
         const firstId =
           scoped !== null && assigned.some((b) => b.id === scoped) ? scoped : assigned[0].id;
         setSelectedBranchId(firstId);
-        await loadIncidentsForBranch(firstId, 1);
+        await loadIncidentsForBranch(firstId, startPageRef.current);
       }
     } catch (err) {
       if (err instanceof ApiError) {
