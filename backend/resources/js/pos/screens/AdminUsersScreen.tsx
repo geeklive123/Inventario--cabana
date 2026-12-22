@@ -50,11 +50,19 @@ function sortUsers(list: AdminUser[]): AdminUser[] {
 }
 
 function RoleBadge({ role }: { role: UserRole }) {
-  return (
-    <span className={`mj-badge ${role === 'admin' ? 'mj-badge-info' : 'mj-badge-neutral'}`}>
-      {role === 'admin' ? 'Administrador' : 'Cajera'}
-    </span>
-  );
+  const badgeClass =
+    role === 'admin'
+      ? 'mj-badge-info'
+      : role === 'inventory'
+        ? 'mj-badge-warning'
+        : 'mj-badge-neutral';
+  const label =
+    role === 'admin'
+      ? 'Administrador'
+      : role === 'inventory'
+        ? 'Encargada de inventario'
+        : 'Cajera';
+  return <span className={`mj-badge ${badgeClass}`}>{label}</span>;
 }
 
 function StatusBadge({ active }: { active: boolean }) {
@@ -264,6 +272,7 @@ export function AdminUsersScreen({ currentUser }: AdminUsersScreenProps) {
           >
             <option value="all">Todos los roles</option>
             <option value="admin">Administradores</option>
+            <option value="inventory">Encargadas de inventario</option>
             <option value="cashier">Cajeras</option>
           </select>
 
@@ -574,6 +583,7 @@ function CreateUserDialog({ users, branches, onClose, onCreated }: CreateUserDia
               disabled={saving}
             >
               <option value="cashier">Cajera</option>
+              <option value="inventory">Encargada de inventario</option>
               <option value="admin">Administrador</option>
             </select>
             <FieldErrors messages={fieldErrors.role} />
@@ -837,6 +847,7 @@ function EditUserDialog({ user, users, branches, isSelf, onClose, onSaved }: Edi
               disabled={saving || isSelf}
             >
               <option value="cashier">Cajera</option>
+              <option value="inventory">Encargada de inventario</option>
               <option value="admin">Administrador</option>
             </select>
             <FieldErrors messages={fieldErrors.role} />

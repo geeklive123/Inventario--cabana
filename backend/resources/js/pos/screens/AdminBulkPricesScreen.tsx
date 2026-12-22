@@ -44,6 +44,7 @@ import {
 interface AdminBulkPricesScreenProps {
   onNavigate: (screen: AppScreen) => void;
   excelToolsSlot?: React.ReactNode;
+  canManageExchangeRates?: boolean;
 }
 
 type EditableUsdField = 'costUsd' | 'retailUsd' | 'wholesaleUsd';

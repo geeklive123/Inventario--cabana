@@ -11,6 +11,14 @@ import type { AppScreen, MeResponse } from '../types/api';
  *   una caja, entra con una cuenta de cajera. Solo se le deja llegar a Vender para resolver un
  *   cobro pendiente de verificar en este navegador.
  */
+export const INVENTORY_ALLOWED_SCREENS: ReadonlySet<AppScreen> = new Set([
+  'admin-products',
+  'admin-bulk-prices',
+  'admin-receipts',
+  'admin-stock-count',
+  'admin-transfers',
+]);
+
 export function normalizeScreen(
   screen: AppScreen,
   role: MeResponse['role'],
@@ -29,6 +37,10 @@ export function normalizeScreen(
     // «Migración de catálogo» se eliminó: el catálogo ya está cargado; los productos se crean en Productos.
     if (screen === 'admin-catalog-imports') return 'admin-products';
     return screen;
+  }
+  if (role === 'inventory') {
+    if (screen === 'inventory' || screen === 'catalog-products') return 'admin-products';
+    return INVENTORY_ALLOWED_SCREENS.has(screen) ? screen : 'admin-products';
   }
   if (screen === 'dashboard') return 'pos';
   if (screen === 'admin-reports') return 'catalog-products';

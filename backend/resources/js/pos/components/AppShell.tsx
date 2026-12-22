@@ -92,11 +92,10 @@ interface NavItem {
   subLabel?: string;
 }
 
-/** Menú de la cajera: vender, cuidar su turno y consultar productos. */
-const CASHIER_ITEMS: NavItem[] = [
-  { screen: 'pos', label: 'Caja', icon: <CartIcon /> },
-  { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
-  { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
+/** Menú de encargada de inventario: catálogo, precios USD y mercadería sin banco ni usuarios. */
+const INVENTORY_CATALOG_ITEMS: NavItem[] = [
+  { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
+  { screen: 'admin-bulk-prices', label: 'Edición masiva de precios', icon: <InventoryIcon /> },
 ];
 
 /** Administración supervisa: no vende ni tiene turno de caja propio. */
@@ -123,6 +122,7 @@ const MORE_HINTS: Partial<Record<AppScreen, string>> = {
   'qr-payments': 'Ver si un QR ya fue pagado',
   'admin-qr-incidents': 'Cobros que quedaron por revisar',
   'admin-bank-settings': 'Conexión con Banco Económico',
+  'admin-print': 'Dispositivos y trabajos de impresión',
   'admin-users': 'Cuentas del personal',
   'admin-branches': 'Sucursales, cajas y asignaciones',
   'admin-audit-log': 'Quién cambió qué y cuándo',
@@ -138,6 +138,7 @@ const ADMIN_ITEMS: NavItem[] = [
     icon: <BranchIcon />,
   },
   { screen: 'admin-audit-log', label: 'Bitácora', icon: <HistoryIcon /> },
+  { screen: 'admin-print', label: 'Cabana Print', icon: <RegisterIcon /> },
 ];
 
 interface RailTip {
@@ -171,6 +172,13 @@ export function AppShell({
   const compact = sidebarCollapsed && !isNarrow;
 
   const isAdmin = user.role === 'admin';
+  const isInventory = user.role === 'inventory';
+  const usesBranchScope = isAdmin || isInventory;
+  const roleLabel = isAdmin
+    ? 'Administrador'
+    : isInventory
+      ? 'Encargada de inventario'
+      : 'Cajera';
 
   const cashierNavItems: NavItem[] = qrCheckoutEnabled || qrReconciliationEnabled
     ? [
@@ -179,7 +187,11 @@ export function AppShell({
         { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
         { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
       ]
-    : CASHIER_ITEMS;
+    : [
+        { screen: 'pos', label: 'Caja', icon: <CartIcon /> },
+        { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
+        { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
+      ];
 
   const adminOperationNavItems: NavItem[] = user.can_manage_bank_settings
     ? [ADMIN_OPERATION_ITEMS[0], { screen: 'pos', label: 'Caja', icon: <CartIcon /> }, ...ADMIN_OPERATION_ITEMS.slice(1)]
@@ -187,16 +199,14 @@ export function AppShell({
 
   // Todo lo del QR de Banco Económico va junto, en un grupo desplegable.
   const qrItems: NavItem[] = [
-    ...(user.can_manage_bank_settings
-      ? [{ screen: 'qr-payments' as const, label: 'Cobros QR de caja', subLabel: 'Cobros de caja', icon: <QrCodeIcon /> }]
-      : []),
+    { screen: 'qr-payments', label: 'Cobros QR por turno', subLabel: 'Cobros por turno', icon: <QrCodeIcon /> },
     { screen: 'admin-qr-incidents', label: 'Incidencias QR', subLabel: 'Incidencias', icon: <AlertIcon size={20} /> },
     ...(user.can_manage_bank_settings
       ? [{ screen: 'admin-bank-settings' as const, label: 'Configuración QR', subLabel: 'Configuración', icon: <SettingsIcon /> }]
       : []),
   ];
 
-  const currentNav = navOwner(activeScreen, isAdmin);
+  const currentNav = navOwner(activeScreen, usesBranchScope);
   const qrGroupActive = qrItems.some((item) => item.screen === currentNav);
   const [qrOpen, setQrOpen] = useState<boolean | null>(null);
   const qrExpanded = qrOpen ?? qrGroupActive;
@@ -224,18 +234,29 @@ export function AppShell({
           icon: <ChartBarIcon />,
         },
       ]
-    : cashierNavItems.map(({ screen, label, icon }) => ({
-        screen,
-        label,
-        icon,
-      }));
+    : isInventory
+      ? [
+          { screen: 'admin-products', label: 'Productos', icon: <PackageIcon /> },
+          { screen: 'admin-bulk-prices', label: 'Precios USD', icon: <InventoryIcon /> },
+          { screen: 'admin-receipts', label: 'Recepciones', icon: <ReceiptIcon /> },
+          { screen: 'admin-stock-count', label: 'Conteo', icon: <ClipboardCheckIcon size={20} /> },
+        ]
+      : cashierNavItems.map(({ screen, label, icon }) => ({
+          screen,
+          label,
+          icon,
+        }));
 
-  // Secciones de administración que no caben en la barra inferior.
+  // Secciones que no caben en la barra inferior.
   const moreItems = isAdmin
     ? [...adminOperationNavItems, ...ADMIN_STOCK_ITEMS, ...ADMIN_ITEMS.slice(0, 2), ...qrItems, ...ADMIN_ITEMS.slice(2)].filter(
         (item) => !quickItems.some((quick) => quick.screen === item.screen),
       )
-    : [];
+    : isInventory
+      ? [...INVENTORY_CATALOG_ITEMS, ...ADMIN_STOCK_ITEMS].filter(
+          (item) => !quickItems.some((quick) => quick.screen === item.screen),
+        )
+      : [];
 
   useEffect(() => {
     if (!moreOpen && !accountOpen) return;
@@ -356,8 +377,8 @@ export function AppShell({
           )}
         </div>
 
-        {/* Solo la cajera tiene caja propia: administración ve las cajas en el Panel. */}
-        {!isAdmin &&
+        {/* Solo la cajera tiene caja propia: administración e inventario trabajan por sucursal. */}
+        {!usesBranchScope &&
           (compact ? (
             <button
               type="button"
@@ -458,6 +479,17 @@ export function AppShell({
                 {ADMIN_ITEMS.slice(2).map(renderNavItem)}
               </div>
             </>
+          ) : isInventory ? (
+            <>
+              {!compact && <div className="mj-nav-section-label">Catálogo y precios</div>}
+              <div className="mj-nav-list">{INVENTORY_CATALOG_ITEMS.map(renderNavItem)}</div>
+              {compact ? (
+                <div className="mj-nav-divider" aria-hidden="true" />
+              ) : (
+                <div className="mj-nav-section-label">Mercadería</div>
+              )}
+              <div className="mj-nav-list">{ADMIN_STOCK_ITEMS.map(renderNavItem)}</div>
+            </>
           ) : (
             <div className="mj-nav-list is-first">{cashierNavItems.map(renderNavItem)}</div>
           )}
@@ -477,9 +509,9 @@ export function AppShell({
 
           <div
             className="mj-user-summary"
-            data-tip={`${user.name} · ${isAdmin ? 'Administrador' : 'Cajera'}`}
+            data-tip={`${user.name} · ${roleLabel}`}
           >
-            <div className={`mj-avatar ${!isAdmin ? 'is-cashier' : ''}`} aria-hidden={!compact}>
+            <div className={`mj-avatar ${!usesBranchScope ? 'is-cashier' : ''}`} aria-hidden={!compact}>
               {getInitials(user.name)}
             </div>
             {compact ? (
@@ -490,13 +522,13 @@ export function AppShell({
                   {user.name}
                 </div>
                 <div className="mj-user-email" title={user.email}>
-                  {isAdmin ? 'Administrador' : 'Cajera'}
+                  {roleLabel}
                 </div>
               </div>
             )}
           </div>
 
-          {isAdmin &&
+          {usesBranchScope &&
             (compact ? (
               <button
                 type="button"
@@ -539,7 +571,7 @@ export function AppShell({
       <div className="mj-main-wrapper">
         <header className={`mj-mobile-topbar ${accountOpen ? 'is-account-open' : ''}`}>
           <BrandLogo />
-          {!isAdmin && (
+          {!usesBranchScope && (
             <button
               type="button"
               className="mj-topbar-status"
@@ -555,7 +587,7 @@ export function AppShell({
           <div className="mj-account">
             <button
               type="button"
-              className={`mj-account-btn ${!isAdmin ? 'is-cashier' : ''}`}
+              className={`mj-account-btn ${!usesBranchScope ? 'is-cashier' : ''}`}
               onClick={() => setAccountOpen((v) => !v)}
               aria-expanded={accountOpen}
               aria-haspopup="dialog"
@@ -572,17 +604,17 @@ export function AppShell({
                 />
                 <div className="mj-account-pop" role="dialog" aria-label="Tu cuenta">
                   <div className="mj-account-head">
-                    <div className={`mj-avatar ${!isAdmin ? 'is-cashier' : ''}`} aria-hidden="true">
+                    <div className={`mj-avatar ${!usesBranchScope ? 'is-cashier' : ''}`} aria-hidden="true">
                       {getInitials(user.name)}
                     </div>
                     <div className="mj-account-meta">
                       <div className="mj-account-name">{user.name}</div>
                       <div className="mj-account-role">
-                        {isAdmin ? 'Administrador' : 'Cajera'} · {user.email}
+                        {roleLabel} · {user.email}
                       </div>
                     </div>
                   </div>
-                  {isAdmin && <BranchSwitcher tone="light" />}
+                  {usesBranchScope && <BranchSwitcher tone="light" />}
                   <div className="mj-account-divider" aria-hidden="true" />
                   <div className="mj-account-actions">
                     <button

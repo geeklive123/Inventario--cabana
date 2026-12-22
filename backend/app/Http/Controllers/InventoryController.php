@@ -21,7 +21,7 @@ class InventoryController extends Controller {
         $query=DB::table('products')->leftJoin('stocks',function ($join) use ($branch) {
             $join->on('stocks.product_id','=','products.id')->where('stocks.branch_id','=',$branch);
         });
-        if ($request->user()->role !== 'admin') $query->where('products.active',true);
+        if (!in_array($request->user()->role,['admin','inventory'],true)) $query->where('products.active',true);
         if (isset($data['q']) && $data['q'] !== '') {
             $pattern='%'.str_replace(['!','%','_'],['!!','!%','!_'],$data['q']).'%';
             $query->where(fn($q)=>$q->whereRaw("products.sku LIKE ? ESCAPE '!'",[$pattern])->orWhereRaw("products.name LIKE ? ESCAPE '!'",[$pattern]));

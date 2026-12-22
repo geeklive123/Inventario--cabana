@@ -178,7 +178,7 @@ class ReportController extends Controller
             'type'=>'sometimes|in:initial,mode_change,entry,adjustment,count,sale,transfer_in,transfer_out']);
         $query=DB::table('inventory_movements as m')->join('products as p','m.product_id','=','p.id')->join('users as u','m.user_id','=','u.id')
             ->where('m.branch_id',$branch)->where('m.created_at','>=',$p['start'])->where('m.created_at','<',$p['end']);
-        if ($request->user()->role !== 'admin') $query->where('p.active',true);
+        if (!in_array($request->user()->role,['admin','inventory'],true)) $query->where('p.active',true);
         foreach (['product_id','user_id','type'] as $field) if (isset($p[$field])) $query->where('m.'.$field,$p[$field]);
         $query->select('m.id','m.branch_id','m.product_id','p.sku','p.name as product_name','m.user_id','u.name as user_name',
             'm.sale_id','m.type','m.reason','m.mode_before','m.mode_after','m.delta_units','m.quantity_units','m.units_before','m.units_after','m.created_at')

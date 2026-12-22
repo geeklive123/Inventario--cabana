@@ -9,14 +9,14 @@ class InventoryService {
     private function fail(string $message): never { throw ValidationException::withMessages(['inventory'=>$message]); }
     public function authorize(int $user, int $branch, bool $write=false): void {
         if (!DB::table('branch_user')->where('user_id',$user)->where('branch_id',$branch)->exists()) abort(403);
-        if ($write && DB::table('users')->where('id',$user)->value('role') !== 'admin') abort(403);
+        if ($write && !in_array(DB::table('users')->where('id',$user)->value('role'),['admin','inventory'],true)) abort(403);
     }
     private function lockProduct(int $product): void {
         if (!DB::table('products')->where('id',$product)->lockForUpdate()->first()) abort(404);
     }
     private function lockAuthorization(int $user, int $branch): void {
         $actor=DB::table('users')->where('id',$user)->lockForUpdate()->first();
-        if (!$actor || !$actor->active || $actor->role !== 'admin'
+        if (!$actor || !$actor->active || !in_array($actor->role,['admin','inventory'],true)
             || !DB::table('branch_user')->where('user_id',$user)->where('branch_id',$branch)->exists()) abort(403);
     }
     private function lockStock(int $branch, int $product): ?object {

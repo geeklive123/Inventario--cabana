@@ -1,162 +1,169 @@
-# Consolidación Release 01 (`integration/cabana-release-01`), Pre-Integración Cabana Print y Plan SiteGround
+# Consolidación Final Release 01 (`integration/cabana-release-01`) — Cabana Print (`72843b6`), Precios USD, Rodrigo y Plan SiteGround
 
-Proyecto: **Importadora Cabana**
-Rama consolidada: `integration/cabana-release-01`
-Base de partida: `feature/precios-usd-masivos` (`a8e5a3b`) + `origin/consolidado/propuesta-rodrigo` (`d35d5f8`)
-
----
-
-## 1. Auditoría técnica de `origin/consolidado/propuesta-rodrigo` (Fase 2)
-
-### 1.1 Ancestro común y commits realmente nuevos
-- `integration/qr-pos-rodrigo` (`52dfe16`) ya contenía el trabajo previo de Rodrigo hasta `641fd71`.
-- En `origin/consolidado/propuesta-rodrigo`, Rodrigo fusionó `468289a` en `7a95fa2` y añadió **8 commits nuevos** (`126` archivos modificados, `+11,268 / -6,524` líneas):
-  1. `e64bd82` — *Agregar recepciones de mercadería y mínimo mayorista por producto*
-  2. `2e92874` — *Unificar Productos e Inventario para administración*
-  3. `73ab034` — *Agregar bitácora, unificar Cobros QR y ordenar navegación*
-  4. `7fbe248` — *Cerrar pendientes de cobros QR, recepción y sucursales del producto*
-  5. `5bd0d31` — *Quitar la pantalla y API de migración de catálogo*
-  6. `29e4979` — *Cerrar puntos de la auditoría de seguridad*
-  7. `e555668` — *Agregar pruebas de seguridad y robustez*
-  8. `d35d5f8` — *Mejorar el flujo de venta y las operaciones diarias*
-
-### 1.2 Funcionalidades, contratos API, permisos y migraciones de Rodrigo incorporadas
-- **Migraciones aditivas nuevas**:
-  - `2026_12_21_000030_add_wholesale_min_units.php`: columna `products.wholesale_min_units` (entero sin signo, por defecto `3`).
-  - `2026_12_21_000031_create_purchase_receipts.php`: tablas `purchase_receipts` y `purchase_receipt_lines` para recepción de contenedores/pedidos.
-  - `2026_12_21_000040_create_audit_logs.php`: tabla `audit_logs` para bitácora administrativa.
-  - `2026_12_21_000050_create_stock_transfers.php`: tablas `stock_transfers` y `stock_transfer_lines` para traslados atómicos entre sucursales.
-- **Nuevos endpoints bajo `RequireAdmin` y `throttle:escrituras`**:
-  - `POST /api/admin/qr-incidents/{id}/dismiss`: cierre auditado como «no cobrado» cuando el banco no reporta pago.
-  - `GET|POST /api/admin/branches/{branch}/receipts` y `GET /api/admin/branches/{branch}/receipts/{receipt}`.
-  - `GET /api/admin/branches/{branch}/attention`: alertas operativas del Panel («Por atender»: QR en revisión, agotados con rotación, diferencias de caja y sesiones abiertas de días previos).
-  - `GET|POST /api/admin/branches/{branch}/stock-count`: conteo físico guiado con detección de concurrencia `409`.
-  - `GET|POST /api/admin/branches/{branch}/transfers` y `GET /api/admin/branches/{branch}/transfers/{transfer}`.
-  - `GET /api/admin/product-categories`, `GET /api/admin/products/{product}/stocks`, `GET /api/admin/audit-logs` y `GET /api/admin/products/{product}/audit-logs`.
-- **Seguridad y endurecimiento**:
-  - Middleware global `SecurityHeaders` (`CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cache-Control: no-store, private` en `/api/*` y `/media/*`).
-  - Límite de intentos fallidos de login por cuenta/hora (`login_account_failed_per_hour`) además de correo+IP, y `RateLimiter` `escrituras` por usuario autenticado.
-  - Revocación de sesiones activas en base de datos al desactivar un usuario o cambiar su rol, rechazo de contraseñas débiles o publicadas y comando `php artisan cabana:seguridad`.
-- **Interfaz y experiencia de usuario**:
-  - Buscador único en **Vender** (`Escanea o busca por nombre`) con resultados flotantes (`ProductSearchResults`) que no desplazan el carrito, más impresión de nota de venta desde navegador (`printSale.ts`).
-  - Vista unificada de **Productos** e **Inventario** para administración (columna de stock de la sucursal activa, filtros de stock/categoría/orden y ficha unificada con datos, precios, stock por sucursal, kárdex e historial de bitácora).
-  - Unificación de **Cobros QR** (`Por revisar` + pestaña `Configuración del banco` para cuentas con `can_manage_bank_settings`), **Bitácora**, navegación con direcciones `#/...` (soporte de Atrás/Adelante) y exportación `.xlsx` en Reportes.
-  - Limpieza del módulo provisional `Migración de catálogo` (`CatalogImport*`), conservando intactas las tablas históricas sin uso.
-
-### 1.3 Conflictos resueltos y decisiones documentadas
-1. **Precios USD vs. edición directa en Bs (`ProductController`, `AdminProductsScreen`, `PosController`, `types/api.ts`)**:
-   - Se conservó nuestro motor USD con 3 tipos de cambio independientes, margen mínimo mayorista configurable (`Bs 1.00` inicial) y precios pendientes `NULL`, integrando a la vez `wholesale_min_units` editable por producto (por defecto `3`) y la vista unificada con stock/kárdex de Rodrigo.
-2. **Actualización de costo en Recepciones (`ReceiptService.php`)**:
-   - Se protegió `ReceiptService::receive()` con `!app(UsdPricingService::class)->isUsdLinked($p)` para que una recepción en Bs nunca sobrescriba directamente `cost_cents` en productos vinculados al sistema USD (respetando la regla de que los valores Bs calculados desde USD son de solo lectura), manteniendo la actualización opcional en productos legados no vinculados a USD.
-3. **Fotografías mediante URLs HTTPS externas (`SecurityHeaders.php`, `ProductController.php`)**:
-   - Rodrigo restringía `img-src` a `'self' data: blob:` y rechazaba/recortaba dominios externos al guardar productos. Para proteger las **927 fotografías con URLs externas** ya cargadas en SiteGround, se habilitó `img-src 'self' data: blob: https:` en CSP y se permitió en `PUT /api/admin/products/{id}` conservar sin recortar las URLs `https://` ya registradas en el producto, manteniendo bloqueada (`422`) la inyección de URLs externas arbitrarias nuevas.
-4. **Descuento individual del 10%, pagos mixtos y `QrRuntimeGate` (`PosService.php`, `PosScreen.tsx`, `QrPaymentModal.tsx`, `routes/web.php`)**:
-   - Se conservaron íntegramente el descuento fijo del `-10%` (incompatible con el tramo mayorista desde `wholesale_min_units`), pagos en efectivo, QR y mixtos (`Efectivo + QR`), `QrRuntimeGate` (`qr_checkout_enabled` y `qr_reconciliation_enabled`), auto-cierre al confirmar QR y desglose de descuentos/mixtos en reportes y en `printSale.ts`.
+Proyecto: **Importadora Cabana**  
+Rama consolidada: `integration/cabana-release-01`  
+Ramas integradas:
+- `feature/precios-usd-masivos` (`a8e5a3b`)
+- `origin/consolidado/propuesta-rodrigo` (`d35d5f8`)
+- `origin/feature/cabana-print-online` (`72843b6` — commit actualmente desplegado en SiteGround)
 
 ---
 
-## 2. Compatibilidad definitiva con SiteGround y MySQL estricto (Fase 5)
+## 1. Integración final de Cabana Print (`72843b6`)
 
-1. **Migración `2026_12_21_000010_create_local_print_jobs.php`**:
-   - Se eliminó el bloqueo `RuntimeException` exclusivo de SQLite y la ruta local hardcodeada, añadiendo verificación idempotente `Schema::hasTable('local_print_jobs')`. Funciona tanto en instalaciones MySQL/InnoDB nuevas como en SiteGround donde la tabla ya existe.
-2. **Consultas de `ReportController` bajo `ONLY_FULL_GROUP_BY`**:
-   - `ReportController::sales()` agrupa mediante subconsulta derivada (`fromSub($rowsSub, 'sr')`) con `GROUP BY sr.sale_date, sr.register_id, sr.register_name, sr.cashier_id, sr.cashier_name`, y `ReportController::products()` proyecta `MAX(l.name) AS name` agrupado por `l.sku`, manteniendo el modo estricto de MySQL activo y sin nombres de base hardcodeados.
-3. **Normalización controlada de precios provisionales `0 -> NULL` de los 927 productos importados**:
-   - Servicio: `App\Services\ImportedCatalogZeroPriceNormalizer`.
-   - Comando Artisan: `php artisan cabana:normalizar-precios-importados {json?} {--dry-run} {--expect-count=927}`.
-   - Migración controlada: `2026_12_21_000060_normalize_provisional_imported_zero_prices.php` (lee `CABANA_IMPORTED_CATALOG_JSON` y opcionalmente `CABANA_IMPORTED_CATALOG_EXPECTED_COUNT`).
-   - **Garantías**:
-     - Compara carácter por carácter el SKU exacto del JSON (preservando ceros a la izquierda como `001A` y códigos numéricos largos sin conversión a entero).
-     - Solo convierte `0 -> NULL` en productos listados en el JSON que aún tengan precios provisionales `0` y no estén vinculados a USD.
-     - Conserva intacto el producto de prueba (`Bs 1`), cualquier producto fuera del JSON y cualquier producto importado al que ya se le haya asignado un precio real (`> 0` o USD).
-     - Deja trazabilidad en `product_price_audits` (`source = 'imported_zero_cleanup'`) y `audit_logs` (`product.imported_prices_pending`).
-     - Los productos normalizados aparecen en administración como `Sin precios` (`unpriced`) y el backend bloquea (`422`) su cotización y cobro en el POS hasta configurarles precio.
+Se integró `feature/cabana-print-online` hasta el commit **`72843b6`** conservando intactos el protocolo HTTP, las tablas y las migraciones ya aplicadas en SiteGround:
 
----
-
-## 3. Análisis anticipado para integrar `feature/cabana-print-online` (Fase 6)
-
-Se auditó en solo lectura la rama `feature/cabana-print-online` (`c4a8d4a`, 34 archivos) sin modificar el worktree de Codex. Cuando Codex entregue su cierre final, los puntos exactos de fusión con `integration/cabana-release-01` son:
-
-| Componente | Estado en `release-01` vs `cabana-print-online` | Resolución preparada |
-|---|---|---|
-| `PosService::recordSale()` | `release-01` guarda instantánea USD, presentación, descuentos y mixtos; `cabana-print-online` agrega `if (config('cabana_print.online_enabled') === true) app(OnlinePrintQueue::class)->enqueueSale((int)$sale);` antes de `LocalPrintPilot::enqueue()`. | Inserción limpia de 1 línea antes de `LocalPrintPilot::enqueue((int)$sale)`. Cubre efectivo, QR y pagos mixtos en la misma transacción sin duplicar tickets. |
-| `QrAttemptService` / `QrSaleFinalizer` | Sin cambios conflictivos en `c4a8d4a`: la finalización QR/mixta delega en `PosService::recordSale()`. | Compatible sin cambios adicionales en lógica bancaria. |
-| `bootstrap/app.php` y `routes/api.php` | `cabana-print-online` añade `api: __DIR__.'/../routes/api.php'` (`/api/print-agent/*` autenticado por Bearer token `AuthenticatePrintDevice`); `release-01` añade `$middleware->append(SecurityHeaders::class)`. | Conservar ambos: `/api/print-agent/*` no usa sesión/CSRF web y recibe `Cache-Control: no-store, private` de `SecurityHeaders`, totalmente compatible con el agente Windows. |
-| `AppServiceProvider.php` | `cabana-print-online` registra `RateLimiter::for('print-agent', ...)`; `release-01` registra `RateLimiter::for('escrituras', ...)` y `login` reforzado. | Conservar los tres `RateLimiter` (`print-agent`, `escrituras` y `login`). |
-| `routes/web.php` | `cabana-print-online` agrega 5 rutas `/api/admin/print-jobs*` y `/api/admin/print-devices*` bajo `RequireAdmin` (y aún tenía `CatalogImportController`). | Incorporar únicamente las 5 rutas `/print-*` dentro del grupo `RequireAdmin` de `release-01` (con `throttle:5,1` propio además del techo general `escrituras` de 300/min). |
-| Migración `000010_create_local_print_jobs` | Ya alineada en `release-01` sin bloqueo SQLite y con `Schema::hasTable('local_print_jobs')`. | Cero conflicto funcional. |
-| Migraciones con prefijo `2026_12_21_000022_*` | `release-01` tiene `2026_12_21_000022_add_usd_pricing_and_exchange_rates.php` y `000026_...`; `cabana-print-online` tiene `2026_12_21_000022_create_online_print_queue.php` y `000023..000025`. | **No renombrar**: Laravel ejecuta las pendientes por nombre completo (`...000022_add_usd...` seguido de `...000022_create_online...`) sobre tablas 100% disjuntas (`exchange_rates`/`products`/`sale_lines` vs `print_devices`/`online_print_jobs`). |
-| Frontend (`types/api.ts`, `route.ts`, `App.tsx`, `AppShell.tsx`) | `cabana-print-online` añade la pantalla `'admin-print'` (`AdminPrintScreen.tsx`) y su entrada `Cabana Print` en `ADMIN_ITEMS`. | Añadir `'admin-print'` a `AppScreen`, `PATHS` (`'admin-print': 'impresion'`), `ADMIN_ONLY_SCREENS`, `MORE_HINTS` y `ADMIN_ITEMS` con `PrintIcon`. |
+1. **Sondeo de 2 segundos y límites para 6 cajas en la misma IP**:
+   - `cabana-print/CabanaPrint.cs`: `PollPolicy.NormalMilliseconds = 2000` (con retroceso exponencial hasta `30000` ms ante fallos y recuperación inmediata a `2000` ms).
+   - `AppServiceProvider.php` y `routes/api.php`: `RateLimiter::for('print-agent')` con `90` solicitudes/minuto por credencial (`sha256` del Bearer token) y cota de `600` solicitudes/minuto por IP, permitiendo a las 6 cajas operar simultáneamente desde la IP de la tienda sin colisionar en `429`.
+2. **Conservación de dispositivos, credenciales, vinculaciones y prevención de duplicados**:
+   - Se conservan sin renombrar las migraciones ya aplicadas en SiteGround:
+     - `2026_12_21_000010_create_local_print_jobs.php`
+     - `2026_12_21_000022_create_online_print_queue.php`
+     - `2026_12_21_000023_print_device_security.php`
+     - `2026_12_21_000024_print_job_events.php`
+     - `2026_12_21_000025_print_reprints.php`
+   - `PosService::recordSale()` encola **una sola impresión original** (`kind = 'sale_original'`, índice único `(sale_id, kind)`) dentro de la misma transacción de venta para pagos en **efectivo**, **QR** y **mixtos (`Efectivo + QR`)**.
+   - Aislamiento estricto por `register_id`: cada agente Windows (`CabanaPrint.exe`) vinculado a su caja solo puede listar, reclamar, descargar documento y transicionar trabajos de su propia caja.
+   - Compatibilidad 100% con los dispositivos Windows ya instalados: `PrintAgentController::document()` entrega `sale` (`payment_method`, `discount_cents`, `cash_amount_cents`, `qr_amount_cents`, `received_cents`, `change_cents`, `register_name`, `cashier`) y `lines` (`base_unit_price_cents`, `discount_cents`, `unit_price_cents`, `subtotal_cents`) sin exponer costos ni campos internos USD.
 
 ---
 
-## 4. Plan de actualización segura y reversión en SiteGround (Fase 8)
+## 2. Permisos por rol: Cajeras, Encargadas de inventario y Administración
 
-> **Importante**: No ejecutar este despliegue hasta contar con autorización expresa del propietario. No regenerar `APP_KEY` ni modificar `bank_settings`.
+1. **Rol `inventory` («Encargada de inventario»)** — habilitado sin alterar esquema de `users` (`role` es `VARCHAR`):
+   - **Permitido (`RequireCatalogAccess`)**:
+     - Consulta de tipos de cambio vigentes (`GET /api/admin/exchange-rates`, solo lectura para cálculo USD → Bs).
+     - **Productos + Stock** (`/#/productos`): alta/edición de productos, carga individual de **Costo de compra USD**, **Precio público USD** y **Precio mayorista USD**, fotografías y stock por sucursal asignada.
+     - **Edición masiva de precios** (`/#/precios-masivos`): planilla tipo Excel en USD, pegado masivo, exportación e importación `.xlsx` por SKU exacto e historial de precios.
+     - **Mercadería** en sucursales asignadas: **Recepciones**, **Conteo físico** y **Traslados**.
+   - **Bloqueado en backend (`403`) y oculto en interfaz**:
+     - Configuración bancaria (`/api/admin/bank-settings*`).
+     - Administración de usuarios (`/api/admin/users*`).
+     - Modificación global de tipos de cambio (`POST /api/admin/exchange-rates/preview`, `PUT /api/admin/exchange-rates`).
+     - Dispositivos y reimpresiones de **Cabana Print** (`/api/admin/print-devices*`, `/api/admin/print-jobs*`).
+     - Incidencias y conciliaciones de **Cobros QR** (`/api/admin/branches/*/qr-incidents`, `/api/admin/qr-incidents/*`, `/api/admin/branches/*/qr-reconciliations`).
+     - Reportes financieros de ventas/caja, bitácora general de accesos/usuarios y apertura u operación de sesiones de caja POS.
+2. **Aislamiento de cajeras y supervisión administrativa**:
+   - Cada cajera (`role = 'cashier'`) solo puede consultar sus propias sesiones de caja y sus propios intentos/pagos QR (`403` ante cualquier sesión o QR de otra cajera).
+   - El administrador (`role = 'admin'`) supervisa las 6 cajas desde **Panel**, **Reportes** y **Cobros QR → Cobros autorizados por turno** (con nombre del cliente pagador, banco origen, monto, número de transacción y cajero del turno); la pestaña **Configuración del banco** permanece restringida exclusivamente a cuentas con `can_manage_bank_settings = true`.
 
-### 4.1 Respaldo obligatorio previo al despliegue
-1. Activar ventana breve sin cobros en caja y verificar que no existan intentos QR en estado `generating` o `pending`.
-2. Respaldar la base MySQL completa de SiteGround:
-   ```bash
-   mysqldump --single-transaction --routines --triggers -u "$DB_USER" -p "$DB_NAME" > ~/backups/cabana_pre_release01_$(date +%Y%m%d_%H%M%S).sql
-   ```
-3. Respaldar el archivo `.env` actual (en especial `APP_KEY`, que cifra `bank_settings`) y registrar el commit desplegado actualmente (`git rev-parse HEAD`).
-4. Localizar en el servidor la ruta exacta del JSON utilizado en la importación de los 927 productos (ej. `/home/customer/.../catalogo_927.json`).
+---
 
-### 4.2 Pasos de actualización controlada
-1. Activar modo mantenimiento:
-   ```bash
-   php artisan down
-   ```
-2. Actualizar el código a la versión consolidada aprobada e instalar dependencias de producción:
-   ```bash
-   git fetch origin
-   git checkout integration/cabana-release-01
-   composer install --no-dev --optimize-autoloader
-   npm ci && npm run build
-   ```
-3. Ejecutar las migraciones aditivas de esquema (dejando `CABANA_IMPORTED_CATALOG_JSON` vacío en este primer paso para auditar primero en `--dry-run`):
-   ```bash
-   php artisan migrate --force
-   ```
-4. Simular la normalización de precios provisionales `0 -> NULL` verificando que coincidan exactamente los **927** productos importados y que el producto de prueba permanezca excluido:
-   ```bash
-   php artisan cabana:normalizar-precios-importados /ruta/al/catalogo_importado.json --dry-run --expect-count=927
-   ```
-5. Confirmar que el resumen muestre `SKUs únicos en JSON = 927`, `Productos normalizados (0 -> NULL) = 927` (o `927 - ya configurados`) y aplicar en transacción:
-   ```bash
-   php artisan cabana:normalizar-precios-importados /ruta/al/catalogo_importado.json --expect-count=927
-   ```
-6. Limpiar y reconstruir cachés de Laravel y ejecutar revisión de seguridad:
-   ```bash
-   php artisan optimize:clear
-   php artisan config:cache
-   php artisan route:cache
-   php artisan cabana:seguridad
-   php artisan up
-   ```
+## 3. Normalización segura y no destructiva del catálogo importado (`catalogo_cabana.json`)
 
-### 4.3 Verificación post-despliegue
-- Iniciar sesión como administrador:
-  - En **Tipos de cambio**: verificar `Compra = 12.20`, `Público = 13.60`, `Mayorista = 12.40 Bs/USD` y `Margen mínimo mayorista = Bs. 1.00`.
-  - En **Edición masiva de precios**: filtrar `Sin precios` y comprobar que los productos importados figuran como `Sin precios` conservando sus fotografías externas y stock `Ilimitado`, y que el producto de prueba de `Bs 1` conserva su precio.
-  - En **Reportes -> Ventas** y **Productos vendidos**: verificar carga sin error SQL `ONLY_FULL_GROUP_BY`.
-  - En **Cobros QR -> Configuración del banco**: verificar que el estado de validación y credenciales existentes siguen intactos (no realizar cobros reales de prueba sin autorización).
-- En **Vender** (cuenta cajera): verificar las 6 cajas en `Sucursal Central` y comprobar que un producto `Sin precios` no puede agregarse/cobrarse hasta asignarle precios USD.
+- **Archivo real en SiteGround**: `backend/storage/imports/catalogo_cabana.json` (resuelto automáticamente tanto desde `backend/` como `storage/imports/catalogo_cabana.json` o `backend/storage/imports/catalogo_cabana.json`).
+- **Protección contra doble ejecución (`ImportedCatalogZeroPriceNormalizer`)**:
+  - Al aplicarse por primera vez (ya sea mediante `php artisan cabana:normalizar-precios-importados` o mediante `2026_12_21_000060_normalize_provisional_imported_zero_prices.php` si se definió `CABANA_IMPORTED_CATALOG_JSON`), registra bajo bloqueo transaccional la marca `imported_catalog_zero_prices_normalized` en `pricing_settings`.
+  - Si la migración o el comando manual se ejecutan una segunda vez, el candado detiene inmediatamente cualquier escritura (`OMITIDO POR CANDADO DE EJECUCIÓN ÚNICA`), garantizando que jamás se ejecute dos veces ni afecte precios cargados posteriormente por las encargadas de inventario.
+  - Además, a nivel de fila solo convierte `0 -> NULL` en SKUs exactos del JSON que no tengan precios USD ni importes `> 0`, preservando los **928 productos** (927 importados + 1 de prueba `Bs 1`), usuarios, ventas, sesiones, los 3 dispositivos de impresión registrados y `bank_settings`.
 
-### 4.4 Plan de reversión (Rollback)
-Si se detectara cualquier anomalía crítica durante la ventana de mantenimiento:
-1. Mantener `php artisan down`.
-2. Restaurar el respaldo SQL previo:
-   ```bash
-   mysql -u "$DB_USER" -p "$DB_NAME" < ~/backups/cabana_pre_release01_YYYYMMDD_HHMMSS.sql
-   ```
-3. Volver al commit previo registrado, restaurar `.env` si hubiera cambiado, recompilar assets y limpiar cachés:
-   ```bash
-   git checkout <COMMIT_ANTERIOR>
-   composer install --no-dev --optimize-autoloader
-   npm ci && npm run build
-   php artisan optimize:clear
-   php artisan up
-   ```
+---
+
+## 4. Procedimiento exacto de actualización y reversión en SiteGround
+
+> **Punto de reversión verificado en producción**: commit **`72843b6`** (incluyendo parches locales previos y `backend/public/build` actuales).  
+> **Restricción absoluta**: NO regenerar `APP_KEY`, NO modificar `bank_settings`, NO eliminar `print_devices` ni `backend/storage/imports/catalogo_cabana.json`.
+
+### 4.1 Paso 1 — Respaldo completo antes de actualizar
+Ejecutar por SSH en SiteGround dentro de la raíz del repositorio (ajustar ruta base si aplica):
+
+```bash
+BACKUP_TS=$(date +%Y%m%d_%H%M%S)
+BACKUP_DIR="$HOME/backups/cabana_72843b6_${BACKUP_TS}"
+mkdir -p "$BACKUP_DIR"
+
+# 1. Confirmar commit actual (debe ser 72843b6) y respaldar parches locales del árbol Git
+git rev-parse HEAD > "$BACKUP_DIR/head_commit.txt"
+git status --short > "$BACKUP_DIR/git_status.txt"
+git diff > "$BACKUP_DIR/local_patches_72843b6.patch"
+
+# 2. Respaldar .env (con APP_KEY y CABANA_PRINT_ONLINE_ENABLED), assets compilados actuales y JSON de importación
+cp backend/.env "$BACKUP_DIR/.env.backup"
+tar -czf "$BACKUP_DIR/public_build_72843b6.tar.gz" -C backend public/build
+cp backend/storage/imports/catalogo_cabana.json "$BACKUP_DIR/catalogo_cabana.json.backup"
+
+# 3. Poner Laravel en mantenimiento breve (tras verificar que no haya cobros QR generándose en ese instante)
+cd backend
+php artisan down
+
+# 4. Respaldo íntegro y consistente de MySQL/InnoDB (incluye los 928 productos, ventas, sesiones, print_devices y bank_settings)
+DB_HOST=$(grep -E '^DB_HOST=' .env | cut -d '=' -f2- | tr -d '"\r')
+DB_PORT=$(grep -E '^DB_PORT=' .env | cut -d '=' -f2- | tr -d '"\r')
+DB_NAME=$(grep -E '^DB_DATABASE=' .env | cut -d '=' -f2- | tr -d '"\r')
+DB_USER=$(grep -E '^DB_USERNAME=' .env | cut -d '=' -f2- | tr -d '"\r')
+mysqldump --single-transaction --routines --triggers -h "${DB_HOST:-127.0.0.1}" -P "${DB_PORT:-3306}" -u "$DB_USER" -p "$DB_NAME" > "$BACKUP_DIR/mysql_72843b6.sql"
+cd ..
+```
+
+### 4.2 Paso 2 — Actualización de código, compilación y migraciones aditivas
+*(Nota: Si en SiteGround no se compila Node con `npm`, los assets compilados pueden subirse desde el artefacto `backend/public/build` generado localmente desde el mismo commit).*
+
+```bash
+# 1. Limpiar únicamente los parches manuales rastreados ya incorporados definitivamente en release-01 (ya respaldados en local_patches_72843b6.patch)
+git checkout -- backend/database/migrations/2026_12_21_000010_create_local_print_jobs.php backend/app/Http/Controllers/ReportController.php 2>/dev/null || true
+
+# 2. Traer y posicionar la rama consolidada
+git fetch origin
+git checkout integration/cabana-release-01
+git pull --ff-only origin integration/cabana-release-01
+
+# 3. Instalar dependencias PHP de producción y compilar frontend
+cd backend
+composer install --no-dev --optimize-autoloader
+npm ci && npm run build
+
+# 4. Ejecutar migraciones aditivas pendientes (conserva intactas las migraciones 000022..000025 de Cabana Print ya aplicadas)
+php artisan migrate --force
+```
+
+### 4.3 Paso 3 — Simulación y normalización controlada de los 927 precios provisionales
+
+```bash
+# 1. Simular en seco (--dry-run) contra backend/storage/imports/catalogo_cabana.json
+php artisan cabana:normalizar-precios-importados storage/imports/catalogo_cabana.json --dry-run --expect-count=927
+
+# 2. Verificado en la tabla que SKUs únicos = 927 y que el producto de prueba Bs 1 queda intacto, aplicar una única vez:
+php artisan cabana:normalizar-precios-importados storage/imports/catalogo_cabana.json --expect-count=927
+
+# 3. Reconstruir cachés, verificar seguridad y abrir sistema
+php artisan optimize:clear
+php artisan config:cache
+php artisan route:cache
+php artisan cabana:seguridad
+php artisan up
+```
+
+### 4.4 Paso 4 — Creación de cuentas para encargadas de inventario
+1. Ingresar con cuenta `Administrador` → **Usuarios** → **Nuevo usuario**.
+2. Seleccionar **Rol: Encargada de inventario**, marcar **Sucursal Central** y asignar contraseña segura (mínimo 12 caracteres).
+3. Verificar que al iniciar sesión solo visualiza **Productos**, **Edición masiva de precios**, **Recepciones**, **Conteo físico** y **Traslados**, sin acceso a banco, usuarios ni Cabana Print.
+
+### 4.5 Procedimiento exacto de reversión (Rollback a `72843b6`)
+En caso de requerir reversión inmediata durante la ventana de mantenimiento:
+
+```bash
+cd ~/ruta/del/repositorio/backend
+php artisan down
+
+# 1. Restaurar la base de datos MySQL exacta previa a la actualización
+mysql -h "${DB_HOST:-127.0.0.1}" -P "${DB_PORT:-3306}" -u "$DB_USER" -p "$DB_NAME" < "$BACKUP_DIR/mysql_72843b6.sql"
+
+# 2. Restaurar .env respaldado (por seguridad, aunque no se modifica)
+cp "$BACKUP_DIR/.env.backup" .env
+
+# 3. Volver al commit 72843b6, reaplicar los parches locales originales y restaurar public/build previo
+cd ..
+git checkout 72843b6
+if [ -s "$BACKUP_DIR/local_patches_72843b6.patch" ]; then
+  git apply "$BACKUP_DIR/local_patches_72843b6.patch"
+fi
+rm -rf backend/public/build
+tar -xzf "$BACKUP_DIR/public_build_72843b6.tar.gz" -C backend
+
+# 4. Restaurar autoloader/cachés de 72843b6 y levantar servicio
+cd backend
+composer install --no-dev --optimize-autoloader
+php artisan optimize:clear
+php artisan up
+```

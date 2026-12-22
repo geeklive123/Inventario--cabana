@@ -48,7 +48,7 @@ class AdminController extends Controller {
     public function createUser(Request $request) {
         $request->merge(['email'=>is_string($request->input('email')) ? self::email($request->input('email')) : $request->input('email')]);
         $data=$request->validate(['name'=>$this->personRules(),'email'=>$this->emailRules(),
-            'password'=>self::passwordRules(), 'role'=>'required|in:admin,cashier']);
+            'password'=>self::passwordRules(), 'role'=>'required|in:admin,cashier,inventory']);
         $id=DB::transaction(function () use ($data) {
             $name=TextInput::trim($data['name']);
             $id=DB::table('users')->insertGetId(['name'=>$name,'email'=>$data['email'],'role'=>$data['role'],
@@ -76,7 +76,7 @@ class AdminController extends Controller {
             $request->merge(['email'=>$normalized === mb_strtolower($current,'UTF-8') && $normalized !== $current && DB::table('users')->where('id','!=',$user)->whereRaw('LOWER(email) = LOWER(?)',[$normalized])->exists() ? $current : $normalized]);
         }
         $data=$request->validate(['name'=>$this->personRules(),'email'=>$this->emailRules($user,$current),
-            'role'=>'required|in:admin,cashier','active'=>'required|boolean','password'=>'prohibited']);
+            'role'=>'required|in:admin,cashier,inventory','active'=>'required|boolean','password'=>'prohibited']);
         $drop=false;
         DB::transaction(function () use ($request,$user,$data,&$drop) {
             $admins=DB::table('users')->where('role','admin')->where('active',true)->orderBy('id')->lockForUpdate()->get();

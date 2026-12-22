@@ -25,6 +25,7 @@ class PosService {
             // Serializar aperturas de una misma cajera y de la misma caja.
             $cashier=DB::table('users')->where('id',$user)->lockForUpdate()->first();
             if (!$cashier || !$cashier->active) $this->fail('Usuario inactivo.');
+            if ($cashier->role === 'inventory') abort(403,'Las cuentas de inventario no operan cajas de venta.');
             $r=DB::table('registers')->where('id',$register)->lockForUpdate()->first();
             if (!$r) $this->fail('Caja inexistente.');
             $this->authorized($user,$r->branch_id);
@@ -244,6 +245,7 @@ class PosService {
                     'presentation'=>$presentation,'presentation_quantity'=>$presentation === null ? null : $presentationQuantity]);
             }
             foreach ($movements as $movement) { $movement['sale_id']=$sale; DB::table('inventory_movements')->insert($movement); }
+            if (config('cabana_print.online_enabled') === true) app(OnlinePrintQueue::class)->enqueueSale((int)$sale);
             app(LocalPrintPilot::class)->enqueue((int)$sale);
             if (in_array($method,['qr','mixed'],true)) DB::afterCommit(function () use ($sale) {
                 try { app(LocalPrintPilot::class)->process((int)$sale); } catch (\Throwable) { /* La venta ya está confirmada. */ }
@@ -259,6 +261,7 @@ class PosService {
         abort_unless($s,404);
         if (!DB::table('branch_user')->where('user_id',$user)->where('branch_id',$s->branch_id)->exists()) abort(403);
         $role=DB::table('users')->where('id',$user)->value('role');
+        if ($role === 'inventory') abort(403);
         if ((int)$s->user_id !== $user && $role !== 'admin') abort(403);
         return $s;
     }

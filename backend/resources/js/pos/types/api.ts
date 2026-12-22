@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'cashier';
+export type UserRole = 'admin' | 'cashier' | 'inventory';
 
 export interface AuthUser {
   id: number;
@@ -396,6 +396,7 @@ export interface RegisterSessionListItem {
   register_id: number;
   register_name: string;
   user_id: number;
+  user_name?: string;
   opened_at: string;
   closed_at: string | null;
 }
@@ -750,6 +751,7 @@ export type AppScreen =
   | 'admin-bulk-prices'
   | 'admin-catalog-imports'
   | 'admin-qr-incidents'
+  | 'admin-print'
   | 'admin-bank-settings'
   | 'admin-users'
   | 'admin-assignments'

@@ -17,6 +17,7 @@ const PATHS: Partial<Record<AppScreen, string>> = {
   'admin-transfers': 'traslados',
   'admin-reports': 'reportes',
   'admin-qr-incidents': 'cobros-qr',
+  'admin-print': 'impresion',
   'admin-bank-settings': 'banco',
   'admin-users': 'usuarios',
   'admin-branches': 'sucursales',
@@ -43,7 +44,7 @@ export function hashToRoute(hash: string, role: MeResponse['role']): AppRoute | 
   if (!match) return null;
   const [, path, id] = match;
   if (path === 'productos') {
-    return role === 'admin'
+    return role === 'admin' || role === 'inventory'
       ? { screen: 'admin-products', productId: id ? Number(id) : null }
       : { screen: 'catalog-products', productId: null };
   }

@@ -45,6 +45,7 @@ class PosController extends Controller {
             ->where('branch_user.user_id',$request->user()->id)->orderBy('branches.name')->select('branches.id','branches.name')->get());
     }
     public function registers(Request $request) {
+        abort_if($request->user()->role === 'inventory',403);
         $data=$request->validate(['branch_id'=>'required|integer']);
         $this->branch($request,(int)$data['branch_id']);
         $registers=DB::table('registers')->where('branch_id',$data['branch_id'])->orderBy('name')->get();
@@ -90,6 +91,7 @@ class PosController extends Controller {
             }]];
     }
     public function quote(Request $request, PosService $pos) {
+        abort_if($request->user()->role === 'inventory',403);
         $data=$request->validate(['branch_id'=>'required|integer']+self::itemRules());
         $this->branch($request,(int)$data['branch_id']);
         return response()->json($pos->quote((int)$data['branch_id'],$data['items']));

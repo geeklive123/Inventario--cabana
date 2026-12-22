@@ -304,19 +304,24 @@ export function CashierQrPaymentsScreen({
         <div>
           <h1 className="mj-page-title">Cobros QR</h1>
           <p className="mj-page-subtitle">
-            Revisa si un QR ya fue pagado.
+            {user.role === 'admin'
+              ? 'Cobros QR de cada turno y caja: quién pagó, desde qué banco y cuánto.'
+              : 'Revisa si un QR ya fue pagado.'}
           </p>
         </div>
 
         <div className="mj-page-actions">
-          <button
-            type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('pos')}
-          >
-            <CartIcon size={15} />
-            <span>Ir a vender</span>
-          </button>
+          {/* Administración sin permiso bancario no vende: no tiene a dónde ir. */}
+          {(user.role !== 'admin' || user.can_manage_bank_settings) && (
+            <button
+              type="button"
+              className="mj-btn mj-btn-secondary mj-btn-sm"
+              onClick={() => onNavigate('pos')}
+            >
+              <CartIcon size={15} />
+              <span>Ir a vender</span>
+            </button>
+          )}
           {selectedSessionId !== null && (
             <button
               type="button"
@@ -389,7 +394,8 @@ export function CashierQrPaymentsScreen({
               ) : (
                 sessions.map((s) => (
                   <option key={s.id} value={s.id}>
-                    Sesión #{s.id} · {s.register_name} ·{' '}
+                    Sesión #{s.id} · {s.register_name}
+                    {user.role === 'admin' && s.user_name ? ` · ${s.user_name}` : ''} ·{' '}
                     {s.closed_at ? 'Cerrada' : '● Abierta actualmente'}
                   </option>
                 ))
@@ -676,7 +682,8 @@ export function CashierQrPaymentsScreen({
                           }}
                         >
                           {(item.status === 'pending' || item.status === 'unknown') &&
-                            canVerifyExistingQr && (
+                            canVerifyExistingQr &&
+                            item.user_id === user.id && (
                               <button
                                 type="button"
                                 className="mj-btn mj-btn-primary mj-btn-sm"

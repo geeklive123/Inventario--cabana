@@ -11,6 +11,7 @@ use App\Http\Controllers\QrAttemptController;
 use App\Http\Controllers\QrIncidentController;
 use App\Http\Middleware\EnsureActiveUser;
 use App\Http\Middleware\RequireAdmin;
+use App\Http\Middleware\RequireCatalogAccess;
 
 // IDs numéricos en todas las rutas (los intentos QR usan un identificador público UUID): un valor no válido responde 404, no 500.
 Route::patterns(['id'=>'[A-Za-z0-9\-]{1,64}','session'=>'[0-9]{1,18}','sale'=>'[0-9]{1,18}','branch'=>'[0-9]{1,18}','product'=>'[0-9]{1,18}',
@@ -76,28 +77,16 @@ Route::middleware(['auth', EnsureActiveUser::class, 'throttle:escrituras'])->pre
     Route::post('/branches/{branch}/stocks/{product}/movements', [InventoryController::class, 'move']);
     Route::get('/branches/{branch}/stocks/{product}/sales', [InventoryController::class, 'sales']);
     Route::get('/branches/{branch}/stocks/{product}/mode-changes', [InventoryController::class, 'modeHistory']);
-    Route::middleware(RequireAdmin::class)->prefix('admin')->group(function () {
-        Route::get('/bank-settings', [\App\Http\Controllers\BankSettingController::class, 'show']);
-        Route::put('/bank-settings', [\App\Http\Controllers\BankSettingController::class, 'save'])->middleware('throttle:5,1,banco|');
-        Route::post('/bank-settings/test', [\App\Http\Controllers\BankSettingController::class, 'testConnection'])->middleware('throttle:5,1,banco|');
-        Route::post('/bank-settings/enable', [\App\Http\Controllers\BankSettingController::class, 'enable'])->middleware('throttle:5,1,banco|');
-        Route::get('/branches/{branch}/qr-incidents', [QrIncidentController::class, 'index']);
-        Route::post('/branches/{branch}/qr-reconciliations', [QrIncidentController::class, 'reconcile'])->middleware('throttle:10,1,qr-conciliar|');
-        Route::get('/qr-incidents/{id}', [QrIncidentController::class, 'show']);
-        Route::post('/qr-incidents/{id}/retry', [QrIncidentController::class, 'retry'])->middleware('throttle:10,1,qr-reintentar|');
-        Route::post('/qr-incidents/{id}/dismiss', [QrIncidentController::class, 'dismiss'])->middleware('throttle:20,1,qr-cerrar|');
+    Route::middleware(RequireCatalogAccess::class)->prefix('admin')->group(function () {
         Route::get('/branches/{branch}/receipts', [\App\Http\Controllers\ReceiptController::class, 'index']);
         Route::post('/branches/{branch}/receipts', [\App\Http\Controllers\ReceiptController::class, 'store'])->middleware('throttle:30,1,recepcion|');
         Route::get('/branches/{branch}/receipts/{receipt}', [\App\Http\Controllers\ReceiptController::class, 'show']);
-        Route::get('/branches/{branch}/attention', [\App\Http\Controllers\BranchOverviewController::class, 'attention']);
         Route::get('/branches/{branch}/stock-count', [\App\Http\Controllers\BranchOverviewController::class, 'countProgress']);
         Route::post('/branches/{branch}/stock-count', [\App\Http\Controllers\BranchOverviewController::class, 'count']);
         Route::get('/branches/{branch}/transfers', [\App\Http\Controllers\StockTransferController::class, 'index']);
         Route::post('/branches/{branch}/transfers', [\App\Http\Controllers\StockTransferController::class, 'store'])->middleware('throttle:30,1,traslado|');
         Route::get('/branches/{branch}/transfers/{transfer}', [\App\Http\Controllers\StockTransferController::class, 'show']);
         Route::get('/exchange-rates', [\App\Http\Controllers\ExchangeRateController::class, 'show']);
-        Route::post('/exchange-rates/preview', [\App\Http\Controllers\ExchangeRateController::class, 'preview']);
-        Route::put('/exchange-rates', [\App\Http\Controllers\ExchangeRateController::class, 'update']);
         Route::get('/product-prices', [\App\Http\Controllers\AdminBulkPriceController::class, 'index']);
         Route::put('/product-prices/bulk', [\App\Http\Controllers\AdminBulkPriceController::class, 'bulkUpdate']);
         Route::get('/product-price-audits', [\App\Http\Controllers\AdminBulkPriceController::class, 'audits']);
@@ -109,10 +98,29 @@ Route::middleware(['auth', EnsureActiveUser::class, 'throttle:escrituras'])->pre
         Route::get('/products/{product}', [ProductController::class, 'show']);
         Route::get('/products/{product}/stocks', [ProductController::class, 'stocks']);
         Route::get('/products/{product}/audit-logs', [\App\Http\Controllers\AuditLogController::class, 'product']);
-        Route::get('/audit-logs', [\App\Http\Controllers\AuditLogController::class, 'index']);
         Route::post('/products', [ProductController::class, 'create']);
         Route::put('/products/{product}', [ProductController::class, 'update']);
         Route::post('/product-images', [ProductController::class, 'uploadImage'])->middleware('throttle:60,1,imagen|');
+    });
+    Route::middleware(RequireAdmin::class)->prefix('admin')->group(function () {
+        Route::get('/print-jobs', [\App\Http\Controllers\PrintDeviceAdminController::class, 'jobs']);
+        Route::post('/print-jobs/{job}/reprints', [\App\Http\Controllers\PrintDeviceAdminController::class, 'reprint'])->whereNumber('job')->middleware('throttle:5,1,impresion|');
+        Route::get('/print-devices', [\App\Http\Controllers\PrintDeviceAdminController::class, 'index']);
+        Route::post('/print-devices', [\App\Http\Controllers\PrintDeviceAdminController::class, 'store'])->middleware('throttle:5,1,impresion|');
+        Route::post('/print-devices/{device}/{action}', [\App\Http\Controllers\PrintDeviceAdminController::class, 'change'])->whereNumber('device')->whereIn('action',['rotate','revoke'])->middleware('throttle:5,1,impresion|');
+        Route::get('/bank-settings', [\App\Http\Controllers\BankSettingController::class, 'show']);
+        Route::put('/bank-settings', [\App\Http\Controllers\BankSettingController::class, 'save'])->middleware('throttle:5,1,banco|');
+        Route::post('/bank-settings/test', [\App\Http\Controllers\BankSettingController::class, 'testConnection'])->middleware('throttle:5,1,banco|');
+        Route::post('/bank-settings/enable', [\App\Http\Controllers\BankSettingController::class, 'enable'])->middleware('throttle:5,1,banco|');
+        Route::get('/branches/{branch}/qr-incidents', [QrIncidentController::class, 'index']);
+        Route::post('/branches/{branch}/qr-reconciliations', [QrIncidentController::class, 'reconcile'])->middleware('throttle:10,1,qr-conciliar|');
+        Route::get('/qr-incidents/{id}', [QrIncidentController::class, 'show']);
+        Route::post('/qr-incidents/{id}/retry', [QrIncidentController::class, 'retry'])->middleware('throttle:10,1,qr-reintentar|');
+        Route::post('/qr-incidents/{id}/dismiss', [QrIncidentController::class, 'dismiss'])->middleware('throttle:20,1,qr-cerrar|');
+        Route::get('/branches/{branch}/attention', [\App\Http\Controllers\BranchOverviewController::class, 'attention']);
+        Route::post('/exchange-rates/preview', [\App\Http\Controllers\ExchangeRateController::class, 'preview']);
+        Route::put('/exchange-rates', [\App\Http\Controllers\ExchangeRateController::class, 'update']);
+        Route::get('/audit-logs', [\App\Http\Controllers\AuditLogController::class, 'index']);
         Route::get('/users', [AdminController::class, 'users']);
         Route::post('/users', [AdminController::class, 'createUser'])->middleware('throttle:20,1,usuarios|');
         Route::put('/users/{user}', [AdminController::class, 'updateUser']);
