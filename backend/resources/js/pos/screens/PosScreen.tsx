@@ -1786,7 +1786,7 @@ export function PosScreen({
     }
   }
 
-  /** Sin caja abierta, Vender muestra las cajas: soltar la selección vieja lleva a esa vista. */
+  /** Sin caja abierta, esta pantalla muestra las cajas: soltar la selección vieja lleva a esa vista. */
   function goOpenRegister() {
     onSelectWorkstation(null);
     onNavigate('pos');
@@ -1825,7 +1825,7 @@ export function PosScreen({
     <div className={cart.length > 0 ? 'cb-pos-has-mobile-bar' : undefined}>
       <div className="mj-page-header mj-pos-topbar">
         <div className="mj-pos-topbar-title">
-          <h1 className="mj-page-title">Vender</h1>
+          <h1 className="mj-page-title">Nueva venta</h1>
           {!loadingContext && branches.length > 0 && (
             currentSession ? (
               <span className="mj-pos-session-chip is-open">
@@ -2515,7 +2515,7 @@ export function PosScreen({
                                           <span>
                                             {row.applyDiscount && !isWholesale
                                               ? 'Quitar −10%'
-                                              : '−10%'}
+                                              : 'Aplicar −10%'}
                                           </span>
                                         </button>
                                       </div>

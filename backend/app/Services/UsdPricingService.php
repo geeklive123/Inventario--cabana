@@ -6,7 +6,7 @@ use Illuminate\Validation\ValidationException;
 
 class UsdPricingService
 {
-    public const MAX_USD_CENTS = 1000000000; // USD 10.000.000,00
+    public const MAX_USD_CENTS = 1000000; // USD 10.000,00: un juguete más caro es un error de tecleo
     public const MAX_MARGIN_CENTS = 100000000; // Bs 1.000.000,00
     public const MICRO_BS_PER_BOLIVIANO = 1000000; // 100 centavos USD * 10000 escala TC
     public const MICRO_BS_PER_CENTAVO = 10000;

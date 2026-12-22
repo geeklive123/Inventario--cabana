@@ -28,6 +28,16 @@ final class TextInput {
         };
     }
 
+    /** Regla: que diga algo. Exige un mínimo de letras o números (o solo letras, para nombres de persona). */
+    public static function meaningful(int $min=2, bool $needsLetters=false): \Closure {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($min,$needsLetters) {
+            if (!is_string($value)) return;
+            if (preg_match_all($needsLetters ? '/\p{L}/u' : '/[\p{L}\p{N}]/u',$value) < $min) {
+                $fail("El campo :attribute debe tener al menos {$min} ".($needsLetters ? 'letras.' : 'letras o números.'));
+            }
+        };
+    }
+
     /**
      * Unicidad sin distinguir mayúsculas ni espacios laterales. $unchanged: valor actual del registro;
      * si no cambia se omite la comprobación (filas antiguas duplicadas siguen siendo editables).

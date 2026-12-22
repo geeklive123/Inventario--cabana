@@ -1,0 +1,108 @@
+/* Precios en dólares, pagos QR de caja y ajustes de pantallas pequeñas. */
+
+/* Los botones de cabecera nunca se salen de la pantalla. */
+@media (max-width: 640px) {
+  .mj-page-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mj-page-actions > .mj-btn { min-width: 0; }
+  .mj-bulk-keys { display: none; }
+}
+
+/* Menú lateral completo en portátiles de poca altura. */
+@media (min-width: 1025px) and (max-height: 860px) {
+  .mj-sidebar .mj-nav-scroll { padding-block: 0 4px; }
+  .mj-sidebar .mj-nav-section-label { padding-block: 8px 2px; }
+  .mj-sidebar .mj-nav-list { gap: 0; }
+  .mj-sidebar .mj-nav-btn { min-height: 30px; padding-block: 4px; }
+  .mj-sidebar .mj-sidebar-top { padding-block: 10px; }
+  .mj-sidebar .mj-sidebar-footer { padding-block: 6px 8px; }
+  .mj-sidebar .mj-sidebar-footer .mj-user-summary { margin-bottom: 6px; }
+  .mj-sidebar .mj-sidebar-footer .mj-btn { min-height: 30px; padding-block: 4px; }
+  .mj-sidebar .mj-sidebar-toggle { min-height: 30px; padding-block: 2px; }
+}
+
+/* Tipos de cambio */
+.mj-fx-card { margin-bottom: 16px; }
+.mj-fx-summary { margin: 0 0 16px; font-size: 13px; color: var(--mj-ink-secondary); }
+.mj-fx-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin-bottom: 16px; }
+.mj-fx-field { align-content: start; }
+.mj-fx-field .mj-input { font-size: 24px; font-weight: 700; height: 52px; font-variant-numeric: tabular-nums; }
+.mj-fx-now { margin: 4px 0 0; font-size: 13px; color: var(--mj-ink); }
+.mj-fx-hint { margin: 2px 0 0; font-size: 12px; color: var(--mj-ink-secondary); }
+@media (max-width: 1100px) { .mj-fx-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .mj-fx-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Edición masiva */
+.mj-link-btn { border: 0; background: none; padding: 4px 6px; font: inherit; font-weight: 700; color: #007eba; cursor: pointer; text-decoration: underline; }
+@media (max-width: 1599px) { .mj-bulk-optional { display: none; } }
+
+/* Pagos QR de caja */
+.mj-qr-session { min-width: min(290px, 100%); max-width: 100%; }
+.mj-qr-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 0; font-size: 13px; color: var(--mj-ink-secondary); }
+.mj-qr-total strong { font-size: 22px; color: var(--mj-ink); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 640px) {
+  .mj-exchange-rates-screen .mj-page-actions > .mj-btn:not(.mj-refresh-btn) { grid-column: 1 / -1; }
+}
+
+/* Productos a 1366 px: la columna de acciones entra sin desplazar la tabla. */
+@media (min-width: 1025px) and (max-width: 1439px) {
+  .mj-products-table th, .mj-products-table td { padding-inline: 10px; }
+}
+
+/* Vender: el botón de quitar entra en pantallas de 1366 px. */
+@media (min-width: 1025px) and (max-width: 1439px) {
+  .mj-table-wrap .mj-cart-table th, .mj-table-wrap .mj-cart-table tbody td { padding-inline: 6px; }
+  .mj-cart-table td:first-child { min-width: 150px; }
+  .mj-cart-table .cb-tier-min { display: block; max-width: 150px; white-space: normal; }
+}
+
+/* El descuento se ve como un botón. */
+.mj-cart-table .cb-discount-toggle { min-height: 30px; padding-inline: 10px; border: 1px solid #007eba; border-radius: 8px; background: #fff; color: #007eba; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.mj-cart-table .cb-discount-toggle.is-active { background: #007eba; color: #fff; }
+.mj-cart-table .cb-discount-toggle:disabled { display: none; }
+
+/* Reportes de ventas: las cinco cifras en una fila para que la tabla quede a la vista. */
+.mj-stats-grid.mj-report-stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+@media (min-width: 1025px) {
+  .mj-stats-grid.mj-report-stats .mj-stat-card { padding: 12px; }
+  .mj-stats-grid.mj-report-stats .mj-stat-icon { display: none; }
+  .mj-stats-grid.mj-report-stats .mj-stat-value { font-size: 20px !important; }
+}
+@media (max-width: 640px) {
+  .mj-stats-grid.mj-report-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mj-stats-grid.mj-report-stats .mj-stat-card { padding: 10px; }
+  .mj-stats-grid.mj-report-stats .mj-stat-icon { display: none; }
+  .mj-stats-grid.mj-report-stats .mj-stat-value { font-size: 16px !important; }
+}
+
+/* Avisos de valores que parecen un error. */
+.mj-sense-warning { margin: 8px 0 0; padding: 10px 14px; border: 1px solid #f59e0b; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: 13px; font-weight: 600; }
+
+/* Método de pago: tres botones iguales, icono arriba y una sola línea de nombre. */
+.mj-pay-methods-grid.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mj-pay-methods-grid.is-three > :nth-child(3) { grid-column: auto; }
+.mj-pay-methods-grid.is-three > .mj-pay-method-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 76px; padding: 10px 4px; text-align: center; }
+.mj-pay-methods-grid.is-three .mj-pay-method-title { font-size: 13px; line-height: 1.25; }
+/* La descripción queda para lectores de pantalla; solo se muestra si explica por qué no se puede usar. */
+.mj-pay-methods-grid.is-three .mj-pay-method-btn:not(.is-qr-disabled) .mj-pay-method-sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mj-pay-methods-grid.is-three .is-qr-disabled .mj-pay-method-sub { font-size: 11px; line-height: 1.2; }
+.mj-pay-methods-grid.is-three > .mj-pay-method-btn { position: relative; }
+
+/* El panel de cobro nunca se ensancha más que su tarjeta (pago mixto). */
+.mj-pos-checkout-panel .mj-form-grid { grid-template-columns: minmax(0, 1fr); }
+
+/* Cobro QR: una sola columna, el código al centro */
+.mj-modal.mj-qr-modal.is-simple { max-width: 420px; }
+.mj-qr-modal.is-simple .mj-qr-stage-grid { display: flex; flex-direction: column; gap: 12px; }
+.mj-qr-modal.is-simple .mj-qr-status-column { display: contents; }
+.mj-qr-modal.is-simple .mj-qr-amount { order: -1; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.mj-qr-modal.is-simple .mj-qr-image-frame { width: min(280px, 100%, 32vh); min-width: 200px; min-height: 0; height: auto; aspect-ratio: 1; align-self: center; }
+.mj-qr-modal.is-simple .mj-qr-footer { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.mj-qr-modal.is-simple .mj-qr-footer .mj-btn { width: 100%; justify-content: center; }
+.mj-qr-modal .mj-qr-minimize { flex: none; }
+.mj-qr-modal.is-simple .mj-qr-footer { position: sticky; bottom: 0; background: #fff; margin: 0; padding: 10px 0 4px; }
+.mj-qr-modal.is-simple .mj-modal-header { margin-bottom: 6px !important; }
+.mj-qr-modal.is-simple .mj-qr-stage-grid { gap: 8px; margin-bottom: 0; }
+
+.mj-product-tabs { margin-bottom: 14px; max-width: 100%; overflow-x: auto; }
+.mj-product-tabs .mj-subtab-btn { white-space: nowrap; }

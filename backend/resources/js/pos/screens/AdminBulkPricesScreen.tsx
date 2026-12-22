@@ -15,7 +15,6 @@ import {
   PackageIcon,
   RefreshIcon,
   SearchIcon,
-  TagIcon,
 } from '../components/Icons';
 import type {
   AdminProduct,
@@ -30,6 +29,7 @@ import { formatServerDateTime } from '../utils/datetime';
 import { resolveImageUrl } from '../utils/imageUrl';
 import { formatNullableCents } from '../utils/money';
 import { setNavigationGuard } from '../utils/navigationGuard';
+import { ProductTabs } from '../components/ProductTabs';
 import {
   calculateCostBsCentsPreview,
   calculateSaleBsCentsPreview,
@@ -226,7 +226,6 @@ function computeRowState(
 export function AdminBulkPricesScreen({
   onNavigate,
   excelToolsSlot,
-  canManageExchangeRates = true,
 }: AdminBulkPricesScreenProps) {
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -648,7 +647,7 @@ export function AdminBulkPricesScreen({
       }
       return next;
     });
-    setInfoMsg(`Precio USD ${formatted} aplicado a ${selectedList.length} productos seleccionados.`);
+    setInfoMsg(`Precio USD ${formatted} aplicado a ${selectedList.length} ${selectedList.length === 1 ? 'producto seleccionado' : 'productos seleccionados'}.`);
   }
 
   function handleApplyPercentageToSelected() {
@@ -710,7 +709,7 @@ export function AdminBulkPricesScreen({
       setErrorMsg('Los productos seleccionados aún no tienen precios USD base sobre los cuales aplicar el porcentaje.');
     } else {
       setInfoMsg(
-        `Ajuste de ${pctNumber > 0 ? `+${pctNumber}` : pctNumber}% aplicado sobre ${touchedProducts} productos seleccionados.`,
+        `Ajuste de ${pctNumber > 0 ? `+${pctNumber}` : pctNumber}% aplicado sobre ${touchedProducts} ${touchedProducts === 1 ? 'producto seleccionado' : 'productos seleccionados'}.`,
       );
     }
   }
@@ -811,9 +810,9 @@ export function AdminBulkPricesScreen({
     <div className="mj-bulk-prices-screen">
       <div className="mj-page-header">
         <div>
-          <h1 className="mj-page-title">Edición masiva de precios</h1>
+          <h1 className="mj-page-title">Productos</h1>
           <p className="mj-page-subtitle">
-            Planilla tipo Excel en USD con recálculo inmediato en bolivianos para los más de 800 productos del catálogo.
+            Escribe los precios en dólares y el sistema calcula los bolivianos.
           </p>
         </div>
 
@@ -846,27 +845,9 @@ export function AdminBulkPricesScreen({
           >
             <span>Historial de cambios</span>
           </button>
-          {canManageExchangeRates && (
-            <button
-              type="button"
-              className="mj-btn mj-btn-secondary mj-btn-sm"
-              onClick={() => onNavigate('admin-exchange-rates')}
-            >
-              <TagIcon size={16} />
-              <span>Tipos de cambio</span>
-            </button>
-          )}
           <button
             type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('admin-products')}
-          >
-            <PackageIcon size={16} />
-            <span>Productos</span>
-          </button>
-          <button
-            type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() => void loadGrid(appliedFilters, page, perPage)}
             disabled={loading || saving}
           >
@@ -875,6 +856,8 @@ export function AdminBulkPricesScreen({
           </button>
         </div>
       </div>
+
+      <ProductTabs active="admin-bulk-prices" onNavigate={onNavigate} />
 
       <FeedbackBanner kind="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
       <FeedbackBanner kind="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />
@@ -921,7 +904,7 @@ export function AdminBulkPricesScreen({
         }}
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-          <strong>Tipos de cambio vigentes:</strong>
+          <strong>Tipo de cambio:</strong>
           <span className="mj-badge mj-badge-info">
             Compra: {rates?.purchase.rate_decimal ?? '12.20'} Bs/USD
           </span>
@@ -931,6 +914,9 @@ export function AdminBulkPricesScreen({
           <span className="mj-badge mj-badge-info">
             Mayorista: {rates?.wholesale.rate_decimal ?? '12.40'} Bs/USD
           </span>
+          <button type="button" className="mj-link-btn" onClick={() => onNavigate('admin-exchange-rates')}>
+            Cambiar
+          </button>
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
@@ -959,7 +945,7 @@ export function AdminBulkPricesScreen({
               </button>
             </>
           ) : (
-            <span className="mj-product-cell-meta">
+            <span className="mj-product-cell-meta mj-bulk-keys">
               Navega con flechas ↑↓←→, Tab o Enter · Pega directo desde Excel (Ctrl+V)
             </span>
           )}
@@ -967,7 +953,7 @@ export function AdminBulkPricesScreen({
       </div>
 
       {/* Filtros y tamaño de página (20, 50, 100) */}
-      <div className="mj-card" style={{ marginBottom: 12, padding: 14 }}>
+      <div className="mj-card mj-bulk-filters" style={{ marginBottom: 12, padding: 14 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
           {(
             [
@@ -1266,13 +1252,13 @@ export function AdminBulkPricesScreen({
                     <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 115 }}>
                       SKU
                     </th>
-                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 105 }}>
+                    <th className="mj-bulk-optional" style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 105 }}>
                       Código de fábrica
                     </th>
                     <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 210 }}>
                       Nombre del producto
                     </th>
-                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 110 }}>
+                    <th className="mj-bulk-optional" style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 110 }}>
                       Categoría
                     </th>
                     <th
@@ -1376,11 +1362,11 @@ export function AdminBulkPricesScreen({
                             {p.sku}
                           </span>
                         </td>
-                        <td style={{ color: 'var(--mj-ink-secondary)' }}>
+                        <td className="mj-bulk-optional" style={{ color: 'var(--mj-ink-secondary)' }}>
                           {p.factory_code || '—'}
                         </td>
                         <td style={{ fontWeight: 700 }}>{p.name}</td>
-                        <td>{p.category || '—'}</td>
+                        <td className="mj-bulk-optional">{p.category || '—'}</td>
 
                         {/* 7. Costo de compra USD (editable) */}
                         <td>
@@ -1601,7 +1587,7 @@ export function AdminBulkPricesScreen({
       {previewOpen && (
         <AdminDialog
           titleId="bulk-save-preview-title"
-          title={`Confirmar guardado masivo (${activePendingList.length} productos)`}
+          title={`Confirmar guardado masivo (${activePendingList.length} ${activePendingList.length === 1 ? 'producto' : 'productos'})`}
           onClose={() => {
             if (!saving) setPreviewOpen(false);
           }}
@@ -1617,14 +1603,14 @@ export function AdminBulkPricesScreen({
                 fontSize: 13,
               }}
             >
-              Laravel recalculará y validará de forma definitiva los precios en Bs con los tipos de cambio vigentes (Compra{' '}
+              Los precios en Bs se calculan al guardar con estos tipos de cambio (Compra{' '}
               <strong>{rates?.purchase.rate_decimal ?? '12.20'}</strong> · Público{' '}
               <strong>{rates?.retail.rate_decimal ?? '13.60'}</strong> · Mayorista{' '}
               <strong>{rates?.wholesale.rate_decimal ?? '12.40'}</strong> Bs/USD).
             </div>
 
             <div className="mj-table-wrap" style={{ maxHeight: 320, overflow: 'auto' }}>
-              <table className="mj-table" style={{ fontSize: 12 }}>
+              <table className="mj-table mj-stack-table mj-confirm-table" style={{ fontSize: 12 }}>
                 <thead>
                   <tr>
                     <th>SKU</th>
@@ -1637,21 +1623,21 @@ export function AdminBulkPricesScreen({
                 <tbody>
                   {activePendingList.map(({ edit, computed }) => (
                     <tr key={edit.productSnapshot.id}>
-                      <td>
+                      <td data-label="SKU">
                         <span className="mj-sku-pill">{edit.productSnapshot.sku}</span>
                       </td>
-                      <td>{edit.productSnapshot.name}</td>
-                      <td>
-                        {formatUsdCents(computed.costUsdCents)} →{' '}
-                        <strong>{formatNullableCents(computed.costBsCents, 'Pendiente')}</strong>
+                      <td data-label="Producto">{edit.productSnapshot.name}</td>
+                      <td data-label="Costo">
+                        <span>{formatUsdCents(computed.costUsdCents)} →{' '}
+                        <strong>{formatNullableCents(computed.costBsCents, 'Pendiente')}</strong></span>
                       </td>
-                      <td>
-                        {formatUsdCents(computed.retailUsdCents)} →{' '}
-                        <strong>{formatNullableCents(computed.retailBsCents, 'Pendiente')}</strong>
+                      <td data-label="Público">
+                        <span>{formatUsdCents(computed.retailUsdCents)} →{' '}
+                        <strong>{formatNullableCents(computed.retailBsCents, 'Pendiente')}</strong></span>
                       </td>
-                      <td>
-                        {formatUsdCents(computed.wholesaleUsdCents)} →{' '}
-                        <strong>{formatNullableCents(computed.wholesaleBsCents, 'Pendiente')}</strong>
+                      <td data-label="Mayorista">
+                        <span>{formatUsdCents(computed.wholesaleUsdCents)} →{' '}
+                        <strong>{formatNullableCents(computed.wholesaleBsCents, 'Pendiente')}</strong></span>
                       </td>
                     </tr>
                   ))}

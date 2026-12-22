@@ -219,7 +219,7 @@ describe('Sprint 03 — Consulta de inventario, Kárdex sin duplicar modalidad y
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
     });
 
     // La cajera no tiene entrada «Inventario» en el menú: consulta el stock desde Productos

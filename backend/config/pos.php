@@ -5,6 +5,11 @@ return [
     // Efectivo recibido como máximo: total de la venta + este margen (Bs 2.000).
     'max_received_over_total_cents' => (int) env('POS_MAX_RECEIVED_OVER_TOTAL_CENTS', 200000),
     // Monto máximo de un ingreso/retiro de efectivo (Bs 100.000).
+    // Topes contra errores de tecleo (un cero de más), no reglas del negocio.
+    'max_price_cents' => (int) env('POS_MAX_PRICE_CENTS', 10000000),
+    'max_stock_units' => (int) env('POS_MAX_STOCK_UNITS', 100000),
+    'min_exchange_rate' => (int) env('POS_MIN_EXCHANGE_RATE', 1),
+    'max_exchange_rate' => (int) env('POS_MAX_EXCHANGE_RATE', 100),
     'max_cash_movement_cents' => (int) env('POS_MAX_CASH_MOVEMENT_CENTS', 10000000),
     // Monto máximo contado al cerrar caja (Bs 1.000.000).
     'max_counted_cents' => (int) env('POS_MAX_COUNTED_CENTS', 100000000),

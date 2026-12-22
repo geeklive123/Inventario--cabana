@@ -109,10 +109,10 @@ describe('Rol Encargada de inventario y supervisión administrativa de Cobros QR
     );
 
     expect(screen.getByText('Productos')).toBeInTheDocument();
-    expect(screen.getByText('Edición masiva de precios')).toBeInTheDocument();
-    expect(screen.getByText('Recepciones')).toBeInTheDocument();
-    expect(screen.getByText('Conteo físico')).toBeInTheDocument();
-    expect(screen.getByText('Traslados')).toBeInTheDocument();
+    expect(screen.queryByText('Edición masiva de precios')).not.toBeInTheDocument();
+    expect(screen.queryByText('Recepciones')).not.toBeInTheDocument();
+    expect(screen.queryByText('Conteo físico')).not.toBeInTheDocument();
+    expect(screen.queryByText('Traslados')).not.toBeInTheDocument();
 
     expect(screen.queryByText('Usuarios')).not.toBeInTheDocument();
     expect(screen.queryByText('Cobros QR')).not.toBeInTheDocument();

@@ -547,7 +547,7 @@ export function CashSessionsScreen({
                 <div>
                   <h2 className="mj-card-title">No tienes una caja abierta</h2>
                   <p className="cb-card-text">
-                    Abre una caja desde «Vender» para cobrar y registrar ingresos o retiros. Abajo
+                    Abre una caja desde «Punto de venta» para cobrar y registrar ingresos o retiros. Abajo
                     están tus cierres anteriores.
                   </p>
                 </div>

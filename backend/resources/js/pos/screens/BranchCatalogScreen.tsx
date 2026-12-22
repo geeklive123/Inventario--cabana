@@ -383,16 +383,16 @@ export function BranchCatalogScreen({
             ) : (
               <>
                 <div className="mj-table-wrap">
-                  <table className="mj-table mj-stack-table mj-catalog-table">
+                  <table className="mj-table mj-stack-table mj-products-table mj-catalog-table">
                     <thead>
                       <tr>
                         <th>Producto</th>
                         <th>SKU</th>
-                        <th>Presentaciones</th>
-                        <th>Precio</th>
+                        <th>Se vende por</th>
+                        <th>Precios</th>
                         <th>Stock</th>
                         <th style={{ textAlign: 'right' }}>
-                          <span className="mj-sr-only">Acciones</span>
+                          Acciones
                         </th>
                       </tr>
                     </thead>
@@ -402,8 +402,8 @@ export function BranchCatalogScreen({
                         return (
                           <tr key={p.id}>
                             <td className="is-stack-title" data-label="">
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
-                                <span className="mj-row-thumb">
+                              <div className="mj-product-cell">
+                                <div className="mj-row-thumb is-lg">
                                   {thumbUrl && !brokenThumbs[p.id] ? (
                                     <img
                                       src={thumbUrl}
@@ -414,16 +414,13 @@ export function BranchCatalogScreen({
                                       }
                                     />
                                   ) : (
-                                    <ImageIcon size={18} />
+                                    <ImageIcon size={22} />
                                   )}
-                                </span>
+                                </div>
                                 <div style={{ minWidth: 0 }}>
-                                  <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
-                                    {p.name}
-                                  </div>
-                                  <div style={{ fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                                    {[p.category, p.brand].filter(Boolean).join(' · ') ||
-                                      'Sin categoría'}
+                                  <div className="mj-product-cell-name">{p.name}</div>
+                                  <div className="mj-product-cell-meta">
+                                    {[p.category, p.brand].filter(Boolean).join(' · ') || 'Sin categoría'}
                                   </div>
                                 </div>
                               </div>
@@ -433,40 +430,45 @@ export function BranchCatalogScreen({
                               <div>
                               <span className="mj-sku-pill" title={p.sku}>{p.sku}</span>
                               {p.factory_code && (
-                                <div
-                                  style={{
-                                    fontSize: 12,
-                                    color: 'var(--mj-ink-muted)',
-                                    marginTop: 3,
-                                  }}
-                                >
+                                <div className="mj-product-cell-meta" title={p.factory_code}>
                                   Fábrica: {p.factory_code}
                                 </div>
                               )}
                               </div>
                             </td>
 
-                            <td data-label="Presentaciones">
+                            <td data-label="Se vende por">
                               <ProductPresentationsBadges product={p} />
                             </td>
 
-                            <td data-label="Precio">
-                              <div className="mj-price-stack">
-                                {p.retail_cents !== null && p.retail_cents > 0 ? (
-                                  <div style={{ fontWeight: 800, color: 'var(--mj-ink)' }}>
-                                    {formatNullableCents(p.retail_cents, 'Sin precio')}
-                                  </div>
-                                ) : (
-                                  <span className="mj-badge mj-badge-danger">Sin precio público</span>
-                                )}
-                                {p.wholesale_cents !== null && p.wholesale_cents > 0 ? (
-                                  <span className="mj-badge mj-badge-wholesale mj-price-wholesale">
-                                    Mayorista {formatCentsToBolivianos(p.wholesale_cents)} · desde{' '}
-                                    {p.wholesale_min_units ?? 3} u.
-                                  </span>
-                                ) : (
-                                  <span className="mj-badge mj-badge-neutral">Mayorista sin configurar</span>
-                                )}
+                            <td data-label="Precios" className="is-stack-prices">
+                              <div className="mj-price-cell">
+                                <dl className="mj-price-ladder">
+                                  <dt>Público</dt>
+                                  <dd className="is-retail">
+                                    {p.retail_cents !== null && p.retail_cents > 0 ? (
+                                      formatNullableCents(p.retail_cents, 'Sin precio')
+                                    ) : (
+                                      <span className="mj-badge mj-badge-danger">Sin precio público</span>
+                                    )}
+                                  </dd>
+                                  <dd className="mj-price-ladder-note" />
+
+                                  <dt>Mayor</dt>
+                                  {p.wholesale_cents !== null && p.wholesale_cents > 0 ? (
+                                    <>
+                                      <dd>{formatCentsToBolivianos(p.wholesale_cents)}</dd>
+                                      <dd className="mj-price-ladder-note">desde {p.wholesale_min_units ?? 3} u.</dd>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <dd>
+                                        <span className="mj-badge mj-badge-neutral">Mayorista sin configurar</span>
+                                      </dd>
+                                      <dd className="mj-price-ladder-note" />
+                                    </>
+                                  )}
+                                </dl>
                               </div>
                             </td>
 
@@ -474,11 +476,11 @@ export function BranchCatalogScreen({
                               <ProductAvailabilityBadge product={p} showHint />
                             </td>
 
-                            <td className="is-stack-actions" style={{ textAlign: 'right' }}>
+                            <td className="is-stack-actions">
                               <div className="mj-row-actions">
                                 <button
                                   type="button"
-                                  className="mj-btn mj-btn-ghost mj-btn-sm"
+                                  className="mj-btn mj-btn-secondary mj-btn-sm"
                                   onClick={() => setDetailProduct(p)}
                                 >
                                   <PackageIcon size={16} />
