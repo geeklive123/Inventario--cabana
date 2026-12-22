@@ -364,11 +364,11 @@ export function WorkstationScreen({
     <div>
       <div className="mj-page-header">
         <div>
-          <h1 className="mj-page-title">Vender</h1>
+          <h1 className="mj-page-title">Elige tu caja</h1>
           <p className="mj-page-subtitle">
             {hasOpenSession
               ? 'Tu caja está abierta. Entra para seguir cobrando.'
-              : 'Elige una caja libre y ábrela con el efectivo inicial para empezar a cobrar.'}
+              : 'Ábrela con el efectivo inicial para empezar a cobrar.'}
           </p>
         </div>
 

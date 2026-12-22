@@ -52,7 +52,7 @@ class StockTransferController extends Controller {
             'lines'=>'required|array|list|min:1|max:'.StockTransferService::MAX_LINES,
             'lines.*'=>'required|array',
             'lines.*.sku'=>['required','string','max:255',TextInput::plain()],
-            'lines.*.units'=>['required',function ($attribute,$value,$fail) { if (!is_int($value) || $value < 1 || $value > 100000000) $fail('Debe ser un número entero mayor a 0.'); }],
+            'lines.*.units'=>['required',function ($attribute,$value,$fail) { if (!is_int($value) || $value < 1) $fail('Debe ser un número entero mayor a 0.'); },InventoryController::saneUnits()],
         ],['lines.required'=>'Agrega al menos un producto.']);
         $this->branch($request,(int)$data['to_branch_id']);
         $lines=array_map(fn($l)=>['sku'=>(string)TextInput::trim($l['sku']),'units'=>$l['units']],$data['lines']);

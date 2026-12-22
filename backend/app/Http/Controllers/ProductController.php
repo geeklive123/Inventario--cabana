@@ -186,7 +186,7 @@ class ProductController extends Controller {
         $data=$request->validate([
             'sku'=>['required','string','max:255',TextInput::plain(),TextInput::uniqueCi('products','sku',$id,[],$currentSku,'Ya existe un producto con ese SKU (sin distinguir mayúsculas).')],
             'factory_code'=>['nullable','string','max:255',TextInput::plain()],
-            'name'=>['required','string','max:255',TextInput::plain()],
+            'name'=>['required','string','max:255',TextInput::plain(),TextInput::meaningful(2)],
             'description'=>['nullable','string',function ($attribute,$value,$fail) {
                 if (is_string($value) && strlen($value)>65535) $fail('La descripción supera el máximo de 65535 bytes.');
             },TextInput::plain(true)],
@@ -207,7 +207,7 @@ class ProductController extends Controller {
             'sell_unit'=>'required|boolean',
             'sell_dozen'=>'required|boolean',
             'sell_box'=>'required|boolean',
-            'units_per_box'=>'nullable|integer|min:1|max:100000',
+            'units_per_box'=>'nullable|integer|min:2|max:100000',
             'active'=>'required|boolean',
             'wholesale_min_units'=>'sometimes|integer|min:1|max:100000',
         ]);
@@ -255,7 +255,8 @@ class ProductController extends Controller {
             }
 
             $money=function ($attribute,$value,$fail) {
-                if (!is_int($value) || $value < 0 || $value > 100000000000) $fail('Debe ser un entero de centavos entre 0 y 100000000000.');
+                $max=(int)config('pos.max_price_cents',10000000);
+                if (!is_int($value) || $value < 0 || $value > $max) $fail('El importe no puede superar Bs '.number_format($max/100,0,',','.').'. Revisa el número.');
             };
             $bsValidated=$request->validate([
                 'cost_cents'=>['nullable',$money],

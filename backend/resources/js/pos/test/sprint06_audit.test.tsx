@@ -188,7 +188,7 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
 
     // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
       expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled();
     });
 
@@ -434,7 +434,7 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
 
     // La cajera con caja abierta entra directo a Vender (cobro)
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
       expect(screen.getByLabelText('Escanea o busca por nombre')).not.toBeDisabled();
     });
 
@@ -478,7 +478,7 @@ describe('Auditoría Sprint 04 — Persistencia de Idempotency-Key y cuerpo ante
     render(<App />);
     // Tras recargar, la cajera vuelve a la pantalla en la que estaba (Vender), no al Panel.
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
     });
 
     // Y se recupera el cobro pendiente de la misma cuenta.

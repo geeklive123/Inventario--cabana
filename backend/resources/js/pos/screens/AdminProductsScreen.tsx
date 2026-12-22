@@ -15,6 +15,7 @@ import { AdminDialog } from '../components/AdminDialog';
 import { CameraIcon, EditIcon, LinkIcon, TableIcon, WarningIcon } from '../components/AdminIcons';
 import { AuditTimeline } from '../components/AuditTimeline';
 import { BulkProductSheet } from '../components/BulkProductSheet';
+import { ProductTabs } from '../components/ProductTabs';
 import { FeedbackBanner } from '../components/FeedbackBanner';
 import {
   ChevronLeftIcon,
@@ -24,7 +25,6 @@ import {
   PlusIcon,
   RefreshIcon,
   SearchIcon,
-  TagIcon,
   TrashIcon,
 } from '../components/Icons';
 import { InventoryStockBadge, ProductPresentationsBadges } from '../components/ProductBadges';
@@ -257,9 +257,9 @@ function ProductThumb({ url, onError }: { url: string | null; onError: () => voi
 }
 
 export function AdminProductsScreen({
+  onNavigate,
   initialEditProductId,
   onConsumeInitialEdit,
-  onNavigate,
   user,
   workstation = null,
   initialOpenProductId = null,
@@ -862,26 +862,6 @@ export function AdminProductsScreen({
         </div>
 
         <div className="mj-page-actions">
-          {!isWarehouse && (
-            <>
-              <button
-                type="button"
-                className="mj-btn mj-btn-secondary mj-btn-sm"
-                onClick={() => onNavigate('admin-exchange-rates')}
-              >
-                <TagIcon size={16} />
-                <span>Tipos de cambio</span>
-              </button>
-              <button
-                type="button"
-                className="mj-btn mj-btn-secondary mj-btn-sm"
-                onClick={() => onNavigate('admin-bulk-prices')}
-              >
-                <TableIcon />
-                <span>Edición masiva de precios</span>
-              </button>
-            </>
-          )}
           <button
             type="button"
             className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
@@ -901,6 +881,8 @@ export function AdminProductsScreen({
           </button>
         </div>
       </div>
+
+      {!isWarehouse && <ProductTabs active="admin-products" onNavigate={onNavigate} />}
 
       <FeedbackBanner kind="error" message={pageError} onDismiss={() => setPageError(null)} />
       <FeedbackBanner kind="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />
@@ -1572,6 +1554,15 @@ export function AdminProductsScreen({
                   <span className="mj-field-hint">Redondeado hacia arriba al Bs entero.</span>
                 </div>
               </div>
+
+              {previewCostBsCents !== null &&
+                [previewRetailBsCents, previewWholesaleBsCents].some(
+                  (price) => price !== null && price < previewCostBsCents,
+                ) && (
+                  <p className="mj-sense-warning" role="alert">
+                    Ojo: hay un precio de venta menor que el costo. Puedes guardarlo, pero revisa que sea a propósito.
+                  </p>
+                )}
 
               <div className="mj-field" style={{ maxWidth: 280, marginTop: 12 }}>
                 <label className="mj-label" htmlFor="prod-wholesale-min">

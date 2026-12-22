@@ -39,13 +39,15 @@ class AdminController extends Controller {
     }
     private function emailRules(?int $ignore=null, ?string $current=null): array {
         return ['required','string','email','max:255',TextInput::plain(),
+            function ($attribute,$value,$fail) { if (is_string($value) && !preg_match('/@[^@\s]+\.[^@\s.]{2,}$/',$value)) $fail('Escribe el correo completo, por ejemplo nombre@gmail.com.'); },
             TextInput::uniqueCi('users','email',$ignore,[],$current,'Ya existe un usuario con ese correo.')];
     }
-    private function nameRules(): array { return ['required','string','max:255',TextInput::plain()]; }
+    private function nameRules(): array { return ['required','string','max:255',TextInput::plain(),TextInput::meaningful(2)]; }
+    private function personRules(): array { return ['required','string','max:255',TextInput::plain(),TextInput::meaningful(2,true)]; }
     private static function email(string $value): string { return mb_strtolower((string)TextInput::trim($value),'UTF-8'); }
     public function createUser(Request $request) {
         $request->merge(['email'=>is_string($request->input('email')) ? self::email($request->input('email')) : $request->input('email')]);
-        $data=$request->validate(['name'=>$this->nameRules(),'email'=>$this->emailRules(),
+        $data=$request->validate(['name'=>$this->personRules(),'email'=>$this->emailRules(),
             'password'=>self::passwordRules(), 'role'=>'required|in:admin,cashier,inventory,warehouse']);
         $id=DB::transaction(function () use ($data) {
             $name=TextInput::trim($data['name']);
@@ -73,7 +75,7 @@ class AdminController extends Controller {
             $normalized=self::email($request->input('email'));
             $request->merge(['email'=>$normalized === mb_strtolower($current,'UTF-8') && $normalized !== $current && DB::table('users')->where('id','!=',$user)->whereRaw('LOWER(email) = LOWER(?)',[$normalized])->exists() ? $current : $normalized]);
         }
-        $data=$request->validate(['name'=>$this->nameRules(),'email'=>$this->emailRules($user,$current),
+        $data=$request->validate(['name'=>$this->personRules(),'email'=>$this->emailRules($user,$current),
             'role'=>'required|in:admin,cashier,inventory,warehouse','active'=>'required|boolean','password'=>'prohibited']);
         $drop=false;
         DB::transaction(function () use ($request,$user,$data,&$drop) {

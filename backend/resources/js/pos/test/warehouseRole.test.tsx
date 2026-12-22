@@ -72,9 +72,11 @@ describe('Rol Almacén', () => {
     expect(await screen.findByText('Camión de madera')).toBeInTheDocument();
 
     expect(screen.getAllByText('Almacén').length).toBeGreaterThan(0);
-    for (const label of ['Vender', 'Mi turno', 'Recepciones', 'Traslados', 'Usuarios', 'Tipos de cambio', 'Edición masiva de precios', 'Sin caja abierta']) {
+    for (const label of ['Punto de venta', 'Mi turno', 'Recepciones', 'Traslados', 'Usuarios', 'Tipos de cambio', 'Edición masiva de precios', 'Sin caja abierta']) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
+    // Edición masiva es una pestaña de Productos para los demás roles.
+    expect(screen.queryByText(/Edición masiva/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Filtrar por stock')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Nuevo producto' })).toBeInTheDocument();
 

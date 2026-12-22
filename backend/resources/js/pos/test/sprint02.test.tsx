@@ -125,7 +125,7 @@ describe('Sprint 02 — Catálogo de productos por sucursal y visibilidad para c
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^(Elige tu caja|Nueva venta)$/ })).toBeInTheDocument();
     });
 
     // La cajera consulta el catálogo por sucursal desde "Productos" (sin "Precios y stock" ni menús de admin)

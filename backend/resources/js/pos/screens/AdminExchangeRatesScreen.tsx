@@ -8,7 +8,7 @@ import { ApiError } from '../api/errors';
 import { AdminDialog } from '../components/AdminDialog';
 import { WarningIcon } from '../components/AdminIcons';
 import { FeedbackBanner } from '../components/FeedbackBanner';
-import { CheckCircleIcon, PackageIcon, RefreshIcon, TagIcon } from '../components/Icons';
+import { CheckCircleIcon, PackageIcon, RefreshIcon } from '../components/Icons';
 import type {
   AppScreen,
   ExchangeRateHistoryRecord,
@@ -42,17 +42,17 @@ const RATE_DESCRIPTIONS: Record<
 > = {
   purchase: {
     title: 'Compra',
-    formulaHint: 'Calcula Costo de compra Bs conservando 2 decimales.',
+    formulaHint: 'Para el costo. Conserva los centavos.',
     fieldKey: 'purchase_rate',
   },
   retail: {
     title: 'Público',
-    formulaHint: 'Calcula Precio público Bs (1 a 2 u.) redondeando hacia arriba al boliviano entero.',
+    formulaHint: 'Venta por unidad. Redondea hacia arriba al boliviano.',
     fieldKey: 'retail_rate',
   },
   wholesale: {
     title: 'Mayorista',
-    formulaHint: 'Calcula Precio mayorista Bs (desde 3 u.) redondeando hacia arriba al boliviano entero.',
+    formulaHint: 'Venta por mayor. Redondea hacia arriba al boliviano.',
     fieldKey: 'wholesale_rate',
   },
 };
@@ -61,6 +61,37 @@ function formatUsdCents(cents: number): string {
   const whole = Math.trunc(cents / 100);
   const frac = String(Math.abs(cents % 100)).padStart(2, '0');
   return `USD ${whole}.${frac}`;
+}
+
+/** Cambios que suelen ser un error de tecleo o que hacen vender a pérdida. No bloquean: avisan. */
+function riskyRateMessages(
+  current: Record<ExchangeRateType, { rate_decimal: string }>,
+  purchase: string,
+  retail: string,
+  wholesale: string,
+): string[] {
+  const value = (raw: string) => Number(raw.trim().replace(',', '.'));
+  const messages: string[] = [];
+  const entries = [
+    ['compra', 'purchase', purchase],
+    ['público', 'retail', retail],
+    ['mayorista', 'wholesale', wholesale],
+  ] as const;
+  for (const [label, type, raw] of entries) {
+    const before = Number(current[type].rate_decimal);
+    const change = before > 0 ? (value(raw) - before) / before : 0;
+    if (Math.abs(change) >= 0.2) {
+      messages.push(
+        `El tipo de cambio ${label} ${change > 0 ? 'sube' : 'baja'} ${Math.round(Math.abs(change) * 100)} %. Revisa el número antes de confirmar.`,
+      );
+    }
+  }
+  for (const [label, , raw] of entries.slice(1)) {
+    if (value(raw) < value(purchase)) {
+      messages.push(`El tipo de cambio ${label} queda por debajo del de compra: podrías vender a pérdida.`);
+    }
+  }
+  return messages;
 }
 
 export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScreenProps) {
@@ -242,7 +273,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
         <div>
           <h1 className="mj-page-title">Tipos de cambio</h1>
           <p className="mj-page-subtitle">
-            Tipos de cambio comerciales internos (Bs/USD) y margen mínimo mayorista para recalcular Costo de compra, Precio público y Precio mayorista.
+            Cuántos bolivianos vale cada dólar. Al cambiarlo se recalculan los precios puestos en dólares.
           </p>
         </div>
 
@@ -257,15 +288,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
           </button>
           <button
             type="button"
-            className="mj-btn mj-btn-secondary mj-btn-sm"
-            onClick={() => onNavigate('admin-products')}
-          >
-            <PackageIcon size={16} />
-            <span>Ir a productos</span>
-          </button>
-          <button
-            type="button"
-            className="mj-btn mj-btn-ghost mj-btn-sm"
+            className="mj-btn mj-btn-ghost mj-btn-sm mj-refresh-btn"
             onClick={() => void loadData(historyPage, !isDirty)}
             disabled={loading || saving}
           >
@@ -285,115 +308,18 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
         </div>
       ) : rates ? (
         <>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
-              gap: 14,
-              marginBottom: 16,
-            }}
-          >
-            {(['purchase', 'retail', 'wholesale'] as ExchangeRateType[]).map((type) => {
-              const info = rates[type];
-              const meta = RATE_DESCRIPTIONS[type];
-              return (
-                <div key={type} className="mj-card" style={{ padding: 16 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <span className="mj-badge mj-badge-info">
-                      <TagIcon size={14} />
-                      <span>Tipo de cambio {meta.title}</span>
-                    </span>
-                    <span className="mj-product-cell-meta">
-                      {info.linked_products_count}{' '}
-                      {info.linked_products_count === 1 ? 'producto vinculado' : 'productos vinculados'}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--mj-ink)', letterSpacing: '-0.02em' }}>
-                    {info.rate_decimal}{' '}
-                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--mj-ink-secondary)' }}>Bs/USD</span>
-                  </div>
-                  <p style={{ margin: '8px 0 10px', fontSize: 12.5, color: 'var(--mj-ink-secondary)' }}>
-                    {meta.formulaHint}
-                  </p>
-                  <div style={{ borderTop: '1px solid var(--mj-border)', paddingTop: 8, fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                    <div>
-                      Última modificación:{' '}
-                      <strong style={{ color: 'var(--mj-ink-secondary)' }}>
-                        {formatServerDateTime(info.updated_at, 'Configuración inicial')}
-                      </strong>
-                    </div>
-                    <div>
-                      Responsable:{' '}
-                      <strong style={{ color: 'var(--mj-ink-secondary)' }}>
-                        {info.updated_by_user_name ?? 'Configuración inicial'}
-                      </strong>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-
-            <div className="mj-card" style={{ padding: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <span className="mj-badge mj-badge-wholesale">
-                  <TagIcon size={14} />
-                  <span>Margen mín. mayorista</span>
-                </span>
-                <span className="mj-product-cell-meta">
-                  {minMargin.floored_products_count}{' '}
-                  {minMargin.floored_products_count === 1 ? 'producto elevado' : 'productos elevados'}
-                </span>
-              </div>
-              <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--mj-ink)', letterSpacing: '-0.02em' }}>
-                Bs {minMargin.margin_decimal}
-              </div>
-              <p style={{ margin: '8px 0 10px', fontSize: 12.5, color: 'var(--mj-ink-secondary)' }}>
-                Eleva automáticamente Precio mayorista Bs al entero superior si la ganancia sobre Costo de compra Bs es menor a este monto.
+          <div className="mj-card mj-fx-card">
+            {catalogSummary && (
+              <p className="mj-fx-summary">
+                {catalogSummary.usd_linked_products} de {catalogSummary.total_products} productos tienen precio en dólares.
               </p>
-              <div style={{ borderTop: '1px solid var(--mj-border)', paddingTop: 8, fontSize: 12, color: 'var(--mj-ink-muted)' }}>
-                <div>
-                  Última modificación:{' '}
-                  <strong style={{ color: 'var(--mj-ink-secondary)' }}>
-                    {formatServerDateTime(minMargin.updated_at, 'Configuración inicial')}
-                  </strong>
-                </div>
-                <div>
-                  Responsable:{' '}
-                  <strong style={{ color: 'var(--mj-ink-secondary)' }}>
-                    {minMargin.updated_by_user_name ?? 'Configuración inicial'}
-                  </strong>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="mj-card" style={{ marginBottom: 16 }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Actualizar tipos de cambio y margen mayorista</h2>
-                <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--mj-ink-secondary)' }}>
-                  Los tres tipos de cambio son independientes. Solo se recalcularán los precios en Bs afectados por los valores que modifiques.
-                </p>
-              </div>
-              {catalogSummary && (
-                <div className="mj-badge mj-badge-neutral">
-                  Catálogo: {catalogSummary.usd_linked_products} vinculados a USD · {catalogSummary.total_products} total
-                </div>
-              )}
-            </div>
+            )}
 
             <form onSubmit={handleRequestPreview} noValidate>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-                  gap: 12,
-                  marginBottom: 14,
-                }}
-              >
-                <div className="mj-field">
+              <div className="mj-fx-grid">
+                <div className="mj-field mj-fx-field">
                   <label className="mj-label" htmlFor="fx-purchase-input">
-                    Tipo de cambio Compra (Bs/USD) *
+                    Tipo de cambio Compra (Bs/USD)
                   </label>
                   <input
                     id="fx-purchase-input"
@@ -405,17 +331,26 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                     disabled={previewLoading || saving}
                     required
                   />
-                  <span className="mj-field-hint">Vigente: {rates.purchase.rate_decimal} Bs/USD (Costo de compra)</span>
                   {fieldErrors.purchase_rate?.map((m, idx) => (
                     <span key={idx} className="mj-field-error" role="alert">
                       {m}
                     </span>
                   ))}
+                  <p className="mj-fx-now">
+                    Vigente <strong>{rates.purchase.rate_decimal}</strong> · {rates.purchase.linked_products_count}{' '}
+                    {rates.purchase.linked_products_count === 1 ? 'producto' : 'productos'}
+                  </p>
+                  <p className="mj-fx-hint">{RATE_DESCRIPTIONS.purchase.formulaHint}</p>
+                  {rates.purchase.updated_by_user_name && (
+                    <p className="mj-fx-hint">
+                      Cambiado el {formatServerDateTime(rates.purchase.updated_at, '')} por {rates.purchase.updated_by_user_name}
+                    </p>
+                  )}
                 </div>
 
-                <div className="mj-field">
+                <div className="mj-field mj-fx-field">
                   <label className="mj-label" htmlFor="fx-retail-input">
-                    Tipo de cambio Público (Bs/USD) *
+                    Tipo de cambio Público (Bs/USD)
                   </label>
                   <input
                     id="fx-retail-input"
@@ -427,17 +362,26 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                     disabled={previewLoading || saving}
                     required
                   />
-                  <span className="mj-field-hint">Vigente: {rates.retail.rate_decimal} Bs/USD (Precio público)</span>
                   {fieldErrors.retail_rate?.map((m, idx) => (
                     <span key={idx} className="mj-field-error" role="alert">
                       {m}
                     </span>
                   ))}
+                  <p className="mj-fx-now">
+                    Vigente <strong>{rates.retail.rate_decimal}</strong> · {rates.retail.linked_products_count}{' '}
+                    {rates.retail.linked_products_count === 1 ? 'producto' : 'productos'}
+                  </p>
+                  <p className="mj-fx-hint">{RATE_DESCRIPTIONS.retail.formulaHint}</p>
+                  {rates.retail.updated_by_user_name && (
+                    <p className="mj-fx-hint">
+                      Cambiado el {formatServerDateTime(rates.retail.updated_at, '')} por {rates.retail.updated_by_user_name}
+                    </p>
+                  )}
                 </div>
 
-                <div className="mj-field">
+                <div className="mj-field mj-fx-field">
                   <label className="mj-label" htmlFor="fx-wholesale-input">
-                    Tipo de cambio Mayorista (Bs/USD) *
+                    Tipo de cambio Mayorista (Bs/USD)
                   </label>
                   <input
                     id="fx-wholesale-input"
@@ -449,17 +393,26 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                     disabled={previewLoading || saving}
                     required
                   />
-                  <span className="mj-field-hint">Vigente: {rates.wholesale.rate_decimal} Bs/USD (Precio mayorista)</span>
                   {fieldErrors.wholesale_rate?.map((m, idx) => (
                     <span key={idx} className="mj-field-error" role="alert">
                       {m}
                     </span>
                   ))}
+                  <p className="mj-fx-now">
+                    Vigente <strong>{rates.wholesale.rate_decimal}</strong> · {rates.wholesale.linked_products_count}{' '}
+                    {rates.wholesale.linked_products_count === 1 ? 'producto' : 'productos'}
+                  </p>
+                  <p className="mj-fx-hint">{RATE_DESCRIPTIONS.wholesale.formulaHint}</p>
+                  {rates.wholesale.updated_by_user_name && (
+                    <p className="mj-fx-hint">
+                      Cambiado el {formatServerDateTime(rates.wholesale.updated_at, '')} por {rates.wholesale.updated_by_user_name}
+                    </p>
+                  )}
                 </div>
 
-                <div className="mj-field">
+                <div className="mj-field mj-fx-field">
                   <label className="mj-label" htmlFor="fx-min-margin-input">
-                    Margen mínimo mayorista (Bs) *
+                    Margen mínimo mayorista (Bs)
                   </label>
                   <input
                     id="fx-min-margin-input"
@@ -471,24 +424,33 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                     disabled={previewLoading || saving}
                     required
                   />
-                  <span className="mj-field-hint">Vigente: Bs {minMargin.margin_decimal} sobre Costo de compra Bs</span>
                   {fieldErrors.min_wholesale_margin_bs?.map((m, idx) => (
                     <span key={idx} className="mj-field-error" role="alert">
                       {m}
                     </span>
                   ))}
+                  <p className="mj-fx-now">
+                    Vigente <strong>Bs {minMargin.margin_decimal}</strong> · {minMargin.floored_products_count}{' '}
+                    {minMargin.floored_products_count === 1 ? 'producto ajustado' : 'productos ajustados'}
+                  </p>
+                  <p className="mj-fx-hint">El mayorista nunca queda por debajo del costo más este monto.</p>
+                  {minMargin.updated_by_user_name && (
+                    <p className="mj-fx-hint">
+                      Cambiado el {formatServerDateTime(minMargin.updated_at, '')} por {minMargin.updated_by_user_name}
+                    </p>
+                  )}
                 </div>
               </div>
 
               <div className="mj-field" style={{ marginBottom: 14 }}>
                 <label className="mj-label" htmlFor="fx-note-input">
-                  Motivo u observación comercial (opcional)
+                  Motivo u observación (opcional)
                 </label>
                 <input
                   id="fx-note-input"
                   type="text"
                   className="mj-input"
-                  placeholder="Ej. Ajuste semanal de cotización comercial interna"
+                  placeholder="Ej. Ajuste semanal"
                   maxLength={255}
                   value={noteInput}
                   onChange={(e) => setNoteInput(e.target.value)}
@@ -512,7 +474,7 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                   className="mj-btn mj-btn-primary"
                   disabled={!isDirty || previewLoading || saving}
                 >
-                  {previewLoading ? 'Calculando impacto…' : 'Vista previa del impacto'}
+                  {previewLoading ? 'Calculando…' : 'Vista previa del impacto'}
                 </button>
               </div>
             </form>
@@ -631,6 +593,12 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
               {preview.total_distinct_affected_products === 1 ? 'producto vinculado' : 'productos vinculados'}.
               Las ventas históricas y los intentos QR ya generados no se modifican.
             </div>
+
+            {rates && riskyRateMessages(rates, purchaseInput, retailInput, wholesaleInput).map((message) => (
+              <p key={message} className="mj-sense-warning" role="alert">
+                {message}
+              </p>
+            ))}
 
             {(preview.wholesale_above_retail_warnings_count ?? 0) > 0 && (
               <div

@@ -14,9 +14,6 @@ import type { AppScreen, MeResponse } from '../types/api';
 export const INVENTORY_ALLOWED_SCREENS: ReadonlySet<AppScreen> = new Set([
   'admin-products',
   'admin-bulk-prices',
-  'admin-receipts',
-  'admin-stock-count',
-  'admin-transfers',
 ]);
 
 export function normalizeScreen(
@@ -25,6 +22,10 @@ export function normalizeScreen(
   hasPendingSale = false,
 ): AppScreen {
   if (screen === 'workstation') screen = 'pos';
+  // Recepciones, Conteo físico y Traslados se quitaron: el stock se corrige en la ficha del producto.
+  if (screen === 'admin-receipts' || screen === 'admin-stock-count' || screen === 'admin-transfers') {
+    screen = role === 'cashier' ? 'pos' : 'admin-products';
+  }
   if (role === 'admin') {
     if (screen === 'pos' && !hasPendingSale) return 'dashboard';
     if (screen === 'cash-sessions') return 'admin-reports';
@@ -61,6 +62,8 @@ export function navOwner(screen: AppScreen, isAdmin: boolean): AppScreen {
       return 'admin-branches';
     case 'admin-assignments':
       return 'admin-users';
+    case 'admin-bulk-prices':
+      return 'admin-products';
     case 'admin-bank-settings':
       return 'admin-qr-incidents';
     case 'inventory':

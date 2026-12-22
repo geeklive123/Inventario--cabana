@@ -99,7 +99,7 @@ describe('Fase UI-09 — Bloqueo estricto del cobro QR en aplicación normal y p
 
     // 1) En el POS normal (cajera con caja abierta) el cobro QR sigue estrictamente deshabilitado
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Nueva venta' })).toBeInTheDocument();
     });
     expect(await screen.findByRole('button', { name: /Pago QR.*Aún no disponible/i })).toBeDisabled();
     cashierView.unmount();
@@ -265,7 +265,7 @@ describe('Fase UI-09 — Flujo completo de cobro QR simulado en pruebas (espera,
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Vender' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Nueva venta' })).toBeInTheDocument();
     });
 
     fireEvent.change(screen.getByLabelText('Escanea o busca por nombre'), {
