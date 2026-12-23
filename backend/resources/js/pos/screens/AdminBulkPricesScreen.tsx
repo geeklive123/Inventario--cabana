@@ -30,6 +30,7 @@ import type {
 import { formatServerDateTime } from '../utils/datetime';
 import { resolveImageUrl } from '../utils/imageUrl';
 import { formatNullableCents } from '../utils/money';
+import { PhotoViewer, productPhotos } from '../components/PhotoViewer';
 import { ProductTabs } from '../components/ProductTabs';
 import { BsPriceInput } from '../components/BsPriceInput';
 import {
@@ -194,6 +195,7 @@ export function AdminBulkPricesScreen({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [photoProductId, setPhotoProductId] = useState<number | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<number, boolean>>({});
 
   // Cambios pendientes conservados al cambiar de página, aplicar filtros o ir a otra sección
@@ -1101,7 +1103,7 @@ export function AdminBulkPricesScreen({
                         onChange={toggleSelectAllVisible}
                       />
                     </th>
-                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', width: 48 }}>
+                    <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', width: 80 }}>
                       Imagen
                     </th>
                     <th style={{ position: 'sticky', top: 0, zIndex: 3, background: '#F8FAFC', minWidth: 115 }}>
@@ -1161,8 +1163,13 @@ export function AdminBulkPricesScreen({
                           />
                         </td>
                         <td>
-                          <div className="mj-row-thumb" style={{ width: 34, height: 34 }}>
-                            {thumbUrl ? (
+                          {thumbUrl ? (
+                            <button
+                              type="button"
+                              className="mj-row-thumb"
+                              aria-label={`Ver en grande la foto de ${p.name}`}
+                              onClick={() => setPhotoProductId(p.id)}
+                            >
                               <img
                                 src={thumbUrl}
                                 alt=""
@@ -1171,10 +1178,12 @@ export function AdminBulkPricesScreen({
                                   setBrokenThumbs((prev) => ({ ...prev, [p.id]: true }))
                                 }
                               />
-                            ) : (
-                              <ImageIcon size={16} />
-                            )}
-                          </div>
+                            </button>
+                          ) : (
+                            <div className="mj-row-thumb">
+                              <ImageIcon size={20} />
+                            </div>
+                          )}
                         </td>
                         <td>
                           <span className="mj-sku-pill" title={p.sku}>
@@ -1282,6 +1291,15 @@ export function AdminBulkPricesScreen({
           </>
         )}
       </div>
+
+      {photoProductId !== null && (
+        <PhotoViewer
+          products={products.filter((p) => !brokenThumbs[p.id] && productPhotos(p).length > 0)}
+          productId={photoProductId}
+          onChange={setPhotoProductId}
+          onClose={() => setPhotoProductId(null)}
+        />
+      )}
 
       {/* Modal para pegar múltiples filas y columnas desde Excel */}
       {pasteModalOpen && (
