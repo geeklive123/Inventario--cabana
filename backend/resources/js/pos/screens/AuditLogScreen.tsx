@@ -4,9 +4,10 @@ import { listAdminUsers, listAuditLogs } from '../api/client';
 import { ApiError } from '../api/errors';
 import { AuditTimeline } from '../components/AuditTimeline';
 import { formatUnits } from '../utils/money';
+import { useLiveSearch } from '../hooks/useLiveSearch';
 import { DateField } from '../components/DateField';
 import { FeedbackBanner } from '../components/FeedbackBanner';
-import { RefreshIcon, SearchIcon } from '../components/Icons';
+import { RefreshIcon } from '../components/Icons';
 import type { AdminUser, AuditCategory, AuditLogEntry } from '../types/api';
 
 const PER_PAGE = 50;
@@ -82,6 +83,8 @@ export function AuditLogScreen({ onOpenProduct }: AuditLogScreenProps) {
       .catch(() => setPeople([]));
   }, []);
 
+  useLiveSearch(searchInput.trim(), query, () => setQuery(searchInput.trim()));
+
   const filtered = Boolean(query || category || userId || from || to);
   const clearFilters = () => {
     setSearchInput('');
@@ -134,10 +137,6 @@ export function AuditLogScreen({ onOpenProduct }: AuditLogScreenProps) {
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
-            <button type="submit" className="mj-btn mj-btn-primary">
-              <SearchIcon size={16} />
-              Buscar
-            </button>
           </div>
           <label className="mj-audit-filter">
             <span>Tipo</span>

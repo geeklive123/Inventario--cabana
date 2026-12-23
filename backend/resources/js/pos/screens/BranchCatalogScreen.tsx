@@ -15,7 +15,6 @@ import {
   LinkBranchIcon,
   PackageIcon,
   RefreshIcon,
-  SearchIcon,
 } from '../components/Icons';
 import {
   ProductAvailabilityBadge,
@@ -32,6 +31,7 @@ import type {
   SelectedWorkstation,
 } from '../types/api';
 import { formatCentsToBolivianos, formatNullableCents, formatUnits } from '../utils/money';
+import { useLiveSearch } from '../hooks/useLiveSearch';
 
 interface BranchCatalogScreenProps {
   user: MeResponse;
@@ -80,9 +80,13 @@ export function BranchCatalogScreen({
   const [detailProduct, setDetailProduct] = useState<BranchCatalogProduct | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<number, boolean>>({});
 
+  // Solo vale la última consulta: una respuesta lenta no pisa a la más nueva.
+  const catalogSeqRef = useRef(0);
+  /** `quiet`: deja la lista a la vista mientras llega la nueva (al escribir en el buscador). */
   const fetchCatalog = useCallback(
-    async (branchId: number, q: string, targetPage: number, targetPerPage: number) => {
-      setLoadingCatalog(true);
+    async (branchId: number, q: string, targetPage: number, targetPerPage: number, quiet = false) => {
+      const seq = ++catalogSeqRef.current;
+      if (!quiet) setLoadingCatalog(true);
       setErrorMsg(null);
       try {
         const res = await listBranchCatalogProducts({
@@ -91,9 +95,10 @@ export function BranchCatalogScreen({
           page: targetPage,
           perPage: targetPerPage,
         });
+        if (seq !== catalogSeqRef.current) return;
         // La página en la que estaba ya no existe: va a la última.
         if (res.data.length === 0 && targetPage > 1 && res.last_page < targetPage) {
-          await fetchCatalog(branchId, q, Math.max(1, res.last_page), targetPerPage);
+          await fetchCatalog(branchId, q, Math.max(1, res.last_page), targetPerPage, quiet);
           return;
         }
         setProducts(res.data);
@@ -102,6 +107,7 @@ export function BranchCatalogScreen({
         setLastPage(Math.max(1, res.last_page));
         setBrokenThumbs({});
       } catch (err) {
+        if (seq !== catalogSeqRef.current) return;
         setProducts([]);
         if (err instanceof ApiError) {
           setErrorMsg(err.message);
@@ -109,7 +115,7 @@ export function BranchCatalogScreen({
           setErrorMsg('No fue posible consultar el catálogo de la sucursal.');
         }
       } finally {
-        setLoadingCatalog(false);
+        if (seq === catalogSeqRef.current) setLoadingCatalog(false);
       }
     },
     [],
@@ -177,26 +183,39 @@ export function BranchCatalogScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopedBranchId, loadingBranches]);
 
-  /** Un código escaneado abre su ficha; cualquier otro texto filtra la lista. */
+  // Mientras se abre la ficha de un código escaneado, la lista no se filtra por ese código.
+  const [openingCode, setOpeningCode] = useState(false);
+  useLiveSearch(
+    searchInput.trim(),
+    appliedQuery,
+    () => {
+      if (selectedBranchId === null) return;
+      setAppliedQuery(searchInput.trim());
+      void fetchCatalog(selectedBranchId, searchInput.trim(), 1, perPage, true);
+    },
+    !openingCode && selectedBranchId !== null,
+  );
+
+  /** Enter (o el lector) con un código abre su ficha; cualquier otro texto filtra la lista. */
   async function handleCatalogSearchSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (selectedBranchId === null) return;
     const branchId = selectedBranchId;
     const term = searchInput.trim();
     if (term && !/\s/.test(term)) {
-      setLoadingCatalog(true);
+      setOpeningCode(true);
       try {
         const found = await findBranchProductByExactSku(branchId, term);
-        setLoadingCatalog(false);
         setSearchInput(appliedQuery);
         setDetailProduct(found);
         return;
       } catch (err) {
         if (!(err instanceof ApiError) || err.status !== 404) {
-          setLoadingCatalog(false);
           setErrorMsg(err instanceof ApiError ? err.message : 'No se pudo buscar el código. Intenta de nuevo.');
           return;
         }
+      } finally {
+        setOpeningCode(false);
       }
     }
     setAppliedQuery(term);
@@ -356,10 +375,6 @@ export function BranchCatalogScreen({
                 <ScanButton title="Escanear un producto" onCode={handleCameraCode} />
               </div>
 
-              <button type="submit" className="mj-btn mj-btn-primary" disabled={loadingCatalog}>
-                <SearchIcon />
-                <span>Buscar</span>
-              </button>
 
               {appliedQuery !== '' && (
                 <button

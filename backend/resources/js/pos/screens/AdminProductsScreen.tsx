@@ -29,7 +29,6 @@ import {
   PackageIcon,
   PlusIcon,
   RefreshIcon,
-  SearchIcon,
   TrashIcon,
 } from '../components/Icons';
 import { InventoryStockBadge, ProductPresentationsBadges } from '../components/ProductBadges';
@@ -73,6 +72,7 @@ import {
   formatUnits,
   getUtf8ByteLength,
 } from '../utils/money';
+import { useLiveSearch } from '../hooks/useLiveSearch';
 import { hasNavigationGuards, setNavigationGuard } from '../utils/navigationGuard';
 import { findScannedAdminProductId, notFoundMessage } from '../utils/scanLookup';
 import {
@@ -342,15 +342,20 @@ export function AdminProductsScreen({
   const scopeRef = useRef({ branchId, stockFilter, category, sort });
   scopeRef.current = { branchId, stockFilter, category, sort };
 
+  // Solo vale la última consulta: una respuesta lenta no pisa a la más nueva.
+  const productsSeqRef = useRef(0);
+  /** `quiet`: deja la lista a la vista mientras llega la nueva (al escribir en el buscador). */
   const loadProducts = useCallback(
     async (
       q: string,
       targetPage: number,
       targetPerPage: number,
       change: Partial<{ stockFilter: ProductStockFilter; category: string; sort: ProductSort }> = {},
+      quiet = false,
     ) => {
+      const seq = ++productsSeqRef.current;
       const scope = { ...scopeRef.current, ...change };
-      setLoading(true);
+      if (!quiet) setLoading(true);
       setPageError(null);
       try {
         const res = await listAdminProducts({
@@ -362,9 +367,10 @@ export function AdminProductsScreen({
           category: scope.category || undefined,
           sort: scope.sort,
         });
+        if (seq !== productsSeqRef.current) return;
         // La página en la que estaba ya no existe (hay menos productos): va a la última.
         if (res.data.length === 0 && targetPage > 1 && res.last_page < targetPage) {
-          await loadProducts(q, Math.max(1, res.last_page), targetPerPage, change);
+          await loadProducts(q, Math.max(1, res.last_page), targetPerPage, change, quiet);
           return;
         }
         setProducts(res.data);
@@ -373,9 +379,10 @@ export function AdminProductsScreen({
         setLastPage(Math.max(1, res.last_page));
         setBrokenThumbs({});
       } catch (err) {
+        if (seq !== productsSeqRef.current) return;
         setPageError(err instanceof ApiError ? err.message : 'No se pudo cargar la lista de productos.');
       } finally {
-        setLoading(false);
+        if (seq === productsSeqRef.current) setLoading(false);
       }
     },
     [],
@@ -508,12 +515,17 @@ export function AdminProductsScreen({
     }
   }
 
-  function handleSearchSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  function applySearch() {
     const q = searchInput.trim();
     setAppliedQuery(q);
     setPage(1);
-    void loadProducts(q, 1, perPage);
+    void loadProducts(q, 1, perPage, {}, true);
+  }
+  useLiveSearch(searchInput.trim(), appliedQuery, applySearch);
+
+  function handleSearchSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    applySearch();
   }
 
   function handleClearSearch() {
@@ -874,10 +886,6 @@ export function AdminProductsScreen({
             <ScanButton title="Escanear un producto" onCode={handleCameraCode} />
           </div>
 
-          <button type="submit" className="mj-btn mj-btn-primary" disabled={loading}>
-            <SearchIcon />
-            <span>Buscar</span>
-          </button>
 
           {branchId !== null && (
             <select

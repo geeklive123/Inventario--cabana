@@ -16,7 +16,6 @@ import {
   ImageIcon,
   PackageIcon,
   RefreshIcon,
-  SearchIcon,
 } from '../components/Icons';
 import type {
   AdminProduct,
@@ -30,6 +29,7 @@ import type {
 import { formatServerDateTime } from '../utils/datetime';
 import { resolveImageUrl } from '../utils/imageUrl';
 import { formatNullableCents } from '../utils/money';
+import { useLiveSearch } from '../hooks/useLiveSearch';
 import { PhotoViewer, productPhotos } from '../components/PhotoViewer';
 import { ProductTabs } from '../components/ProductTabs';
 import { BsPriceInput } from '../components/BsPriceInput';
@@ -266,13 +266,18 @@ export function AdminBulkPricesScreen({
 
   // Dónde se dejó la planilla la última vez.
   const startRef = useRef({ appliedFilters, page, perPage });
+  // Solo vale la última consulta: una respuesta lenta no pisa a la más nueva.
+  const gridSeqRef = useRef(0);
+  /** `quiet`: deja la planilla a la vista mientras llega la nueva (al escribir en los filtros). */
   const loadGrid = useCallback(
     async (
       filters: typeof appliedFilters,
       targetPage: number,
       targetPerPage: 20 | 50 | 100,
+      quiet = false,
     ) => {
-      setLoading(true);
+      const seq = ++gridSeqRef.current;
+      if (!quiet) setLoading(true);
       setErrorMsg(null);
       try {
         const res = await listAdminBulkProductPrices({
@@ -280,17 +285,18 @@ export function AdminBulkPricesScreen({
           page: targetPage,
           per_page: targetPerPage,
         });
+        if (seq !== gridSeqRef.current) return;
         // La categoría filtrada se renombró o eliminó: el filtro ya no vale.
         if (filters.category && !res.categories.includes(filters.category)) {
           const next = { ...filters, category: '' };
           setFilterCategory('');
           setAppliedFilters(next);
-          await loadGrid(next, 1, targetPerPage);
+          await loadGrid(next, 1, targetPerPage, quiet);
           return;
         }
         // La página en la que estaba ya no existe: va a la última.
         if (res.products.data.length === 0 && targetPage > 1 && res.products.last_page < targetPage) {
-          await loadGrid(filters, Math.max(1, res.products.last_page), targetPerPage);
+          await loadGrid(filters, Math.max(1, res.products.last_page), targetPerPage, quiet);
           return;
         }
         setProducts(res.products.data);
@@ -305,13 +311,14 @@ export function AdminBulkPricesScreen({
         setStatusCounts(res.status_counts);
         setBrokenThumbs({});
       } catch (err) {
+        if (seq !== gridSeqRef.current) return;
         setErrorMsg(
           err instanceof ApiError
             ? err.message
             : 'No se pudo cargar la planilla masiva de precios.',
         );
       } finally {
-        setLoading(false);
+        if (seq === gridSeqRef.current) setLoading(false);
       }
     },
     [],
@@ -321,19 +328,23 @@ export function AdminBulkPricesScreen({
     void loadGrid(startRef.current.appliedFilters, startRef.current.page, startRef.current.perPage);
   }, [loadGrid]);
 
-  function handleFilterSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  function applyFilters(category = filterCategory) {
     const next = {
       name: filterName.trim(),
       sku: filterSku,
       factory_code: filterFactory.trim(),
-      category: filterCategory,
+      category,
       price_status: filterStatus,
     };
     setAppliedFilters(next);
     setPage(1);
-    void loadGrid(next, 1, perPage);
+    void loadGrid(next, 1, perPage, true);
   }
+  useLiveSearch(
+    JSON.stringify([filterName.trim(), filterSku, filterFactory.trim()]),
+    JSON.stringify([appliedFilters.name, appliedFilters.sku, appliedFilters.factory_code]),
+    applyFilters,
+  );
 
   function handleClearFilters() {
     setFilterName('');
@@ -867,7 +878,10 @@ export function AdminBulkPricesScreen({
         </div>
 
         <form
-          onSubmit={handleFilterSubmit}
+          onSubmit={(e) => {
+            e.preventDefault();
+            applyFilters();
+          }}
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
@@ -926,7 +940,10 @@ export function AdminBulkPricesScreen({
               id="bulk-filter-category"
               className="mj-select"
               value={filterCategory}
-              onChange={(e) => setFilterCategory(e.target.value)}
+              onChange={(e) => {
+                setFilterCategory(e.target.value);
+                applyFilters(e.target.value);
+              }}
             >
               <option value="">Todas</option>
               {categories.map((cat) => (
@@ -960,10 +977,6 @@ export function AdminBulkPricesScreen({
           </div>
 
           <div style={{ display: 'flex', gap: 6 }}>
-            <button type="submit" className="mj-btn mj-btn-primary" disabled={loading}>
-              <SearchIcon />
-              <span>Filtrar</span>
-            </button>
             {(appliedFilters.name ||
               appliedFilters.sku ||
               appliedFilters.factory_code ||

@@ -21,7 +21,6 @@ import {
   InventoryIcon,
   LinkBranchIcon,
   RefreshIcon,
-  SearchIcon,
   ChevronLeftIcon,
 } from '../components/Icons';
 import { InventoryStockBadge } from '../components/ProductBadges';
@@ -40,6 +39,7 @@ import type {
   StockModeChangeRecord,
 } from '../types/api';
 import { formatCentsToBolivianos, formatUnits } from '../utils/money';
+import { useLiveSearch } from '../hooks/useLiveSearch';
 import { formatServerDateTime } from '../utils/datetime';
 import { resolveIdempotentSlot, type PendingIdempotentSlot } from '../utils/idempotency';
 import { setNavigationGuard } from '../utils/navigationGuard';
@@ -403,6 +403,9 @@ export function InventoryScreen({
     }
   }, [user.role]);
 
+  // Solo vale la última consulta: una respuesta lenta no pisa a la más nueva.
+  const inventorySeqRef = useRef(0);
+  /** `quiet`: deja la lista a la vista mientras llega la nueva (al escribir en el buscador). */
   const fetchInventoryPage = useCallback(
     async (
       branchId: number,
@@ -410,8 +413,10 @@ export function InventoryScreen({
       filter: InventoryModeFilter,
       targetPage: number,
       targetPerPage: number,
+      quiet = false,
     ) => {
-      setLoadingInventory(true);
+      const seq = ++inventorySeqRef.current;
+      if (!quiet) setLoadingInventory(true);
       setPageError(null);
       try {
         const res = await listBranchInventory({
@@ -421,11 +426,13 @@ export function InventoryScreen({
           page: targetPage,
           perPage: targetPerPage,
         });
+        if (seq !== inventorySeqRef.current) return;
         setItems(res.data);
         setPage(res.current_page);
         setTotal(res.total);
         setLastPage(Math.max(1, res.last_page));
       } catch (err) {
+        if (seq !== inventorySeqRef.current) return;
         setItems([]);
         if (err instanceof ApiError) {
           setPageError(err.message);
@@ -433,7 +440,7 @@ export function InventoryScreen({
           setPageError('No fue posible consultar el inventario de la sucursal.');
         }
       } finally {
-        setLoadingInventory(false);
+        if (seq === inventorySeqRef.current) setLoadingInventory(false);
       }
     },
     [],
@@ -640,12 +647,18 @@ export function InventoryScreen({
     ]);
   }
 
+  function applySearch() {
+    if (selectedBranchId === null) return;
+    const q = searchInput.trim();
+    setAppliedQuery(q);
+    setPage(1);
+    void fetchInventoryPage(selectedBranchId, q, modeFilter, 1, perPage, true);
+  }
+  useLiveSearch(searchInput.trim(), appliedQuery, applySearch, selectedBranchId !== null);
+
   function handleSearchSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (selectedBranchId === null) return;
-    setAppliedQuery(searchInput);
-    setPage(1);
-    void fetchInventoryPage(selectedBranchId, searchInput, modeFilter, 1, perPage);
+    applySearch();
   }
 
   function handleClearSearch() {
@@ -2117,10 +2130,6 @@ export function InventoryScreen({
                 />
               </div>
 
-              <button type="submit" className="mj-btn mj-btn-primary" disabled={loadingInventory}>
-                <SearchIcon />
-                <span>Buscar</span>
-              </button>
 
               {appliedQuery !== '' && (
                 <button

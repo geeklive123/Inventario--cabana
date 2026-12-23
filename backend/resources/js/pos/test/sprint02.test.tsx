@@ -173,7 +173,7 @@ describe('Sprint 02 — Catálogo de productos por sucursal y visibilidad para c
     // Escanear un código en el buscador abre su ficha directamente, sin perder ceros ni símbolos
     const exactInput = screen.getByLabelText('Buscar productos en la sucursal');
     fireEvent.change(exactInput, { target: { value: ' 001A+B ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }));
+    fireEvent.submit(exactInput.closest('form') as HTMLFormElement);
 
     await waitFor(() => {
       expect(screen.getByText('Juguete Código Exacto')).toBeInTheDocument();

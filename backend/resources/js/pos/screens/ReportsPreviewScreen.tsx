@@ -26,7 +26,6 @@ import {
   InventoryIcon,
   PackageIcon,
   RefreshIcon,
-  SearchIcon,
 } from '../components/Icons';
 import type {
   AdminUser,
@@ -49,6 +48,7 @@ import type {
   StockMode,
 } from '../types/api';
 import { formatCentsToBolivianos, formatUnits } from '../utils/money';
+import { useLiveSearch } from '../hooks/useLiveSearch';
 import { bsCentsToUsdCents, formatBsAsUsd } from '../utils/reportCurrency';
 import { StagnantProducts } from '../components/StagnantProducts';
 import { formatServerDate, formatServerDateTime } from '../utils/datetime';
@@ -316,6 +316,8 @@ export function ReportsPreviewScreen({
   const workstationRef = useRef(workstation);
   workstationRef.current = workstation;
   const requestSeqRef = useRef(0);
+  // Al escribir en el buscador, la tabla queda a la vista mientras llega la nueva.
+  const quietRef = useRef(false);
 
   // Si cambia el rol a cajera, asegurar pestaña autorizada
   useEffect(() => {
@@ -445,7 +447,8 @@ export function ReportsPreviewScreen({
     };
 
     const seq = ++requestSeqRef.current;
-    setLoadingReport(true);
+    if (!quietRef.current) setLoadingReport(true);
+    quietRef.current = false;
     setReportError(null);
 
     try {
@@ -604,6 +607,12 @@ export function ReportsPreviewScreen({
     setCashierIdFilter('');
     setCashEventTypeFilter('');
   }
+
+  useLiveSearch(inventorySearchInput.trim(), appliedInventorySearch, () => {
+    quietRef.current = true;
+    setPage(1);
+    setAppliedInventorySearch(inventorySearchInput.trim());
+  });
 
   function handleApplyInventorySearch(e: React.FormEvent) {
     e.preventDefault();
@@ -1179,10 +1188,6 @@ export function ReportsPreviewScreen({
                         value={inventorySearchInput}
                         onChange={(e) => setInventorySearchInput(e.target.value)}
                       />
-                      <button type="submit" className="mj-btn mj-btn-secondary mj-btn-sm">
-                        <SearchIcon size={15} />
-                        <span>Buscar</span>
-                      </button>
                     </div>
                   </form>
                 </>
