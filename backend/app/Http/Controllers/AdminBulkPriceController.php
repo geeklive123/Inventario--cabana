@@ -218,13 +218,15 @@ class AdminBulkPriceController extends Controller
                 if ($fixed['wholesale'] !== null) $wholesaleUsd = null;
 
                 $bs = $this->pricing->calculateProductBsPrices($costUsd, $retailUsd, $wholesaleUsd, $rates, $minMarginCents, $fixed);
-                if (
-                    $bs['retail_cents'] !== null
-                    && $bs['wholesale_cents'] !== null
-                    && $bs['wholesale_cents'] > $bs['retail_cents']
-                ) {
-                    $rowErrors["items.{$idx}.wholesale_usd_cents"] = [
-                        'El Precio mayorista calculado en Bs no puede superar al Precio público en Bs.',
+                $invalid = $this->pricing->detectInvalidOrLossPriceCombination(
+                    $bs['cost_cents'],
+                    $bs['wholesale_cents'],
+                    $bs['retail_cents'],
+                    $fixed,
+                );
+                if ($invalid !== null) {
+                    $rowErrors["items.{$idx}.{$invalid['field']}"] = [
+                        $invalid['message'],
                     ];
                     continue;
                 }
@@ -311,13 +313,15 @@ class AdminBulkPriceController extends Controller
                     $item['fixed'],
                 );
 
-                if (
-                    $bs['retail_cents'] !== null
-                    && $bs['wholesale_cents'] !== null
-                    && $bs['wholesale_cents'] > $bs['retail_cents']
-                ) {
+                $invalidLocked = $this->pricing->detectInvalidOrLossPriceCombination(
+                    $bs['cost_cents'],
+                    $bs['wholesale_cents'],
+                    $bs['retail_cents'],
+                    $item['fixed'],
+                );
+                if ($invalidLocked !== null) {
                     throw ValidationException::withMessages([
-                        'items' => ["SKU «{$existing->sku}»: el Precio mayorista en Bs supera al Precio público en Bs con el tipo de cambio actual."],
+                        'items' => ["SKU «{$existing->sku}»: {$invalidLocked['message']}"],
                     ]);
                 }
 

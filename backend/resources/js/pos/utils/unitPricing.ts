@@ -145,6 +145,28 @@ export function resolvePrices(
       Math.ceil((wholesale.bsCents + 100) / 100) * 100,
     );
   }
+  const allKeptUnchanged =
+    cost.source === 'kept' && wholesale.source === 'kept' && retail.source === 'kept';
+
+  if (!allKeptUnchanged && !cost.error) {
+    if (
+      !wholesale.error &&
+      cost.bsCents !== null &&
+      wholesale.bsCents !== null &&
+      wholesale.bsCents <= cost.bsCents
+    ) {
+      wholesale.error = 'El precio mayorista debe ser mayor al costo de compra.';
+    }
+    if (
+      !retail.error &&
+      cost.bsCents !== null &&
+      retail.bsCents !== null &&
+      retail.bsCents <= cost.bsCents
+    ) {
+      retail.error = 'El precio de unidad debe ser mayor al costo de compra.';
+    }
+  }
+
   if (
     !wholesale.error &&
     !retail.error &&

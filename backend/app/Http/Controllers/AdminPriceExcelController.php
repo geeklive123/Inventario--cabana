@@ -232,13 +232,15 @@ class AdminPriceExcelController extends Controller
                 $nextRetailBs = $this->pricing->applyAutomaticRetailFloor($nextRetailBs, $nextWholesaleBs);
             }
 
-            if (
-                $errors === []
-                && $nextRetailBs !== null
-                && $nextWholesaleBs !== null
-                && $nextWholesaleBs > $nextRetailBs
-            ) {
-                $errors[] = 'El Precio mayorista calculado en Bs supera al Precio público en Bs.';
+            if ($errors === []) {
+                $invalid = $this->pricing->detectInvalidOrLossPriceCombination(
+                    $nextCostBs,
+                    $nextWholesaleBs,
+                    $nextRetailBs,
+                );
+                if ($invalid !== null) {
+                    $errors[] = $invalid['message'];
+                }
             }
 
             $changed = $existing !== null && (
@@ -463,9 +465,14 @@ class AdminPriceExcelController extends Controller
                     $nextRetailBs = $this->pricing->applyAutomaticRetailFloor($nextRetailBs, $nextWholesaleBs);
                 }
 
-                if ($nextRetailBs !== null && $nextWholesaleBs !== null && $nextWholesaleBs > $nextRetailBs) {
+                $invalidConfirm = $this->pricing->detectInvalidOrLossPriceCombination(
+                    $nextCostBs,
+                    $nextWholesaleBs,
+                    $nextRetailBs,
+                );
+                if ($invalidConfirm !== null) {
                     throw ValidationException::withMessages([
-                        'items' => "SKU «{$existing->sku}»: el Precio mayorista en Bs supera al Precio público en Bs.",
+                        'items' => "SKU «{$existing->sku}»: {$invalidConfirm['message']}",
                     ]);
                 }
 

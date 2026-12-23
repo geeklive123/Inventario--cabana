@@ -152,6 +152,53 @@ class UsdPricingService
     }
 
     /**
+     * Valida que ninguna combinación (automática USD, fija manual en Bs o mixta Bs/USD) quede en pérdida
+     * (mayorista <= costo o público <= costo) ni invertida (mayorista > público).
+     *
+     * @param  array{cost?:?int,retail?:?int,wholesale?:?int}  $fixedBsCents
+     * @return array{field:string,message:string}|null
+     */
+    public function detectInvalidOrLossPriceCombination(
+        ?int $costCents,
+        ?int $wholesaleCents,
+        ?int $retailCents,
+        array $fixedBsCents = [],
+        string $defaultWholesaleField = 'wholesale_usd_cents',
+        string $defaultRetailField = 'retail_usd_cents',
+    ): ?array {
+        if ($costCents !== null && $wholesaleCents !== null && $wholesaleCents <= $costCents) {
+            $field = ($fixedBsCents['wholesale'] ?? null) !== null
+                ? 'wholesale_fixed_cents'
+                : (($fixedBsCents['cost'] ?? null) !== null ? 'cost_fixed_cents' : $defaultWholesaleField);
+
+            return [
+                'field' => $field,
+                'message' => 'El Precio mayorista en Bs debe ser estrictamente superior al Costo de compra en Bs para evitar pérdidas.',
+            ];
+        }
+
+        if ($costCents !== null && $retailCents !== null && $retailCents <= $costCents) {
+            $field = ($fixedBsCents['retail'] ?? null) !== null
+                ? 'retail_fixed_cents'
+                : (($fixedBsCents['cost'] ?? null) !== null ? 'cost_fixed_cents' : $defaultRetailField);
+
+            return [
+                'field' => $field,
+                'message' => 'El Precio público en Bs debe ser estrictamente superior al Costo de compra en Bs para evitar pérdidas.',
+            ];
+        }
+
+        if ($retailCents !== null && $wholesaleCents !== null && $wholesaleCents > $retailCents) {
+            return [
+                'field' => $defaultWholesaleField,
+                'message' => 'El Precio mayorista calculado en Bs no puede ser mayor que el Precio público en Bs.',
+            ];
+        }
+
+        return null;
+    }
+
+    /**
      * Precios fijados a mano en Bs (`cost_fixed_cents`, `retail_fixed_cents`, `wholesale_fixed_cents`).
      * Un precio fijado se guarda sin base en USD: por eso los cambios de tipo de cambio no lo recalculan.
      *

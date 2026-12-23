@@ -252,7 +252,28 @@ class ProductController extends Controller {
             $minMargin=$minWholesaleMarginCents ?? $this->exchangeRates->getMinWholesaleMarginCents();
             $calculated=$this->pricing->calculateProductBsPrices($costUsd,$retailUsd,$wholesaleUsd,$rates,$minMargin,$fixed);
 
-            if ($calculated['retail_cents'] !== null && $calculated['wholesale_cents'] !== null && $calculated['wholesale_cents'] > $calculated['retail_cents']) {
+            $existingPrices=self::priceSnapshot($existing);
+            $pricesChanged=$existing === null
+                || $existingPrices['cost_usd_cents'] !== $costUsd
+                || $existingPrices['retail_usd_cents'] !== $retailUsd
+                || $existingPrices['wholesale_usd_cents'] !== $wholesaleUsd
+                || $existingPrices['cost_cents'] !== $calculated['cost_cents']
+                || $existingPrices['retail_cents'] !== $calculated['retail_cents']
+                || $existingPrices['wholesale_cents'] !== $calculated['wholesale_cents'];
+
+            if ($pricesChanged) {
+                $invalid=$this->pricing->detectInvalidOrLossPriceCombination(
+                    $calculated['cost_cents'],
+                    $calculated['wholesale_cents'],
+                    $calculated['retail_cents'],
+                    $fixed,
+                );
+                if ($invalid !== null) {
+                    throw ValidationException::withMessages([
+                        $invalid['field'] => $invalid['message'],
+                    ]);
+                }
+            } elseif ($calculated['retail_cents'] !== null && $calculated['wholesale_cents'] !== null && $calculated['wholesale_cents'] > $calculated['retail_cents']) {
                 throw ValidationException::withMessages([
                     'wholesale_usd_cents'=>'El Precio mayorista calculado en Bs no puede ser mayor que el Precio público en Bs.',
                 ]);

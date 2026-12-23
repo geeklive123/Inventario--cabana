@@ -603,7 +603,11 @@ class ExchangeRateService
 
                 if ($rowTouched) {
                     $totalDistinctAffected++;
-                    if ($nextRetailBs !== null && $nextWholesaleBs !== null && $nextWholesaleBs > $nextRetailBs) {
+                    if (
+                        ($nextRetailBs !== null && $nextWholesaleBs !== null && $nextWholesaleBs > $nextRetailBs)
+                        || ($nextCostBs !== null && $nextWholesaleBs !== null && $nextWholesaleBs <= $nextCostBs)
+                        || ($nextCostBs !== null && $nextRetailBs !== null && $nextRetailBs <= $nextCostBs)
+                    ) {
                         $wholesaleAboveRetailCount++;
                     }
                 }
@@ -729,6 +733,7 @@ class ExchangeRateService
                 ->lockForUpdate()
                 ->get([
                     'id',
+                    'sku',
                     'cost_usd_cents',
                     'retail_usd_cents',
                     'wholesale_usd_cents',
@@ -807,6 +812,17 @@ class ExchangeRateService
                 }
 
                 if ($updates !== []) {
+                    $invalidCombined = $this->pricing->detectInvalidOrLossPriceCombination(
+                        $newValues['cost_cents'],
+                        $newValues['wholesale_cents'],
+                        $newValues['retail_cents'],
+                    );
+                    if ($invalidCombined !== null) {
+                        throw ValidationException::withMessages([
+                            'rates' => "No se aplicó el cambio porque el producto SKU «{$p->sku}» combina precios fijos en Bs y automáticos en USD y quedaría inválido o en pérdida ({$invalidCombined['message']}). Ajusta o libera su precio fijo primero.",
+                        ]);
+                    }
+
                     $distinctUpdatedProducts++;
                     $updates['pricing_version'] = ((int) ($p->pricing_version ?? 1)) + 1;
                     $updates['prices_updated_at'] = $now;

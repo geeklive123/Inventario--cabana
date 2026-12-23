@@ -12,15 +12,19 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration {
     public function up(): void
     {
-        Schema::table('sales', function (Blueprint $t) {
-            $t->unsignedBigInteger('card_amount_cents')->nullable()->after('qr_amount_cents');
-        });
+        if (!Schema::hasColumn('sales', 'card_amount_cents')) {
+            Schema::table('sales', function (Blueprint $t) {
+                $t->unsignedBigInteger('card_amount_cents')->nullable()->after('qr_amount_cents');
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('sales', function (Blueprint $t) {
-            $t->dropColumn('card_amount_cents');
-        });
+        if (Schema::hasColumn('sales', 'card_amount_cents')) {
+            Schema::table('sales', function (Blueprint $t) {
+                $t->dropColumn('card_amount_cents');
+            });
+        }
     }
 };

@@ -95,5 +95,35 @@ describe('Motor de vista previa USD -> Bs (BigInt exacto)', () => {
     expect(withFixed.retail.source).toBe('fixed');
     expect(withFixed.retail.bsCents).toBe(250);
     expect(withFixed.wholesale.bsCents).toBe(200);
+
+    // Combinación inválida en pérdida: Mayorista fijo en Bs <= Costo automático USD se bloquea sin modificar el fijo
+    const fixedBelowCost = resolvePrices(
+      {
+        ...withUnitText('1.00'), // Costo Bs 12.20
+        costFixed: '',
+        wholesaleFixed: '12.20',
+        retailFixed: '',
+      },
+      FALLBACK_RATES,
+      0,
+    );
+    expect(fixedBelowCost.wholesale.source).toBe('fixed');
+    expect(fixedBelowCost.wholesale.bsCents).toBe(1220);
+    expect(fixedBelowCost.wholesale.error).toMatch(/mayor al costo de compra/i);
+
+    // Combinación inválida en pérdida: Unidad fija en Bs <= Costo fijo/USD se bloquea
+    const retailBelowCost = resolvePrices(
+      {
+        costUsd: '2.00', // Costo Bs 24.40
+        wholesaleUsd: '',
+        retailUsd: '',
+        costFixed: '',
+        wholesaleFixed: '26.00',
+        retailFixed: '24.00',
+      },
+      FALLBACK_RATES,
+      0,
+    );
+    expect(retailBelowCost.retail.error).toMatch(/mayor al costo de compra/i);
   });
 });

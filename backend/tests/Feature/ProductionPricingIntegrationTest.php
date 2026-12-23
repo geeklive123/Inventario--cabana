@@ -297,4 +297,107 @@ class ProductionPricingIntegrationTest extends TestCase
             ->assertJsonPath('total_cents', 2100)
             ->assertJsonPath('card_amount_cents', 2100);
     }
+
+    public function test_combined_manual_bs_and_auto_usd_blocks_losses_without_silently_modifying_fixed_prices_and_preserves_admin_margin(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Auditoría']);
+        (new ExchangeRateService())->ensureInitialized();
+        $this->actingAs($admin);
+
+        // A) Costo fijo en Bs (Bs 15.00) + Mayorista y Público automáticos (USD 1.00):
+        // Mayorista sube a Bs 16 (> 15.00) y Público a Bs 17 (>= 16 + 1), conservando Costo fijo intacto en 1500.
+        $mixedCostFixedId = $this->postJson('/api/admin/products', [
+            'sku' => 'MIX-COST-FIJO',
+            'name' => 'Costo fijo Bs + Venta USD',
+            'pricing_mode' => 'usd',
+            'cost_fixed_cents' => 1500,
+            'wholesale_usd_cents' => 100,
+            'retail_usd_cents' => 100,
+            'sell_unit' => true,
+            'sell_dozen' => false,
+            'sell_box' => false,
+            'active' => true,
+        ])->assertCreated()
+            ->assertJsonPath('cost_usd_cents', null)
+            ->assertJsonPath('cost_cents', 1500)
+            ->assertJsonPath('wholesale_cents', 1600)
+            ->assertJsonPath('retail_cents', 1700)
+            ->json('id');
+
+        // B) Mayorista fijo en Bs igual o menor al Costo USD (pérdida: Bs 12.20 <= Bs 12.20) -> 422 sin guardar
+        $this->postJson('/api/admin/products', [
+            'sku' => 'MIX-PERDIDA-MAY',
+            'name' => 'Mayorista fijo en pérdida',
+            'pricing_mode' => 'usd',
+            'cost_usd_cents' => 100, // Bs 12.20
+            'wholesale_fixed_cents' => 1220,
+            'retail_usd_cents' => 200,
+            'sell_unit' => true,
+            'sell_dozen' => false,
+            'sell_box' => false,
+            'active' => true,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['wholesale_fixed_cents']);
+
+        // C) Público fijo en Bs menor al Mayorista automático (USD 1.00 -> Mayorista Bs 13 > Público fijo Bs 12.50) -> 422
+        $this->postJson('/api/admin/products', [
+            'sku' => 'MIX-INV-PUB',
+            'name' => 'Público fijo menor a mayorista',
+            'pricing_mode' => 'usd',
+            'cost_usd_cents' => 100,
+            'wholesale_usd_cents' => 100,
+            'retail_fixed_cents' => 1250,
+            'sell_unit' => true,
+            'sell_dozen' => false,
+            'sell_box' => false,
+            'active' => true,
+        ])->assertStatus(422);
+
+        // D) Producto válido mixto: Costo USD 1.00 (Bs 12.20), Mayorista fijo Bs 14.00, Público USD 2.00 (Bs 28.00).
+        // Si luego sube TC Compra a 15.00 (Costo pasaría a Bs 15.00 > Mayorista fijo Bs 14.00), bloquea el cambio (422)
+        // en vez de modificar silenciosamente el precio fijo o dejar el producto vendiéndose a pérdida.
+        $validMixedId = $this->postJson('/api/admin/products', [
+            'sku' => 'MIX-FIJO-14',
+            'name' => 'Mayorista fijo Bs 14',
+            'pricing_mode' => 'usd',
+            'cost_usd_cents' => 100,
+            'wholesale_fixed_cents' => 1400,
+            'retail_usd_cents' => 200,
+            'sell_unit' => true,
+            'sell_dozen' => false,
+            'sell_box' => false,
+            'active' => true,
+        ])->assertCreated()->json('id');
+
+        $this->putJson('/api/admin/exchange-rates', [
+            'purchase_rate' => '15.00',
+            'retail_rate' => '13.60',
+            'wholesale_rate' => '12.40',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['rates']);
+
+        // Confirmar que ni el tipo de cambio ni el precio fijo fueron alterados
+        $this->assertDatabaseHas('products', [
+            'id' => $validMixedId,
+            'wholesale_usd_cents' => null,
+            'wholesale_cents' => 1400,
+            'cost_cents' => 1220,
+        ]);
+        $this->assertDatabaseHas('products', [
+            'id' => $mixedCostFixedId,
+            'cost_cents' => 1500,
+        ]);
+
+        // E) Margen mayorista explícitamente configurado por un administrador (incluso exactamente Bs 1.00 con updated_by_user_id != null)
+        // jamás es sobreescrito por la regla de semilla heredada.
+        DB::table('pricing_settings')
+            ->where('setting_key', ExchangeRateService::MIN_MARGIN_KEY)
+            ->update(['value_cents' => 100, 'updated_by_user_id' => $admin->id]);
+
+        $this->assertSame(100, (new ExchangeRateService())->getMinWholesaleMarginCents());
+        $this->getJson('/api/admin/exchange-rates')
+            ->assertOk()
+            ->assertJsonPath('min_wholesale_margin.margin_cents', 100)
+            ->assertJsonPath('min_wholesale_margin.margin_decimal', '1.00');
+    }
 }
