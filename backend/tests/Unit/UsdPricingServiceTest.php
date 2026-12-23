@@ -130,4 +130,47 @@ class UsdPricingServiceTest extends TestCase
         $exactFloor = $service->calculateWholesaleBsCents(250, 120000, 3000, 100);
         $this->assertSame(3100, $exactFloor);
     }
+
+    public function test_production_five_mandatory_cases_strict_above_cost_and_public_at_least_one_bs_above_wholesale(): void
+    {
+        $service = new UsdPricingService();
+        $rates = ['purchase' => 122000, 'retail' => 136000, 'wholesale' => 124000];
+
+        $cases = [
+            // USD => [cost_cents, wholesale_cents, retail_cents]
+            10 => [122, 200, 300],     // USD 0.10: Bs 1.22 / 2 / 3
+            50 => [610, 700, 800],     // USD 0.50: Bs 6.10 / 7 / 8
+            75 => [915, 1000, 1100],   // USD 0.75: Bs 9.15 / 10 / 11
+            100 => [1220, 1300, 1400], // USD 1.00: Bs 12.20 / 13 / 14
+            407 => [4965, 5100, 5600], // USD 4.07: Bs 49.65 / 51 / 56
+        ];
+
+        foreach ($cases as $usdCents => [$expectedCost, $expectedWholesale, $expectedRetail]) {
+            $actual = $service->calculateProductBsPrices($usdCents, $usdCents, $usdCents, $rates, 0);
+            $this->assertSame($expectedCost, $actual['cost_cents'], "Costo falló para USD {$usdCents}");
+            $this->assertSame($expectedWholesale, $actual['wholesale_cents'], "Mayorista falló para USD {$usdCents}");
+            $this->assertSame($expectedRetail, $actual['retail_cents'], "Público falló para USD {$usdCents}");
+            $this->assertGreaterThan($actual['cost_cents'], $actual['wholesale_cents']);
+            $this->assertGreaterThanOrEqual($actual['wholesale_cents'] + 100, $actual['retail_cents']);
+        }
+
+        // Si el costo es un entero exacto igual al mayorista por TC (ej. USD 1.00 con compra 13.00 y mayorista 12.40),
+        // mayorista sube a Bs 14 (> 13.00) y público automático sube a Bs 15 (>= mayorista + Bs 1).
+        $equalCostCase = $service->calculateProductBsPrices(
+            100,
+            100,
+            100,
+            ['purchase' => 130000, 'wholesale' => 124000, 'retail' => 136000],
+            0,
+        );
+        $this->assertSame(1300, $equalCostCase['cost_cents']);
+        $this->assertSame(1400, $equalCostCase['wholesale_cents']);
+        $this->assertSame(1500, $equalCostCase['retail_cents']);
+
+        // Los precios manuales fijos en Bs se preservan sin alterarse por el piso automático de +Bs 1.
+        $fixedRetail = $service->calculateProductBsPrices(10, null, 10, $rates, 0, ['retail' => 250]);
+        $this->assertSame(122, $fixedRetail['cost_cents']);
+        $this->assertSame(200, $fixedRetail['wholesale_cents']);
+        $this->assertSame(250, $fixedRetail['retail_cents']);
+    }
 }

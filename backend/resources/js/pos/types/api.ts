@@ -1052,6 +1052,7 @@ export interface PriceExcelPreviewResponse {
   };
   can_confirm: boolean;
   rates: ExchangeRatesMap;
+  min_wholesale_margin?: MinWholesaleMarginInfo;
   rows: PriceExcelPreviewRow[];
 }
 

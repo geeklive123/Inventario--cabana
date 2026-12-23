@@ -41,7 +41,7 @@ class UsdPricingService
         }
         $microBs = $usdCents * $rateScaled;
         $wholeBolivianos = intdiv($microBs + (self::MICRO_BS_PER_BOLIVIANO - 1), self::MICRO_BS_PER_BOLIVIANO);
-        return $wholeBolivianos * 100;
+        return max(100, $wholeBolivianos * 100);
     }
 
     public function calculateForRateType(string $rateType, int $usdCents, int $rateScaled): int
@@ -54,9 +54,9 @@ class UsdPricingService
     }
 
     /**
-     * Calcula Precio mayorista Bs redondeando hacia arriba al boliviano entero y garantizando
-     * ganancia mínima configurable sobre Costo de compra Bs (por defecto Bs 1.00 = 100 centavos
-     * cuando está habilitado desde configuración de BD).
+     * Calcula Precio mayorista Bs redondeando hacia arriba al boliviano entero, garantizando siempre
+     * que sea estrictamente superior al costo de compra en Bs y respetando cualquier margen mínimo
+     * adicional (> 0) configurado explícitamente por administración.
      */
     public function calculateWholesaleBsCents(
         int $wholesaleUsdCents,
@@ -65,15 +65,38 @@ class UsdPricingService
         int $minWholesaleMarginCents = 0,
     ): int {
         $fxWholesaleCents = $this->calculateSaleBsCents($wholesaleUsdCents, $wholesaleRateScaled);
-        if ($wholesaleUsdCents === 0 || $costBsCents === null || $minWholesaleMarginCents < 0) {
+
+        if ($wholesaleUsdCents === 0 || $costBsCents === null) {
             return $fxWholesaleCents;
         }
-        $minRequiredCents = $costBsCents + $minWholesaleMarginCents;
-        $floorWholesaleCents = $minRequiredCents <= 0
-            ? 0
-            : intdiv($minRequiredCents + 99, 100) * 100;
 
-        return max($fxWholesaleCents, $floorWholesaleCents);
+        $strictCostFloorCents = (intdiv($costBsCents, 100) + 1) * 100;
+        $marginFloorCents = $minWholesaleMarginCents > 0
+            ? intdiv($costBsCents + $minWholesaleMarginCents + 99, 100) * 100
+            : 0;
+
+        return max($fxWholesaleCents, $strictCostFloorCents, $marginFloorCents);
+    }
+
+    /**
+     * En el cálculo automático (no fijado a mano), el Precio público siempre queda redondeado al
+     * boliviano entero y al menos Bs 1 (100 centavos) por encima del Precio mayorista.
+     */
+    public function applyAutomaticRetailFloor(?int $retailBsCents, ?int $wholesaleBsCents): ?int
+    {
+        if (
+            $retailBsCents === null
+            || $retailBsCents <= 0
+            || $wholesaleBsCents === null
+            || $wholesaleBsCents <= 0
+        ) {
+            return $retailBsCents;
+        }
+
+        return max(
+            $retailBsCents,
+            intdiv($wholesaleBsCents + 199, 100) * 100,
+        );
     }
 
     /**
@@ -96,19 +119,35 @@ class UsdPricingService
             ? null
             : $this->calculateCostBsCents($costUsdCents, (int) $ratesScaled['purchase']));
 
+        $wholesaleCents = $fixedBsCents['wholesale'] ?? ($wholesaleUsdCents === null
+            ? null
+            : $this->calculateWholesaleBsCents(
+                $wholesaleUsdCents,
+                (int) $ratesScaled['wholesale'],
+                $costCents,
+                $minWholesaleMarginCents,
+            ));
+
+        $retailCents = $fixedBsCents['retail'] ?? ($retailUsdCents === null
+            ? null
+            : $this->calculateSaleBsCents(
+                $retailUsdCents,
+                (int) $ratesScaled['retail'],
+            ));
+
+        if (
+            ($fixedBsCents['retail'] ?? null) === null
+            && ($fixedBsCents['wholesale'] ?? null) === null
+            && $retailUsdCents !== null
+            && $wholesaleUsdCents !== null
+        ) {
+            $retailCents = $this->applyAutomaticRetailFloor($retailCents, $wholesaleCents);
+        }
+
         return [
             'cost_cents' => $costCents,
-            'retail_cents' => $fixedBsCents['retail'] ?? ($retailUsdCents === null
-                ? null
-                : $this->calculateSaleBsCents($retailUsdCents, (int) $ratesScaled['retail'])),
-            'wholesale_cents' => $fixedBsCents['wholesale'] ?? ($wholesaleUsdCents === null
-                ? null
-                : $this->calculateWholesaleBsCents(
-                    $wholesaleUsdCents,
-                    (int) $ratesScaled['wholesale'],
-                    $costCents,
-                    $minWholesaleMarginCents,
-                )),
+            'retail_cents' => $retailCents,
+            'wholesale_cents' => $wholesaleCents,
         ];
     }
 

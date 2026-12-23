@@ -29,8 +29,8 @@ interface AdminExchangeRatesScreenProps {
 const FX_GUARD_KEY = 'admin-exchange-rates';
 
 const DEFAULT_MIN_MARGIN: MinWholesaleMarginInfo = {
-  margin_cents: 100,
-  margin_decimal: '1.00',
+  margin_cents: 0,
+  margin_decimal: '0.00',
   updated_at: null,
   updated_by_user_id: null,
   updated_by_user_name: null,
@@ -437,7 +437,9 @@ export function AdminExchangeRatesScreen({ onNavigate }: AdminExchangeRatesScree
                     Vigente <strong>Bs {minMargin.margin_decimal}</strong> · {minMargin.floored_products_count}{' '}
                     {minMargin.floored_products_count === 1 ? 'producto ajustado' : 'productos ajustados'}
                   </p>
-                  <p className="mj-fx-hint">El mayorista nunca queda por debajo del costo más este monto.</p>
+                  <p className="mj-fx-hint">
+                    El mayorista siempre es estrictamente superior al costo; si indicas un monto mayor a 0, exige al menos ese margen adicional.
+                  </p>
                   {minMargin.updated_by_user_name && (
                     <p className="mj-fx-hint">
                       Cambiado el {formatServerDateTime(minMargin.updated_at, '')} por {minMargin.updated_by_user_name}

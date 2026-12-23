@@ -213,13 +213,6 @@ class AdminPriceExcelController extends Controller
                 $currentCostBs,
                 $ratesScaled['purchase'],
             );
-            [$nextRetailUsd, $nextRetailBs] = $this->resolveFieldOutcome(
-                'retail',
-                $parsedRetail,
-                $currentRetailUsd,
-                $currentRetailBs,
-                $ratesScaled['retail'],
-            );
             [$nextWholesaleUsd, $nextWholesaleBs] = $this->resolveWholesaleFieldOutcome(
                 $parsedWholesale,
                 $currentWholesaleUsd,
@@ -228,6 +221,16 @@ class AdminPriceExcelController extends Controller
                 $nextCostBs,
                 $minMarginCents,
             );
+            [$nextRetailUsd, $nextRetailBs] = $this->resolveFieldOutcome(
+                'retail',
+                $parsedRetail,
+                $currentRetailUsd,
+                $currentRetailBs,
+                $ratesScaled['retail'],
+            );
+            if ($nextRetailUsd !== null && $nextWholesaleUsd !== null) {
+                $nextRetailBs = $this->pricing->applyAutomaticRetailFloor($nextRetailBs, $nextWholesaleBs);
+            }
 
             if (
                 $errors === []
@@ -441,13 +444,6 @@ class AdminPriceExcelController extends Controller
                     $oldValues['cost_cents'],
                     $lockedRates['purchase'],
                 );
-                [$nextRetailUsd, $nextRetailBs] = $this->resolveFieldOutcome(
-                    'retail',
-                    ['action' => $item['retail_action'], 'cents' => $item['retail_usd_cents']],
-                    $oldValues['retail_usd_cents'],
-                    $oldValues['retail_cents'],
-                    $lockedRates['retail'],
-                );
                 [$nextWholesaleUsd, $nextWholesaleBs] = $this->resolveWholesaleFieldOutcome(
                     ['action' => $item['wholesale_action'], 'cents' => $item['wholesale_usd_cents']],
                     $oldValues['wholesale_usd_cents'],
@@ -456,6 +452,16 @@ class AdminPriceExcelController extends Controller
                     $nextCostBs,
                     $lockedMarginCents,
                 );
+                [$nextRetailUsd, $nextRetailBs] = $this->resolveFieldOutcome(
+                    'retail',
+                    ['action' => $item['retail_action'], 'cents' => $item['retail_usd_cents']],
+                    $oldValues['retail_usd_cents'],
+                    $oldValues['retail_cents'],
+                    $lockedRates['retail'],
+                );
+                if ($nextRetailUsd !== null && $nextWholesaleUsd !== null) {
+                    $nextRetailBs = $this->pricing->applyAutomaticRetailFloor($nextRetailBs, $nextWholesaleBs);
+                }
 
                 if ($nextRetailBs !== null && $nextWholesaleBs !== null && $nextWholesaleBs > $nextRetailBs) {
                     throw ValidationException::withMessages([

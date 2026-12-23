@@ -163,14 +163,15 @@ class GlobalExchangeRateRecalculationTest extends TestCase
         ])->assertStatus(409);
     }
 
-    public function test_configurable_minimum_wholesale_margin_defaults_to_1_bs_and_recalculates_globally(): void
+    public function test_configurable_minimum_wholesale_margin_defaults_to_strict_above_cost_and_recalculates_when_configured(): void
     {
-        // Verificar valor inicial sembrado en BD = Bs 1.00 (100 centavos)
+        // Por defecto el margen adicional es Bs 0.00 (rige siempre la regla base: mayorista estrictamente superior al costo).
+        // Incluso si existe la semilla heredada de migración (value_cents = 100, updated_by_user_id = null), se interpreta como 0.00 sin tocar BD.
         $overview = $this->actingAs($this->admin)->getJson('/api/admin/exchange-rates')->assertOk();
-        $this->assertSame(100, $overview->json('min_wholesale_margin.margin_cents'));
-        $this->assertSame('1.00', $overview->json('min_wholesale_margin.margin_decimal'));
+        $this->assertSame(0, $overview->json('min_wholesale_margin.margin_cents'));
+        $this->assertSame('0.00', $overview->json('min_wholesale_margin.margin_decimal'));
 
-        // Producto pequeño: Costo USD 1.00 (Bs 12.20), Mayorista USD 1.00 (TC 12.40 = Bs 13, pero Costo + Bs 1 = 13.20 -> Bs 14)
+        // Producto pequeño: Costo USD 1.00 (Bs 12.20), Mayorista USD 1.00 (TC 12.40 = Bs 13 > 12.20), Público USD 2.00 (Bs 28)
         $smallRes = $this->actingAs($this->admin)->postJson('/api/admin/products', [
             'sku' => 'MARGEN-1BS',
             'factory_code' => 'M-01',
@@ -193,7 +194,7 @@ class GlobalExchangeRateRecalculationTest extends TestCase
         $smallId = (int) $smallRes->json('id');
         $this->assertSame(1220, $smallRes->json('cost_cents'));
         $this->assertSame(2800, $smallRes->json('retail_cents'));
-        $this->assertSame(1400, $smallRes->json('wholesale_cents'));
+        $this->assertSame(1300, $smallRes->json('wholesale_cents'));
 
         // Producto mayor donde TC Mayorista ya supera ampliamente el margen (USD 9.00 -> Costo 109.80, Mayorista Bs 112)
         $bigRes = $this->actingAs($this->admin)->postJson('/api/admin/products', [

@@ -101,24 +101,46 @@ class ExchangeRateService
     }
 
     /**
-     * Devuelve el margen mínimo mayorista configurado en base de datos en centavos de Bs (por defecto 100 = Bs 1.00).
+     * Devuelve el margen mínimo mayorista adicional configurado en BD en centavos de Bs (por defecto 0:
+     * rige siempre la regla base mayorista > costo; si un administrador fija > 0, se aplica además ese margen).
+     *
+     * Compatibilidad con producción sin modificar datos: si en pricing_settings permanece la semilla inicial
+     * automática de migración anterior (value_cents = 100, updated_by_user_id = null y sin historial manual),
+     * se interpreta como 0 para no alterar la base de datos de producción ni desfasar el cálculo.
      */
     public function getMinWholesaleMarginCents(bool $lockForUpdate = false): int
     {
         $this->ensureInitialized();
         if (!Schema::hasTable('pricing_settings')) {
-            return max(0, (int) config('pos.initial_min_wholesale_margin_cents', 100));
+            return max(0, (int) config('pos.initial_min_wholesale_margin_cents', 0));
         }
 
         $query = DB::table('pricing_settings')->where('setting_key', self::MIN_MARGIN_KEY);
         if ($lockForUpdate) {
             $query->lockForUpdate();
         }
-        $row = $query->first(['value_cents']);
+        $row = $query->first(['value_cents', 'updated_by_user_id']);
 
-        return $row !== null
-            ? max(0, (int) $row->value_cents)
-            : max(0, (int) config('pos.initial_min_wholesale_margin_cents', 100));
+        return $this->resolveEffectiveMarginCents($row);
+    }
+
+    private function resolveEffectiveMarginCents(?object $row): int
+    {
+        if ($row === null) {
+            return max(0, (int) config('pos.initial_min_wholesale_margin_cents', 0));
+        }
+
+        $stored = max(0, (int) $row->value_cents);
+        if (
+            $stored === 100
+            && ($row->updated_by_user_id ?? null) === null
+            && (!Schema::hasTable('exchange_rate_logs')
+                || !DB::table('exchange_rate_logs')->where('rate_type', 'min_wholesale_margin')->exists())
+        ) {
+            return 0;
+        }
+
+        return $stored;
     }
 
     public static function formatScaled(int $scaled): string
@@ -273,9 +295,7 @@ class ExchangeRateService
                 ->first()
             : null;
 
-        $marginCents = $marginRow !== null
-            ? max(0, (int) $marginRow->value_cents)
-            : max(0, (int) config('pos.initial_min_wholesale_margin_cents', 100));
+        $marginCents = $this->resolveEffectiveMarginCents($marginRow);
 
         $purchaseScaled = (int) ($rates['purchase']['rate_scaled'] ?? 122000);
         $wholesaleScaled = (int) ($rates['wholesale']['rate_scaled'] ?? 124000);
@@ -435,6 +455,25 @@ class ExchangeRateService
                             ? $this->pricing->calculateWholesaleBsCents($usdCents, $oldScaled, $oldCostBs, $currentMarginCents)
                             : (int) $p->wholesale_cents;
                         $newBs = $this->pricing->calculateWholesaleBsCents($usdCents, $newScaled, $nextCostBs, $nextMarginCents);
+                    } elseif ($type === 'retail') {
+                        $nextCostBs = $p->cost_usd_cents !== null
+                            ? $this->pricing->calculateCostBsCents((int) $p->cost_usd_cents, $nextRates['purchase'])
+                            : ($p->cost_cents === null ? null : (int) $p->cost_cents);
+                        $nextWholesaleBs = $p->wholesale_usd_cents !== null
+                            ? $this->pricing->calculateWholesaleBsCents((int) $p->wholesale_usd_cents, $nextRates['wholesale'], $nextCostBs, $nextMarginCents)
+                            : null;
+                        $oldBs = $p->retail_cents === null
+                            ? (int) ($p->wholesale_usd_cents !== null
+                                ? $this->pricing->applyAutomaticRetailFloor(
+                                    $this->calculateBsCentsForType('retail', $usdCents, $oldScaled),
+                                    $p->wholesale_cents === null ? null : (int) $p->wholesale_cents,
+                                )
+                                : $this->calculateBsCentsForType('retail', $usdCents, $oldScaled))
+                            : (int) $p->retail_cents;
+                        $rawNewRetail = $this->calculateBsCentsForType('retail', $usdCents, $newScaled);
+                        $newBs = $nextWholesaleBs !== null
+                            ? (int) $this->pricing->applyAutomaticRetailFloor($rawNewRetail, $nextWholesaleBs)
+                            : $rawNewRetail;
                     } else {
                         $oldBs = $p->{$bsCol} === null
                             ? $this->calculateBsCentsForType($type, $usdCents, $oldScaled)
@@ -505,14 +544,6 @@ class ExchangeRateService
                     $nextCostBs = $this->pricing->calculateCostBsCents((int) $row->cost_usd_cents, $nextRates['purchase']);
                 }
 
-                $nextRetailBs = $row->retail_cents === null ? null : (int) $row->retail_cents;
-                if ($row->retail_usd_cents !== null) {
-                    if ($retailChanged) {
-                        $rowTouched = true;
-                    }
-                    $nextRetailBs = $this->pricing->calculateSaleBsCents((int) $row->retail_usd_cents, $nextRates['retail']);
-                }
-
                 $nextWholesaleBs = $row->wholesale_cents === null ? null : (int) $row->wholesale_cents;
                 if ($row->wholesale_usd_cents !== null) {
                     $recalcWholesale = $this->pricing->calculateWholesaleBsCents(
@@ -552,6 +583,21 @@ class ExchangeRateService
                                 'new_bs_cents' => $recalcWholesale,
                             ];
                         }
+                    }
+                }
+
+                $nextRetailBs = $row->retail_cents === null ? null : (int) $row->retail_cents;
+                if ($row->retail_usd_cents !== null) {
+                    $rawRetailBs = $this->pricing->calculateSaleBsCents((int) $row->retail_usd_cents, $nextRates['retail']);
+                    $recalcRetailBs = $row->wholesale_usd_cents !== null
+                        ? (int) $this->pricing->applyAutomaticRetailFloor($rawRetailBs, $nextWholesaleBs)
+                        : $rawRetailBs;
+                    if ($retailChanged) {
+                        $rowTouched = true;
+                        $nextRetailBs = $recalcRetailBs;
+                    } elseif ($recalcRetailBs !== ($row->retail_cents === null ? null : (int) $row->retail_cents)) {
+                        $rowTouched = true;
+                        $nextRetailBs = $recalcRetailBs;
                     }
                 }
 
@@ -720,13 +766,6 @@ class ExchangeRateService
                     $newValues['cost_cents'] = $recalcCost;
                 }
 
-                if ($retailChanged && $p->retail_usd_cents !== null) {
-                    $affectedByType['retail']++;
-                    $recalcRetail = $this->pricing->calculateSaleBsCents((int) $p->retail_usd_cents, $nextSnapshot['retail']);
-                    $updates['retail_cents'] = $recalcRetail;
-                    $newValues['retail_cents'] = $recalcRetail;
-                }
-
                 if (($wholesaleChanged || $marginChanged || $purchaseChanged) && $p->wholesale_usd_cents !== null) {
                     $effectiveCostBs = $p->cost_usd_cents !== null
                         ? $this->pricing->calculateCostBsCents((int) $p->cost_usd_cents, $nextSnapshot['purchase'])
@@ -749,6 +788,21 @@ class ExchangeRateService
 
                     if ($marginChanged && $recalcWholesale !== $oldValues['wholesale_cents']) {
                         $affectedByMargin++;
+                    }
+                }
+
+                if ($p->retail_usd_cents !== null) {
+                    $rawRetail = $this->pricing->calculateSaleBsCents((int) $p->retail_usd_cents, $nextSnapshot['retail']);
+                    $recalcRetail = $p->wholesale_usd_cents !== null
+                        ? (int) $this->pricing->applyAutomaticRetailFloor($rawRetail, $newValues['wholesale_cents'])
+                        : $rawRetail;
+                    if ($retailChanged) {
+                        $affectedByType['retail']++;
+                        $updates['retail_cents'] = $recalcRetail;
+                        $newValues['retail_cents'] = $recalcRetail;
+                    } elseif ($recalcRetail !== $oldValues['retail_cents']) {
+                        $updates['retail_cents'] = $recalcRetail;
+                        $newValues['retail_cents'] = $recalcRetail;
                     }
                 }
 

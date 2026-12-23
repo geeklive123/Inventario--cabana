@@ -13,8 +13,11 @@ import type {
 } from '../types/api';
 import { formatNullableCents } from '../utils/money';
 import {
+  applyAutomaticRetailFloorPreview,
   calculateCostBsCentsPreview,
   calculateSaleBsCentsPreview,
+  calculateWholesaleBsCentsPreview,
+  DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
   formatUsdCents,
 } from '../utils/usdPricing';
 import { AdminDialog } from './AdminDialog';
@@ -131,6 +134,8 @@ export function BulkPriceExcelTools({
     const purchaseRate = preview.rates.purchase.rate_scaled;
     const retailRate = preview.rates.retail.rate_scaled;
     const wholesaleRate = preview.rates.wholesale.rate_scaled;
+    const minMarginCents =
+      preview.min_wholesale_margin?.margin_cents ?? DEFAULT_MIN_WHOLESALE_MARGIN_CENTS;
 
     return preview.rows.map((row) => {
       const ov = clearOverrides[row.excel_row] ?? {};
@@ -150,18 +155,28 @@ export function BulkPriceExcelTools({
           : nextCostUsd !== null
             ? calculateCostBsCentsPreview(nextCostUsd, purchaseRate)
             : row.current.cost_cents;
-      const nextRetailBs =
-        retailAction === 'clear'
-          ? null
-          : nextRetailUsd !== null
-            ? calculateSaleBsCentsPreview(nextRetailUsd, retailRate)
-            : row.current.retail_cents;
       const nextWholesaleBs =
         wholesaleAction === 'clear'
           ? null
           : nextWholesaleUsd !== null
-            ? calculateSaleBsCentsPreview(nextWholesaleUsd, wholesaleRate)
+            ? calculateWholesaleBsCentsPreview(
+                nextWholesaleUsd,
+                wholesaleRate,
+                nextCostBs,
+                minMarginCents,
+              )
             : row.current.wholesale_cents;
+      const nextRetailBs =
+        retailAction === 'clear'
+          ? null
+          : nextRetailUsd !== null
+            ? nextWholesaleUsd !== null
+              ? applyAutomaticRetailFloorPreview(
+                  calculateSaleBsCentsPreview(nextRetailUsd, retailRate),
+                  nextWholesaleBs,
+                )
+              : calculateSaleBsCentsPreview(nextRetailUsd, retailRate)
+            : row.current.retail_cents;
 
       const changed =
         row.status !== 'error' &&

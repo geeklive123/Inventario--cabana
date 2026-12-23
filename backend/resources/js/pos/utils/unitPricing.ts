@@ -133,6 +133,19 @@ export function resolvePrices(
     calculateWholesaleBsCentsPreview(usd, rates.wholesale.rate_scaled, cost.bsCents, minMarginCents),
   );
   if (
+    retail.source === 'auto' &&
+    wholesale.source === 'auto' &&
+    retail.bsCents !== null &&
+    retail.bsCents > 0 &&
+    wholesale.bsCents !== null &&
+    wholesale.bsCents > 0
+  ) {
+    retail.bsCents = Math.max(
+      retail.bsCents,
+      Math.ceil((wholesale.bsCents + 100) / 100) * 100,
+    );
+  }
+  if (
     !wholesale.error &&
     !retail.error &&
     wholesale.bsCents !== null &&

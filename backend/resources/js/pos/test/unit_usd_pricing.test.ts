@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { FALLBACK_RATES, resolvePrices, withUnitText } from '../utils/unitPricing';
 import {
   calculateCostBsCentsPreview,
   calculateSaleBsCentsPreview,
   calculateWholesaleBsCentsPreview,
+  DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
   formatUsdCents,
   parseUsdInput,
   usdCentsToInput,
@@ -49,5 +51,49 @@ describe('Motor de vista previa USD -> Bs (BigInt exacto)', () => {
     expect(calculateWholesaleBsCentsPreview(900, 124000, 10980, 100)).toBe(11200);
     // Entero exacto: Costo Bs 30.00 (3000) + Margen Bs 1.00 (100) = Bs 31.00 (3100), sin sumar +1 Bs extra
     expect(calculateWholesaleBsCentsPreview(250, 120000, 3000, 100)).toBe(3100);
+  });
+
+  it('cumple los 5 casos de producción con tasas 12.2 / 12.4 / 13.6 y preserva precios fijos en Bs', () => {
+    expect(DEFAULT_MIN_WHOLESALE_MARGIN_CENTS).toBe(0);
+
+    const cases: Array<[string, number, number, number]> = [
+      ['0.10', 122, 200, 300],
+      ['0.50', 610, 700, 800],
+      ['0.75', 915, 1000, 1100],
+      ['1.00', 1220, 1300, 1400],
+      ['4.07', 4965, 5100, 5600],
+    ];
+
+    for (const [usd, expectedCost, expectedWholesale, expectedRetail] of cases) {
+      const resolved = resolvePrices(
+        {
+          ...withUnitText(usd),
+          costFixed: '',
+          wholesaleFixed: '',
+          retailFixed: '',
+        },
+        FALLBACK_RATES,
+        DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
+      );
+      expect(resolved.unitError).toBeNull();
+      expect(resolved.cost.bsCents).toBe(expectedCost);
+      expect(resolved.wholesale.bsCents).toBe(expectedWholesale);
+      expect(resolved.retail.bsCents).toBe(expectedRetail);
+    }
+
+    // Precio fijo manual en Bs no es modificado por el ajuste automático de +Bs 1
+    const withFixed = resolvePrices(
+      {
+        ...withUnitText('0.10'),
+        costFixed: '',
+        wholesaleFixed: '',
+        retailFixed: '2.50',
+      },
+      FALLBACK_RATES,
+      0,
+    );
+    expect(withFixed.retail.source).toBe('fixed');
+    expect(withFixed.retail.bsCents).toBe(250);
+    expect(withFixed.wholesale.bsCents).toBe(200);
   });
 });

@@ -33,9 +33,9 @@ return [
         'retail' => (int) env('POS_INITIAL_FX_RETAIL_SCALED', 136000),
         'wholesale' => (int) env('POS_INITIAL_FX_WHOLESALE_SCALED', 124000),
     ],
-    // Margen mínimo mayorista inicial sobre Costo de compra Bs en centavos (100 = Bs 1.00).
+    // Margen mínimo mayorista adicional sobre Costo de compra Bs en centavos (0 = regla base estrictamente superior al costo).
     // Una vez inicializada la base de datos, el valor vigente se lee y modifica desde pricing_settings.
-    'initial_min_wholesale_margin_cents' => (int) env('POS_INITIAL_MIN_WHOLESALE_MARGIN_CENTS', 100),
+    'initial_min_wholesale_margin_cents' => (int) env('POS_INITIAL_MIN_WHOLESALE_MARGIN_CENTS', 0),
     // Ruta opcional en el servidor (ej. SiteGround) al JSON exacto de los productos importados para normalizar precios provisionales 0 -> NULL.
     'imported_catalog_json_path' => env('CABANA_IMPORTED_CATALOG_JSON'),
     'imported_catalog_expected_count' => env('CABANA_IMPORTED_CATALOG_EXPECTED_COUNT') !== null && env('CABANA_IMPORTED_CATALOG_EXPECTED_COUNT') !== ''
