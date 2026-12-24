@@ -3,6 +3,7 @@ namespace App\Http\Controllers;
 
 use App\Services\AuditLog;
 use App\Services\ExchangeRateService;
+use App\Services\InventoryService;
 use App\Services\ProductBarcodes;
 use App\Services\ProductLabels;
 use App\Services\ProductSearch;
@@ -411,8 +412,11 @@ class ProductController extends Controller {
         ];
     }
 
-    public function create(Request $request) {
-        return DB::transaction(function () use ($request) {
+    public function create(Request $request, InventoryService $inventory) {
+        // Stock inicial opcional: se guarda con el producto o no se guarda ninguno.
+        $stock=$request->validate(['initial_stock'=>'sometimes|nullable|array:branch_id,units','initial_stock.branch_id'=>'required_with:initial_stock|integer|min:1',
+            'initial_stock.units'=>['required_with:initial_stock','integer:strict','min:0',InventoryController::saneUnits()]])['initial_stock'] ?? null;
+        return DB::transaction(function () use ($request,$inventory,$stock) {
             $rates=$this->exchangeRates->getScaledMap();
             $minMargin=$this->exchangeRates->getMinWholesaleMarginCents();
             $data=$this->validated($request,null,$rates,$minMargin);
@@ -447,6 +451,8 @@ class ProductController extends Controller {
 
             AuditLog::record('product.created',['type'=>'product','id'=>(int)$id,'label'=>$created->name.' ('.$created->sku.')'],
                 AuditLog::diff([],self::auditSnapshot($created,$barcodes),['sku','barcodes','name','cost_usd_cents','retail_usd_cents','wholesale_usd_cents','retail_cents','wholesale_cents','wholesale_min_units','cost_cents']));
+
+            if ($stock !== null) $inventory->configure($userId,(int)$stock['branch_id'],(int)$id,'controlled',$stock['units'],'Stock inicial');
 
             return response()->json($this->data($created,true),201);
         },3);

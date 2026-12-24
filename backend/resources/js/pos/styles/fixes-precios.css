@@ -326,3 +326,24 @@ table.mj-bulk-table .mj-bs-price > button { right: 1px; width: 24px; }
 .mj-barcodes-list button:focus-visible { outline: 2px solid var(--cb-primary); outline-offset: 1px; }
 .mj-barcodes-more { font-size: 12px; color: var(--mj-ink-secondary); white-space: nowrap; }
 @media (max-width: 480px) { .mj-barcodes-add { flex-wrap: wrap; } .mj-barcodes-add > .mj-scan-field { flex-basis: 100%; } .mj-barcodes-add > .mj-btn { width: 100%; justify-content: center; } }
+
+/* Editar stock desde la lista de productos */
+.mj-stock-edit { display: inline-flex; align-items: center; min-height: 40px; padding: 0; border: 0; border-radius: 999px; background: transparent; font: inherit; cursor: pointer; }
+.mj-stock-edit .mj-badge { transition: box-shadow 0.15s ease; }
+.mj-stock-edit:hover .mj-badge { box-shadow: 0 0 0 1.5px currentColor; }
+.mj-stock-edit:focus-visible { outline: 2px solid var(--cb-primary); outline-offset: 1px; }
+.mj-modal.mj-quick-stock { max-width: 460px; }
+.mj-quick-stock-product { display: grid; gap: 2px; margin: 0 0 16px; }
+.mj-quick-stock-product span { font-size: 13px; color: var(--mj-ink-secondary); }
+.mj-quick-stock form { display: grid; gap: 16px; }
+.mj-quick-stock-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.mj-quick-stock-modes label { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--mj-border); border-radius: 10px; font-size: 14px; cursor: pointer; }
+.mj-quick-stock-modes label.is-active { border-color: #007eba; background: #eef6fb; font-weight: 600; }
+.mj-quick-stock-modes label:focus-within { outline: 2px solid var(--cb-primary); outline-offset: 1px; }
+.mj-quick-stock-modes input { flex: none; margin: 0; accent-color: #007eba; }
+.mj-quick-stock-note { margin: 0; font-size: 14px; color: var(--mj-ink-secondary); }
+.mj-quick-stock-result { margin: 6px 0 0; font-size: 14px; color: var(--mj-ink-secondary); }
+.mj-quick-stock-result strong { color: var(--mj-ink); }
+
+/* El selector de filas por página no ocupa todo el ancho de la paginación. */
+.mj-pagination > .mj-select { width: auto; }

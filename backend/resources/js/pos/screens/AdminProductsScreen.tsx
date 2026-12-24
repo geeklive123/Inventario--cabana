@@ -32,6 +32,8 @@ import {
   RefreshIcon,
   TrashIcon,
 } from '../components/Icons';
+import { stockQuantityError } from '../utils/stockQuantity';
+import { QuickStockDialog } from '../components/QuickStockDialog';
 import { InventoryStockBadge, ProductPresentationsBadges } from '../components/ProductBadges';
 import { ProductDetailModal } from '../components/ProductDetailModal';
 import { ScanButton, type ScanResult } from '../components/ScanButton';
@@ -139,6 +141,8 @@ interface ProductFormState extends PriceTexts {
   imageUrls: string[];
   newImageUrl: string;
   active: boolean;
+  /** Solo al crear; vacío deja el producto sin stock configurado. */
+  initialStock: string;
 }
 
 const EMPTY_FORM: ProductFormState = {
@@ -161,6 +165,7 @@ const EMPTY_FORM: ProductFormState = {
   imageUrls: [],
   newImageUrl: '',
   active: true,
+  initialStock: '',
 };
 
 const PRICE_FIELDS: Array<{ key: PriceKey; label: string; rate: 'purchase' | 'wholesale' | 'retail' }> = [
@@ -192,6 +197,7 @@ const FIELD_ORDER: Array<[string, string]> = [
   ['presentations', 'prod-sell-unit'],
   ['sell_unit', 'prod-sell-unit'],
   ['units_per_box', 'prod-units-per-box'],
+  ['initial_stock.units', 'prod-initial-stock'],
   ['image_urls', 'prod-photo-upload'],
 ];
 
@@ -219,6 +225,7 @@ function productToFormState(p: AdminProduct): ProductFormState {
     imageUrls: [...(p.image_urls ?? [])],
     newImageUrl: '',
     active: p.active,
+    initialStock: '',
   };
 }
 
@@ -285,6 +292,7 @@ export function AdminProductsScreen({
   // Ficha unificada: datos, precios, stock y kárdex de un producto.
   const [openProduct, setOpenProduct] = useState<AdminProduct | null>(null);
   const [products, setProducts] = useState<AdminProduct[]>([]);
+  const [stockProduct, setStockProduct] = useState<AdminProduct | null>(null);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRatesMap | null>(null);
   const [minWholesaleMarginCents, setMinWholesaleMarginCents] = useState<number>(
     DEFAULT_MIN_WHOLESALE_MARGIN_CENTS,
@@ -710,6 +718,10 @@ export function AdminProductsScreen({
       }
     }
 
+    const stockText = formMode === 'create' && branchId !== null ? form.initialStock.trim() : '';
+    const stockError = stockText === '' ? null : stockQuantityError(stockText);
+    if (stockError) localErrors['initial_stock.units'] = [`${stockError}.`];
+
     const finalImageUrls = [...form.imageUrls];
     const pendingUrl = form.newImageUrl.trim();
     if (pendingUrl) {
@@ -775,15 +787,20 @@ export function AdminProductsScreen({
     setSaving(true);
     try {
       if (formMode === 'create') {
-        const created = await createAdminProduct(payload);
+        const initialStock = stockText !== '' && branchId !== null ? { branch_id: branchId, units: Number(stockText) } : undefined;
+        const created = await createAdminProduct(initialStock ? { ...payload, initial_stock: initialStock } : payload);
         setFormMode('closed');
         await loadProducts(appliedQuery, 1, perPage);
         if (user && branchId !== null) {
-          // Se abre su ficha: lo siguiente es configurar su stock.
+          // Se abre su ficha, donde se ve o se configura su stock.
           openIdRef.current = created.id;
           setOpenProduct(created);
           onOpenProductChange?.(created.id);
-          setSuccessMsg(`Producto «${created.name}» creado. Configura su stock en cada sucursal.`);
+          setSuccessMsg(
+            initialStock
+              ? `Producto «${created.name}» creado con ${formatUnits(initialStock.units)} ${initialStock.units === 1 ? 'unidad' : 'unidades'}${branchName ? ` en ${branchName}` : ''}.`
+              : `Producto «${created.name}» creado. Configura su stock en cada sucursal.`,
+          );
         } else {
           setSuccessMsg(`Producto «${created.name}» creado.`);
         }
@@ -1152,7 +1169,17 @@ export function AdminProductsScreen({
 
                         {branchId !== null && (
                           <td data-label="Stock">
-                            {p.stock ? <InventoryStockBadge stock={p.stock} /> : null}
+                            {p.stock ? (
+                              <button
+                                type="button"
+                                className="mj-stock-edit"
+                                onClick={() => setStockProduct(p)}
+                                title="Editar stock"
+                                aria-label={`Editar stock de ${p.name}`}
+                              >
+                                <InventoryStockBadge stock={p.stock} />
+                              </button>
+                            ) : null}
                           </td>
                         )}
 
@@ -1228,6 +1255,25 @@ export function AdminProductsScreen({
         onClose={() => setDetailProduct(null)}
         onEditProduct={(id) => void openEditById(id)}
       />
+
+      {stockProduct && branchId !== null && (
+        <QuickStockDialog
+          key={`${branchId}-${stockProduct.id}`}
+          product={stockProduct}
+          branchId={branchId}
+          branchName={branchName}
+          onClose={() => setStockProduct(null)}
+          onSaved={(stock, message) => {
+            setProducts((prev) => prev.map((item) => (item.id === stockProduct.id ? { ...item, stock } : item)));
+            setStockProduct(null);
+            setSuccessMsg(message);
+          }}
+          onOpenProduct={() => {
+            setStockProduct(null);
+            void openProductById(stockProduct.id);
+          }}
+        />
+      )}
 
       {formMode !== 'closed' && (
         <AdminDialog
@@ -1591,6 +1637,35 @@ export function AdminProductsScreen({
                 </div>
               )}
             </div>
+
+            {formMode === 'create' && branchId !== null && (
+              <div className="mj-form-section">
+                <h3 className="mj-form-section-title">Stock</h3>
+                <div className="mj-field" style={{ maxWidth: 360 }}>
+                  <label className="mj-label" htmlFor="prod-initial-stock">
+                    Unidades en {branchName ?? 'esta sucursal'}
+                  </label>
+                  <input
+                    id="prod-initial-stock"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    className={`mj-input ${fieldErrors['initial_stock.units'] ? 'has-error' : ''}`}
+                    placeholder="Ej. 24"
+                    value={form.initialStock}
+                    maxLength={10}
+                    onChange={(e) => updateField('initialStock', e.target.value, 'initial_stock.units')}
+                    disabled={saving}
+                    aria-invalid={Boolean(fieldErrors['initial_stock.units'])}
+                    aria-describedby="prod-initial-stock-hint"
+                  />
+                  <span id="prod-initial-stock-hint" className="mj-product-cell-meta">
+                    Cuenta unidades sueltas, no cajas. Si lo dejas vacío, lo configuras después.
+                  </span>
+                  <FieldErrors messages={fieldErrors['initial_stock.units']} />
+                </div>
+              </div>
+            )}
 
             <div className="mj-form-section">
               <h3 className="mj-form-section-title">

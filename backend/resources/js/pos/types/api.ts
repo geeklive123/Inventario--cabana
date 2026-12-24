@@ -208,6 +208,8 @@ export interface AdminProduct extends ProductBase {
 }
 
 export interface AdminProductPayload {
+  /** Solo al crear: stock de una sucursal, guardado junto con el producto. */
+  initial_stock?: { branch_id: number; units: number };
   sku: string;
   /** Si no se envía, el producto conserva los que tenía. */
   barcodes?: string[];

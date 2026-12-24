@@ -181,6 +181,7 @@ return [
         'type' => 'tipo',
         'quantity' => 'cantidad',
         'physical_units' => 'unidades físicas',
+        'initial_stock.units' => 'stock inicial',
         'mode' => 'modalidad',
         'reason' => 'motivo',
         'status' => 'estado',
