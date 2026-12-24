@@ -318,6 +318,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
 
     expect(lastPostPayload).toEqual({
       sku: '0077-A',
+      barcodes: [],
       factory_code: null,
       name: 'Dinosaurio Sonido Real',
       description: null,
@@ -353,6 +354,7 @@ describe('Sprint 02 — Alta, edición completa PUT y visualización de costo pa
 
     expect(lastPutPayload).toEqual({
       sku: '0050X',
+      barcodes: [],
       factory_code: 'REF-50',
       name: 'Rompecabezas Mapa Bolivia',
       description: '500 piezas de cartón prensado.',

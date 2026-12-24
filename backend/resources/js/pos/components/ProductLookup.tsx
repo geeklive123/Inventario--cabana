@@ -38,7 +38,7 @@ export function ProductLookup({ id, label, branchId, disabled = false, onPick }:
     setError(null);
     try {
       const page = await listAdminProducts({ q: term, perPage: 20, branchId });
-      const exact = page.data.find((p) => p.sku === term);
+      const exact = page.data.find((p) => p.sku === term || p.barcodes?.includes(term));
       if (exact) pick(exact);
       else {
         setResults(page.data);

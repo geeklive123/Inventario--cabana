@@ -315,3 +315,14 @@ table.mj-bulk-table .mj-bs-price > button { right: 1px; width: 24px; }
 .mj-photo-viewer-thumbs img { width: 100%; height: 100%; object-fit: cover; }
 .mj-photo-viewer-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; font-size: 13px; text-align: center; color: var(--mj-ink-secondary); }
 .mj-photo-viewer-nav .mj-btn[aria-disabled='true'] { opacity: 0.5; cursor: default; }
+
+/* Otros códigos de barras del producto */
+.mj-barcodes-add { display: flex; gap: 8px; }
+.mj-barcodes-add > .mj-scan-field { flex: 1 1 auto; min-width: 0; }
+.mj-barcodes-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.mj-barcodes-list li.mj-sku-pill { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mj-barcodes-list button { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin: -4px -6px -4px 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.mj-barcodes-list button:hover { background: #d6e8f4; }
+.mj-barcodes-list button:focus-visible { outline: 2px solid var(--cb-primary); outline-offset: 1px; }
+.mj-barcodes-more { font-size: 12px; color: var(--mj-ink-secondary); white-space: nowrap; }
+@media (max-width: 480px) { .mj-barcodes-add { flex-wrap: wrap; } .mj-barcodes-add > .mj-scan-field { flex-basis: 100%; } .mj-barcodes-add > .mj-btn { width: 100%; justify-content: center; } }

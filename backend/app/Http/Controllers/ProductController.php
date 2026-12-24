@@ -3,7 +3,9 @@ namespace App\Http\Controllers;
 
 use App\Services\AuditLog;
 use App\Services\ExchangeRateService;
+use App\Services\ProductBarcodes;
 use App\Services\ProductLabels;
+use App\Services\ProductSearch;
 use App\Services\UsdPricingService;
 use App\Support\TextInput;
 use Illuminate\Http\Request;
@@ -18,10 +20,12 @@ class ProductController extends Controller {
         private readonly UsdPricingService $pricing = new UsdPricingService(),
     ) {}
 
-    private function data(object $p, bool $admin): array {
+    /** $barcodes: ya leídos para toda la página; sin él se consultan los de este producto. */
+    private function data(object $p, bool $admin, ?\Illuminate\Support\Collection $barcodes=null): array {
         $result=[
             'id'=>(int)$p->id,
             'sku'=>$p->sku,
+            'barcodes'=>($barcodes ?? ProductBarcodes::of([$p->id]))->get($p->id,[]),
             'factory_code'=>$p->factory_code,
             'name'=>$p->name,
             'description'=>$p->description,
@@ -58,32 +62,22 @@ class ProductController extends Controller {
         ]);
     }
 
-    private function search($query, ?string $term): void {
-        if ($term === null || $term === '') return;
-        $pattern='%'.str_replace(['!','%','_'],['!!','!%','!_'],$term).'%';
-        $query->where(function ($q) use ($pattern) {
-            foreach (['products.sku','products.name','products.factory_code','products.category','products.brand'] as $i=>$column) {
-                $method=$i ? 'orWhereRaw' : 'whereRaw';
-                $q->$method("$column LIKE ? ESCAPE '!'",[$pattern]);
-            }
-        });
-    }
-
-    public function catalog(Request $request) {
+    public function catalog(Request $request, ProductSearch $search) {
         $params=$this->filters($request);
         $branch=$request->validate(['branch_id'=>'required|integer'])['branch_id'];
         abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
         $query=DB::table('products')->where('products.active',true);
-        $this->search($query,$params['q'] ?? null);
         // En caja conviene ver primero lo que se puede vender ahora.
         if ($request->boolean('available_first'))
             $query->leftJoin('stocks',fn($join)=>$join->on('stocks.product_id','=','products.id')->where('stocks.branch_id','=',$branch))
                 ->orderByRaw("CASE WHEN stocks.mode = 'unlimited' OR stocks.units > 0 THEN 0 ELSE 1 END");
+        $search->apply($query,$params['q'] ?? null,ranked:true);
         $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($params['per_page'] ?? 25),['products.*'],'page',(int)($params['page'] ?? 1));
         $page->appends($request->query());
         $stocks=DB::table('stocks')->where('branch_id',$branch)->whereIn('product_id',$page->getCollection()->pluck('id'))->get()->keyBy('product_id');
-        $page->setCollection($page->getCollection()->map(function ($p) use ($stocks) {
-            $result=$this->data($p,false);
+        $barcodes=ProductBarcodes::of($page->getCollection()->pluck('id'));
+        $page->setCollection($page->getCollection()->map(function ($p) use ($stocks,$barcodes) {
+            $result=$this->data($p,false,$barcodes);
             $result['price_status']=$this->pricing->resolvePriceStatus($p);
             $stock=$stocks->get($p->id);
             $mode=$stock->mode ?? 'controlled';
@@ -96,7 +90,7 @@ class ProductController extends Controller {
         return response()->json($page);
     }
 
-    public function index(Request $request) {
+    public function index(Request $request, ProductSearch $search) {
         $params=$this->filters($request);
         // Stock opcional de una sucursal asignada: Productos e Inventario son una sola vista.
         $scope=$request->validate(['branch_id'=>'sometimes|integer|min:1','stock'=>'sometimes|in:controlled,unlimited,unconfigured,out',
@@ -104,7 +98,8 @@ class ProductController extends Controller {
         $branch=$scope['branch_id'] ?? null;
         if ($branch !== null)
             abort_unless(DB::table('branch_user')->where('user_id',$request->user()->id)->where('branch_id',$branch)->exists(),403);
-        $query=DB::table('products'); $this->search($query,$params['q'] ?? null);
+        // Al buscar sin pedir otro orden, primero lo más parecido.
+        $query=DB::table('products'); $search->apply($query,$params['q'] ?? null,ranked:!isset($scope['sort']));
         $columns=['products.*'];
         if ($branch !== null) {
             $query->leftJoin('stocks',function ($join) use ($branch) {
@@ -126,8 +121,9 @@ class ProductController extends Controller {
             $query->orderByRaw("CASE WHEN stocks.mode = 'controlled' THEN 0 ELSE 1 END")->orderBy('stocks.units',$sort === 'stock_asc' ? 'asc' : 'desc');
         $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($params['per_page'] ?? 25),$columns,'page',(int)($params['page'] ?? 1));
         $page->appends($request->query());
-        $page->setCollection($page->getCollection()->map(function ($p) use ($branch) {
-            $result=$this->data($p,true);
+        $barcodes=ProductBarcodes::of($page->getCollection()->pluck('id'));
+        $page->setCollection($page->getCollection()->map(function ($p) use ($branch,$barcodes) {
+            $result=$this->data($p,true,$barcodes);
             if ($branch !== null) {
                 $configured=$p->stock_product_id !== null;
                 $units=$configured && $p->stock_mode === 'controlled' ? (int)$p->stock_units : null;
@@ -182,7 +178,9 @@ class ProductController extends Controller {
             : [];
 
         $data=$request->validate([
-            'sku'=>['required','string','max:255',TextInput::plain(),TextInput::uniqueCi('products','sku',$id,[],$currentSku,'Ya existe un producto con ese SKU (sin distinguir mayúsculas).')],
+            'sku'=>['required','string','max:255',TextInput::plain(),TextInput::uniqueCi('products','sku',$id,[],$currentSku,'Ya existe un producto con ese SKU (sin distinguir mayúsculas).'),ProductBarcodes::skuIsFree($id)],
+            'barcodes'=>'sometimes|array|list|max:'.ProductBarcodes::MAX,
+            'barcodes.*'=>['required','string','max:255',TextInput::plain()],
             'factory_code'=>['nullable','string','max:255',TextInput::plain()],
             'name'=>['required','string','max:255',TextInput::plain(),TextInput::meaningful(2)],
             'description'=>['nullable','string',function ($attribute,$value,$fail) {
@@ -343,23 +341,34 @@ class ProductController extends Controller {
         ] + (array_key_exists('wholesale_min_units',$data) ? ['wholesale_min_units'=>$data['wholesale_min_units']] : []);
     }
 
+    /**
+     * Códigos de barras adicionales a guardar. Si la solicitud no los trae se conservan los que tenía
+     * (menos el que haya pasado a ser su SKU).
+     */
+    private function barcodes(Request $request, string $sku, ?int $product): array {
+        if ($request->has('barcodes')) return ProductBarcodes::clean($request->input('barcodes'),$sku,$product);
+        $current=$product === null ? [] : ProductBarcodes::of([$product])->get($product,[]);
+        return array_values(array_filter($current,fn($code)=>TextInput::key($code) !== TextInput::key($sku)));
+    }
+
     /** Todo lo que define costo o precios en una solicitud de producto. */
     private const PRICE_FIELDS=['pricing_mode','cost_usd_cents','retail_usd_cents','wholesale_usd_cents',
         'cost_cents','retail_cents','wholesale_cents','wholesale_min_units',
         'cost_fixed_cents','retail_fixed_cents','wholesale_fixed_cents'];
 
     /** Campos del producto que registra la bitácora, con tipos estables para comparar. */
-    private const AUDIT_FIELDS=['sku','factory_code','name','description','category','brand',
+    private const AUDIT_FIELDS=['sku','barcodes','factory_code','name','description','category','brand',
         'cost_usd_cents','retail_usd_cents','wholesale_usd_cents',
         'cost_cents','retail_cents','wholesale_cents',
         'wholesale_min_units','sell_unit','sell_dozen','sell_box','units_per_box','active','image_count'];
 
-    private static function auditSnapshot(array|object $p): array {
+    private static function auditSnapshot(array|object $p, array $barcodes=[]): array {
         $p=(array)$p;
         $int=fn($v)=>$v === null ? null : (int)$v;
         $images=is_string($p['image_urls'] ?? null) ? json_decode($p['image_urls'],true) : ($p['image_urls'] ?? []);
         return [
             'sku'=>$p['sku'] ?? null,
+            'barcodes'=>$barcodes === [] ? null : $barcodes,
             'factory_code'=>$p['factory_code'] ?? null,
             'name'=>$p['name'] ?? null,
             'description'=>$p['description'] ?? null,
@@ -418,7 +427,9 @@ class ProductController extends Controller {
             $data['created_at']=$now;
             $data['updated_at']=$now;
 
+            $barcodes=$this->barcodes($request,$data['sku'],null);
             $id=DB::table('products')->insertGetId($data);
+            ProductBarcodes::sync((int)$id,$barcodes);
             $created=DB::table('products')->where('id',$id)->first();
 
             if ($hasAnyPrice) {
@@ -435,7 +446,7 @@ class ProductController extends Controller {
             }
 
             AuditLog::record('product.created',['type'=>'product','id'=>(int)$id,'label'=>$created->name.' ('.$created->sku.')'],
-                AuditLog::diff([],self::auditSnapshot($created),['sku','name','cost_usd_cents','retail_usd_cents','wholesale_usd_cents','retail_cents','wholesale_cents','wholesale_min_units','cost_cents']));
+                AuditLog::diff([],self::auditSnapshot($created,$barcodes),['sku','barcodes','name','cost_usd_cents','retail_usd_cents','wholesale_usd_cents','retail_cents','wholesale_cents','wholesale_min_units','cost_cents']));
 
             return response()->json($this->data($created,true),201);
         },3);
@@ -478,7 +489,10 @@ class ProductController extends Controller {
             }
             $data['updated_at']=$now;
 
+            $oldBarcodes=ProductBarcodes::of([$product])->get($product,[]);
+            $barcodes=$this->barcodes($request,$data['sku'],$product);
             DB::table('products')->where('id',$product)->update($data);
+            ProductBarcodes::sync($product,$barcodes);
             $updated=DB::table('products')->where('id',$product)->first();
 
             if ($pricesChanged) {
@@ -494,7 +508,7 @@ class ProductController extends Controller {
                 ]);
             }
 
-            $changes=AuditLog::diff(self::auditSnapshot($existing),self::auditSnapshot($updated),self::AUDIT_FIELDS);
+            $changes=AuditLog::diff(self::auditSnapshot($existing,$oldBarcodes),self::auditSnapshot($updated,$barcodes),self::AUDIT_FIELDS);
             if ($changes !== []) {
                 $onlyActive=count($changes) === 1 && $changes[0]['field'] === 'active';
                 $action=$onlyActive ? ($updated->active ? 'product.activated' : 'product.deactivated') : 'product.updated';

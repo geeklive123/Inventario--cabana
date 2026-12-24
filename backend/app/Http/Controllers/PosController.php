@@ -67,11 +67,12 @@ class PosController extends Controller {
         $this->branch($request,(int)$data['branch_id']);
         // Se recortan espacios (incluye NBSP); los ceros a la izquierda se respetan: el SKU es texto.
         $sku=(string)TextInput::trim($data['sku']);
-        $p=DB::table('products')->where('sku',$sku)->first();
-        if (!$p || $p->sku !== $sku || !$p->active) abort(404,'SKU no disponible: «'.mb_strimwidth((string)preg_replace('/[\p{Cc}\p{Cf}]/u','',$sku),0,80,'…').'».');
+        // Puede ser el SKU o cualquiera de sus otros códigos de barras; la respuesta siempre lleva el SKU principal.
+        $p=\App\Services\ProductBarcodes::find($sku);
+        if (!$p || !$p->active) abort(404,'SKU no disponible: «'.mb_strimwidth((string)preg_replace('/[\p{Cc}\p{Cf}]/u','',$sku),0,80,'…').'».');
         $s=DB::table('stocks')->where('branch_id',$data['branch_id'])->where('product_id',$p->id)->first();
         $mode=$s->mode ?? 'controlled';
-        return response()->json(['id'=>(int)$p->id,'sku'=>$p->sku,'factory_code'=>$p->factory_code,'name'=>$p->name,
+        return response()->json(['id'=>(int)$p->id,'sku'=>$p->sku,'barcodes'=>\App\Services\ProductBarcodes::of([$p->id])->get($p->id,[]),'factory_code'=>$p->factory_code,'name'=>$p->name,
             'description'=>$p->description,'category'=>$p->category,'brand'=>$p->brand,
             'image_urls'=>$p->image_urls === null ? [] : json_decode($p->image_urls,true,512,JSON_THROW_ON_ERROR),
             'retail_cents'=>$p->retail_cents === null ? null : (int)$p->retail_cents,

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\ExchangeRateService;
+use App\Services\ProductSearch;
 use App\Services\UsdPricingService;
 use App\Support\TextInput;
 use Illuminate\Database\Query\Builder;
@@ -97,7 +98,7 @@ class AdminBulkPriceController extends Controller
         ];
     }
 
-    public function index(Request $request)
+    public function index(Request $request, ProductSearch $search)
     {
         $params = $request->validate([
             'name' => 'sometimes|nullable|string|max:255',
@@ -111,11 +112,11 @@ class AdminBulkPriceController extends Controller
 
         $query = DB::table('products');
 
-        if (!empty($params['name'])) {
-            $query->whereRaw("products.name LIKE ? ESCAPE '!'", [self::escapeLike(trim($params['name']))]);
-        }
+        $search->apply($query, $params['name'] ?? null, ranked: true, nameOnly: true);
         if (isset($params['sku']) && $params['sku'] !== '') {
-            $query->whereRaw("products.sku LIKE ? ESCAPE '!'", [self::escapeLike($params['sku'])]);
+            $pattern = self::escapeLike($params['sku']);
+            $query->where(fn ($q) => $q->whereRaw("products.sku LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereExists(\App\Services\ProductBarcodes::matching($pattern)));
         }
         if (!empty($params['factory_code'])) {
             $query->whereRaw("products.factory_code LIKE ? ESCAPE '!'", [self::escapeLike(trim($params['factory_code']))]);
@@ -416,7 +417,9 @@ class AdminBulkPriceController extends Controller
             ->leftJoin('users', 'product_price_audits.user_id', '=', 'users.id');
 
         if (isset($params['sku']) && $params['sku'] !== '') {
-            $query->whereRaw("products.sku LIKE ? ESCAPE '!'", [self::escapeLike($params['sku'])]);
+            $pattern = self::escapeLike($params['sku']);
+            $query->where(fn ($q) => $q->whereRaw("products.sku LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereExists(\App\Services\ProductBarcodes::matching($pattern)));
         }
         if (!empty($params['source']) && $params['source'] !== 'all') {
             $query->where('product_price_audits.source', $params['source']);

@@ -83,6 +83,7 @@ const ATTENTION = new Set([
 
 const FIELD_LABELS: Record<string, string> = {
   sku: 'SKU',
+  barcodes: 'Otros códigos de barras',
   factory_code: 'Código de fábrica',
   name: 'Nombre',
   description: 'Descripción',

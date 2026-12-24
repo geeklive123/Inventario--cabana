@@ -17,6 +17,7 @@ import { AdminDialog } from '../components/AdminDialog';
 import { CameraIcon, EditIcon, LinkIcon, TableIcon, WarningIcon } from '../components/AdminIcons';
 import { AuditTimeline } from '../components/AuditTimeline';
 import { BsPriceInput } from '../components/BsPriceInput';
+import { addBarcode, BarcodesField } from '../components/BarcodesField';
 import { BulkProductSheet } from '../components/BulkProductSheet';
 import { useHasSection } from '../utils/roleSections';
 import { ProductTabs } from '../components/ProductTabs';
@@ -121,6 +122,8 @@ const noop = () => {};
 
 interface ProductFormState extends PriceTexts {
   sku: string;
+  barcodes: string[];
+  newBarcode: string;
   factoryCode: string;
   name: string;
   category: string;
@@ -140,6 +143,8 @@ interface ProductFormState extends PriceTexts {
 
 const EMPTY_FORM: ProductFormState = {
   sku: '',
+  barcodes: [],
+  newBarcode: '',
   factoryCode: '',
   name: '',
   category: '',
@@ -170,6 +175,7 @@ const MAX_IMAGES = 10;
 /** Orden de los campos en el formulario: el foco va al primero con error. */
 const FIELD_ORDER: Array<[string, string]> = [
   ['sku', 'prod-sku'],
+  ['barcodes', 'prod-barcodes'],
   ['factory_code', 'prod-factory-code'],
   ['name', 'prod-name'],
   ['category', 'prod-category'],
@@ -195,6 +201,8 @@ function productToFormState(p: AdminProduct): ProductFormState {
   const pricing = productPricing(p);
   return {
     sku: p.sku,
+    barcodes: [...(p.barcodes ?? [])],
+    newBarcode: '',
     factoryCode: p.factory_code ?? '',
     name: p.name,
     category: p.category ?? '',
@@ -656,6 +664,14 @@ export function AdminProductsScreen({
       localErrors.sku = ['El SKU no puede pasar de 255 caracteres.'];
     }
 
+    // Un código escrito pero sin agregar también se guarda.
+    const barcodes = addBarcode(form.barcodes, form.newBarcode, sku);
+    if (barcodes.error) {
+      localErrors.barcodes = [barcodes.error];
+    } else if (barcodes.codes.some((code) => code.toLowerCase() === sku.toLowerCase())) {
+      localErrors.barcodes = [`${sku} ya es el SKU de este producto. Quítalo de la lista.`];
+    }
+
     const trimmedName = form.name.trim();
     if (!trimmedName) {
       localErrors.name = ['Escribe el nombre del producto.'];
@@ -732,6 +748,7 @@ export function AdminProductsScreen({
 
     const catalogData = {
       sku,
+      barcodes: barcodes.codes,
       factory_code: optional(form.factoryCode),
       name: trimmedName,
       description: optional(form.description),
@@ -940,7 +957,7 @@ export function AdminProductsScreen({
           >
             {SORT_OPTIONS.filter(([value]) => branchId !== null || !value.startsWith('stock_')).map(([value, label]) => (
               <option key={value} value={value}>
-                {label}
+                {value === 'name' && appliedQuery !== '' ? 'Más parecidos' : label}
               </option>
             ))}
           </select>
@@ -1052,6 +1069,11 @@ export function AdminProductsScreen({
                             <span className="mj-sku-pill" title={p.sku}>
                               {p.sku}
                             </span>
+                            {(p.barcodes?.length ?? 0) > 0 && (
+                              <div className="mj-barcodes-more" title={p.barcodes?.join(', ')}>
+                                + {p.barcodes?.length} {p.barcodes?.length === 1 ? 'código' : 'códigos'}
+                              </div>
+                            )}
                             {p.factory_code && (
                               <div className="mj-product-cell-meta" title={p.factory_code}>
                                 Fábrica: {p.factory_code}
@@ -1272,6 +1294,21 @@ export function AdminProductsScreen({
                     />
                     <FieldErrors messages={fieldErrors.factory_code} />
                   </div>
+                </div>
+
+                <div>
+                  <BarcodesField
+                    codes={form.barcodes}
+                    draft={form.newBarcode}
+                    sku={form.sku}
+                    disabled={saving}
+                    invalid={Boolean(fieldErrors.barcodes)}
+                    onChange={(barcodes, newBarcode) => {
+                      setForm((prev) => ({ ...prev, barcodes, newBarcode }));
+                      setFieldErrors(({ barcodes: _fixed, ...rest }) => rest);
+                    }}
+                  />
+                  <FieldErrors messages={fieldErrors.barcodes} />
                 </div>
 
                 <div className="mj-field">
@@ -1779,6 +1816,9 @@ function ProductWorkspace({
           }`
         : 'Sin costo',
     ],
+    ...((product.barcodes?.length ?? 0) > 0
+      ? [['Otros códigos de barras', product.barcodes?.join(', ')] as [string, React.ReactNode]]
+      : []),
     ['Se vende por', <ProductPresentationsBadges key="p" product={product} />],
     ['Código de fábrica', product.factory_code || '—'],
     ['Categoría y marca', [product.category, product.brand].filter(Boolean).join(' · ') || '—'],

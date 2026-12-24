@@ -145,6 +145,8 @@ return [
         'role' => 'rol',
         'active' => 'activo',
         'sku' => 'SKU',
+        'barcodes' => 'otros códigos de barras',
+        'barcodes.*' => 'código de barras',
         'factory_code' => 'código de fábrica',
         'description' => 'descripción',
         'category' => 'categoría',

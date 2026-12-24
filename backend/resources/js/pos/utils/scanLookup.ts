@@ -5,10 +5,10 @@ import { barcodeCandidates } from './barcodeReader';
 
 export const notFoundMessage = (code: string) => `No hay ningún producto con el código ${code}.`;
 
-/** Coincidencia exacta por SKU o, si hay una sola, por código de fábrica. */
-function exactMatch<T extends { sku: string; factory_code?: string | null }>(products: T[], codes: string[]): T | null {
-  const bySku = products.find((p) => codes.includes(p.sku));
-  if (bySku) return bySku;
+/** Coincidencia exacta por SKU u otro código de barras o, si hay una sola, por código de fábrica. */
+function exactMatch<T extends { sku: string; barcodes?: string[]; factory_code?: string | null }>(products: T[], codes: string[]): T | null {
+  const byCode = products.find((p) => codes.includes(p.sku)) ?? products.find((p) => p.barcodes?.some((b) => codes.includes(b)));
+  if (byCode) return byCode;
   const byFactory = products.filter((p) => p.factory_code && codes.includes(p.factory_code));
   return byFactory.length === 1 ? byFactory[0] : null;
 }

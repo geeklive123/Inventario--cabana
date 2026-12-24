@@ -131,6 +131,8 @@ export type StockMode = 'controlled' | 'unlimited';
 export interface ProductBase {
   id: number;
   sku: string;
+  /** Otros códigos de barras del mismo producto, además del SKU. */
+  barcodes?: string[];
   factory_code: string | null;
   name: string;
   description: string | null;
@@ -207,6 +209,8 @@ export interface AdminProduct extends ProductBase {
 
 export interface AdminProductPayload {
   sku: string;
+  /** Si no se envía, el producto conserva los que tenía. */
+  barcodes?: string[];
   factory_code: string | null;
   name: string;
   description: string | null;

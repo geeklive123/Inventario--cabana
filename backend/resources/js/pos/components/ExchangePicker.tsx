@@ -52,7 +52,7 @@ export function ExchangePicker({ branchId, items, quote, disabled, onChange }: E
     try {
       const page = await listBranchCatalogProducts({ branchId, q: value, perPage: 8, availableFirst: true });
       if (request !== requestRef.current) return;
-      const exact = scanned ? page.data.find((p) => p.sku === value) : undefined;
+      const exact = scanned ? page.data.find((p) => p.sku === value || p.barcodes?.includes(value)) : undefined;
       if (exact) {
         add(exact);
         return;

@@ -83,6 +83,11 @@ export function ProductSearchResults({
             const canPick = canSelectInPos(p, canAssignPendingPrice);
             const quickAssignable = !canSellNow(p) && canPick;
             const image = p.image_urls?.[0];
+            // Si se encontró por otro de sus códigos, se muestra cuál.
+            const needle = term.trim().toLowerCase();
+            const otherCode = p.sku.toLowerCase().includes(needle)
+              ? undefined
+              : p.barcodes?.find((code) => code.toLowerCase().includes(needle));
             return (
               <li
                 key={p.id}
@@ -108,6 +113,7 @@ export function ProductSearchResults({
                   <span className="cb-search-name">{p.name}</span>
                   <span className="cb-search-meta">
                     <span className="mj-sku-pill">{p.sku}</span>
+                    {otherCode && <span>Código: {otherCode}</span>}
                     {p.factory_code && p.factory_code !== p.sku && <span>Fáb: {p.factory_code}</span>}
                   </span>
                 </span>

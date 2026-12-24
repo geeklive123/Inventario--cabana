@@ -108,6 +108,13 @@ function ProductDetailDialog({
             </div>
           </div>
 
+          {(product.barcodes?.length ?? 0) > 0 && (
+            <div className="mj-detail-box">
+              <div className="mj-detail-box-label">Otros códigos de barras</div>
+              <div className="mj-detail-box-value">{product.barcodes?.join(', ')}</div>
+            </div>
+          )}
+
           <div className="mj-detail-box">
             <div className="mj-detail-box-label">Categoría</div>
             <div className="mj-detail-box-value">

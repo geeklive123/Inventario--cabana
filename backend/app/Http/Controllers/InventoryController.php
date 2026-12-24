@@ -3,6 +3,7 @@ namespace App\Http\Controllers;
 
 use App\Services\InventoryService;
 use App\Services\PosIdempotency;
+use App\Services\ProductSearch;
 use App\Support\TextInput;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +15,7 @@ class InventoryController extends Controller {
     public function show(Request $request, InventoryService $inventory, int $branch, int $product) {
         return response()->json($inventory->read($request->user()->id,$branch,$product));
     }
-    public function index(Request $request, InventoryService $inventory, int $branch) {
+    public function index(Request $request, InventoryService $inventory, ProductSearch $search, int $branch) {
         $inventory->authorize($request->user()->id,$branch);
         $data=$request->validate(['q'=>'sometimes|nullable|string|max:255','mode'=>'sometimes|in:controlled,unlimited,unconfigured',
             'page'=>'sometimes|integer|min:1|max:10000','per_page'=>'sometimes|integer|min:1|max:100']);
@@ -22,10 +23,7 @@ class InventoryController extends Controller {
             $join->on('stocks.product_id','=','products.id')->where('stocks.branch_id','=',$branch);
         });
         if (!in_array($request->user()->role,['admin','warehouse'],true)) $query->where('products.active',true);
-        if (isset($data['q']) && $data['q'] !== '') {
-            $pattern='%'.str_replace(['!','%','_'],['!!','!%','!_'],$data['q']).'%';
-            $query->where(fn($q)=>$q->whereRaw("products.sku LIKE ? ESCAPE '!'",[$pattern])->orWhereRaw("products.name LIKE ? ESCAPE '!'",[$pattern]));
-        }
+        $search->apply($query,$data['q'] ?? null,ranked:true);
         if (($data['mode'] ?? null) === 'unconfigured') $query->whereNull('stocks.product_id');
         elseif (isset($data['mode'])) $query->where('stocks.mode',$data['mode']);
         $page=$query->orderBy('products.name')->orderBy('products.id')->paginate((int)($data['per_page'] ?? 25),
