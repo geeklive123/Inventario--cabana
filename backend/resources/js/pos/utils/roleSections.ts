@@ -4,7 +4,7 @@ import type { AppScreen, MeResponse, UserRole } from '../types/api';
 /** Vistas de cada rol si el servidor no las envía (mismos valores iniciales que RoleSections.php). */
 const DEFAULT_SECTIONS: Record<UserRole, readonly string[]> = {
   admin: [
-    'catalog', 'edit-prices', 'users', 'dashboard', 'pos-quick-price', 'bulk-prices', 'product-labels', 'reports',
+    'catalog', 'edit-prices', 'users', 'dashboard', 'pos-quick-price', 'returns', 'bulk-prices', 'product-labels', 'reports',
     'exchange-rates', 'qr-review', 'branches', 'audit-log', 'print',
   ],
   warehouse: ['catalog', 'product-labels'],
@@ -18,6 +18,7 @@ export function sectionsOf(user: Pick<MeResponse, 'role' | 'sections'>): readonl
 const SCREEN_SECTION: Partial<Record<AppScreen, string>> = {
   dashboard: 'dashboard',
   pos: 'pos',
+  sales: 'returns',
   'admin-bulk-prices': 'bulk-prices',
   'admin-product-labels': 'product-labels',
   'admin-reports': 'reports',

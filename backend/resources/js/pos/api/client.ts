@@ -75,6 +75,9 @@ import type {
   QuoteResponse,
   RegisterSessionDetail,
   RegisterSessionListItem,
+  BranchSaleRecord,
+  CreateSaleReturnPayload,
+  CreateSaleReturnResponse,
   SaleDetailResponse,
   SessionSaleRecord,
   SessionStatusFilter,
@@ -512,6 +515,40 @@ export function listRegisterSessionSales(
 
 export function getSaleDetail(saleId: number): Promise<SaleDetailResponse> {
   return apiRequest<SaleDetailResponse>(`/api/sales/${saleId}`);
+}
+
+export function listBranchSales(
+  branchId: number,
+  { number, page = 1, perPage = 25 }: { number?: string; page?: number; perPage?: number } = {},
+): Promise<PaginatedResponse<BranchSaleRecord>> {
+  const query = new URLSearchParams({ page: String(page), per_page: String(perPage) });
+  if (number) query.set('number', number);
+  return apiRequest<PaginatedResponse<BranchSaleRecord>>(`/api/branches/${branchId}/sales?${query}`);
+}
+
+/** Precio de lo que se lleva en un cambio. Depende de lo que devuelve: el mismo producto respeta lo ya pagado. */
+export function quoteExchange(
+  saleId: number,
+  items: { sale_line_id: number; units: number }[],
+  newItems: PosCartLineInput[],
+): Promise<QuoteResponse> {
+  return apiRequest<QuoteResponse>(`/api/sales/${saleId}/exchange-quote`, {
+    method: 'POST',
+    body: { items, new_items: newItems },
+  });
+}
+
+/** Anula una venta o devuelve productos. Repetir la misma clave no devuelve el dinero dos veces. */
+export function createSaleReturn(
+  saleId: number,
+  payload: CreateSaleReturnPayload,
+  idempotencyKey: string,
+): Promise<IdempotentResult<CreateSaleReturnResponse>> {
+  return apiRequestWithMeta<CreateSaleReturnResponse>(`/api/sales/${saleId}/returns`, {
+    method: 'POST',
+    idempotencyKey,
+    body: payload,
+  });
 }
 
 // ============================================================================

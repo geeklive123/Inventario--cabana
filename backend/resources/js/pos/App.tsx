@@ -31,6 +31,7 @@ import { LoginScreen } from './screens/LoginScreen';
 import { PosDesignPreviewScreen } from './screens/PosDesignPreviewScreen';
 import { PosScreen, type UncertainPosSaleState } from './screens/PosScreen';
 import { ReportsPreviewScreen } from './screens/ReportsPreviewScreen';
+import { SalesScreen } from './screens/SalesScreen';
 import { AuditLogScreen } from './screens/AuditLogScreen';
 import { WorkstationScreen } from './screens/WorkstationScreen';
 import type { AppScreen, BranchCatalogProduct, MeResponse, SelectedWorkstation } from './types/api';
@@ -763,6 +764,8 @@ export function App() {
               onNavigate={handleNavigate}
             />
           )}
+
+          {activeScreen === 'sales' && <SalesScreen user={user} workstation={workstation} />}
 
           {activeScreen === 'admin-reports' && (
             <ReportsPreviewScreen

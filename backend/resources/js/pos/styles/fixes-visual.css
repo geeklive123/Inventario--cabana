@@ -1108,3 +1108,31 @@
 @media (prefers-reduced-motion: reduce) {
   .mj-notice { animation: none; }
 }
+
+/* Ventas y devoluciones */
+.cb-sales-filters { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+.cb-sales-filters .mj-field { flex: 0 1 280px; margin: 0; }
+.cb-return-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.cb-return-options legend { padding: 0; margin-bottom: 6px; }
+.cb-return-options label { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--mj-border, #d8dee8); border-radius: 12px; cursor: pointer; }
+.cb-return-options label.is-active { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+.cb-return-options label:has(input:disabled) { opacity: 0.6; cursor: not-allowed; }
+.cb-return-options input, .cb-return-damaged input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; }
+.cb-return-options strong, .cb-return-options small { display: block; }
+.cb-return-options small { margin-top: 2px; font-size: 13px; }
+.cb-return-lines, .cb-return-history ul { list-style: none; margin: 0; padding: 0; }
+.cb-return-lines li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 0; border-bottom: 1px solid var(--mj-border, #d8dee8); }
+.cb-return-name { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.cb-return-name > * { display: block; }
+.cb-return-stepper { display: flex; align-items: center; gap: 6px; }
+.cb-return-stepper .mj-input { width: 64px; text-align: center; }
+.cb-return-amount { min-width: 92px; text-align: right; }
+.cb-return-damaged { flex-basis: 100%; display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.cb-return-total { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 16px; }
+.cb-return-total strong { font-size: 22px; }
+.cb-return-history { margin-top: 16px; }
+.cb-return-history h3 { margin: 0 0 4px; font-size: 15px; }
+.cb-return-history li { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-top: 1px solid var(--mj-border, #d8dee8); }
+.cb-return-open { margin-right: auto; }
+.cb-exchange-sum { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
+.cb-exchange-presentation { width: auto; min-width: 120px; }
