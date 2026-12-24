@@ -23,6 +23,7 @@ class RoleSections {
         'pos-quick-price'=>['Asignar precios pendientes desde POS','Cargar el precio en USD de un producto sin precio al escanearlo o elegirlo en caja.'],
         'qr-payments'=>['Pagos QR de caja','Consultar los cobros QR de sus turnos.'],
         'shift'=>['Mi turno','Movimientos y cierre de su propia caja.'],
+        'returns'=>['Anulaciones, devoluciones y cambios','Anular ventas, devolver productos o cambiarlos por otros. La cajera, solo en las ventas de sus propios turnos.'],
         'catalog'=>['Productos y stock','La cajera solo consulta. Administrador y Almacén crean productos y corrigen su stock.'],
         'edit-prices'=>['Cambiar costos y precios','En cada producto, al crearlo o editarlo. Sin esto solo los ve.'],
         'bulk-prices'=>['Edición masiva de precios','Cambiar muchos precios a la vez, también con Excel.'],
@@ -37,10 +38,10 @@ class RoleSections {
     ];
     /** rol base → vista → activa al inicio */
     private const OPTIONAL=[
-        'admin'=>['dashboard'=>true,'pos'=>false,'pos-quick-price'=>true,'bulk-prices'=>true,'product-labels'=>true,'reports'=>true,
+        'admin'=>['dashboard'=>true,'pos'=>false,'pos-quick-price'=>true,'returns'=>true,'bulk-prices'=>true,'product-labels'=>true,'reports'=>true,
             'exchange-rates'=>true,'qr-review'=>true,'branches'=>true,'audit-log'=>true,'print'=>true],
         'warehouse'=>['edit-prices'=>false,'bulk-prices'=>false,'product-labels'=>true,'reports'=>false,'exchange-rates'=>false,'audit-log'=>false],
-        'cashier'=>['pos-quick-price'=>false,'qr-payments'=>true,'catalog'=>true,'exchange-rates'=>false,'audit-log'=>false],
+        'cashier'=>['pos-quick-price'=>false,'returns'=>false,'qr-payments'=>true,'catalog'=>true,'exchange-rates'=>false,'audit-log'=>false],
     ];
     private const FIXED=['admin'=>['catalog','edit-prices','users'],'warehouse'=>['catalog'],'cashier'=>['pos','shift']];
     private const NOTES=['admin'=>['qr-payments'=>'Ya lo ve dentro de «Cobros QR».','shift'=>'Ya lo ve dentro de «Reportes».']];

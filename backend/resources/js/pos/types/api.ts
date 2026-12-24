@@ -305,7 +305,8 @@ export type InventoryMovementType =
   | 'mode_change'
   | 'transfer_in'
   | 'transfer_out'
-  | 'sale';
+  | 'sale'
+  | 'sale_return';
 
 export interface CreateInventoryMovementPayload {
   type: ManualMovementType;
@@ -383,6 +384,8 @@ export interface QuoteLine {
   discount_cents?: number;
   unit_price_cents: number;
   subtotal_cents: number;
+  /** En un cambio: mismo producto, al precio que el cliente ya pagó. */
+  paid_price?: boolean;
   price_tier?: 'retail' | 'wholesale';
   wholesale_min_units?: number;
   retail_cents?: number | null;
@@ -490,9 +493,77 @@ export interface SessionSaleRecord {
   change_cents: number | null;
   payment_method: string;
   created_at: string;
+  /** Parte pagada con productos devueltos en un cambio. */
+  credit_cents?: number;
+  return_status?: SaleReturnStatus;
+  returned_cents?: number;
+}
+
+/** null: nadie devolvió nada de esa venta. */
+export type SaleReturnStatus = 'partial' | 'returned' | 'voided' | null;
+/** exchange: devuelve productos y se lleva otros; solo se mueve la diferencia. */
+export type SaleReturnKind = 'void' | 'return' | 'exchange';
+/** external: transferencia o terminal; se anota sin tocar ninguna caja. */
+export type RefundMethod = 'cash' | 'external';
+
+export interface BranchSaleRecord {
+  id: number;
+  total_cents: number;
+  payment_method: string;
+  created_at: string;
+  register_name: string;
+  cashier_name: string;
+  return_status: SaleReturnStatus;
+  returned_cents: number;
+}
+
+export interface SaleReturnRecord {
+  id: number;
+  kind: SaleReturnKind;
+  /** none: un cambio sin dinero que devolver. */
+  refund_method: RefundMethod | 'none';
+  /** Valor de los productos devueltos. */
+  total_cents: number;
+  /** Dinero entregado; en un cambio puede ser menor que total_cents. */
+  refund_cents?: number;
+  new_sale_id?: number | null;
+  reason: string;
+  user_name: string;
+  register_session_id: number | null;
+  created_at: string;
+  lines: { sale_line_id: number; name: string; units: number; amount_cents: number; restocked: boolean }[];
+}
+
+export interface CreateSaleReturnPayload {
+  kind: SaleReturnKind;
+  /** En un cambio, null salvo que haya diferencia a favor del cliente. */
+  refund_method: RefundMethod | null;
+  register_session_id: number | null;
+  reason: string;
+  /** Solo al devolver productos; al anular se revierte todo. */
+  items?: { sale_line_id: number; units: number; restock: boolean }[];
+  /** Solo en un cambio: lo que se lleva, el total visto y cómo paga la diferencia si le toca pagar. */
+  new_items?: PosCartLineInput[];
+  expected_total_cents?: number;
+  payment_method?: 'cash' | 'card' | null;
+  received_cents?: number | null;
+}
+
+export interface CreateSaleReturnResponse {
+  return_id: number;
+  sale_id: number;
+  kind: SaleReturnKind;
+  refund_method: RefundMethod | 'none';
+  total_cents: number;
+  refund_cents?: number;
+  new_sale_id?: number | null;
+  charged_cents?: number;
+  change_cents?: number;
 }
 
 export interface SaleDetailLine {
+  id?: number;
+  returned_units?: number;
   product_id: number;
   sku: string;
   name: string;
@@ -523,6 +594,13 @@ export interface SaleDetailResponse {
   branch_name?: string | null;
   register_name?: string | null;
   cashier_name?: string | null;
+  branch_id?: number | null;
+  return_status?: SaleReturnStatus;
+  returned_cents?: number;
+  returns?: SaleReturnRecord[];
+  /** Parte pagada con productos devueltos en un cambio. */
+  credit_cents?: number;
+  exchanged_from_sale_id?: number | null;
   lines: SaleDetailLine[];
 }
 
@@ -542,6 +620,7 @@ export interface BranchSalesReportRow {
   card_cents?: number;
   qr_cents?: number;
   total_cents: number;
+  returned_cents?: number;
 }
 
 export interface BranchSalesReportResponse {
@@ -556,6 +635,9 @@ export interface BranchSalesReportResponse {
     card_cents?: number;
     qr_cents?: number;
     total_cents: number;
+    returns_count?: number;
+    returned_cents?: number;
+    net_cents?: number;
   };
   details: PaginatedResponse<BranchSalesReportRow>;
 }
@@ -568,6 +650,8 @@ export interface BranchProductsReportRow {
   units: number;
   discount_cents?: number;
   total_cents: number;
+  returned_units?: number;
+  returned_cents?: number;
 }
 
 export interface BranchProductsReportResponse {
@@ -579,6 +663,8 @@ export interface BranchProductsReportResponse {
     units: number;
     discount_cents?: number;
     total_cents: number;
+    returned_units?: number;
+    returned_cents?: number;
   };
   details: PaginatedResponse<BranchProductsReportRow>;
 }
@@ -805,6 +891,7 @@ export type AppScreen =
   | 'qr-payments'
   | 'workstation'
   | 'cash-sessions'
+  | 'sales'
   | 'catalog-products'
   | 'inventory'
   | 'admin-receipts'

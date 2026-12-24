@@ -108,6 +108,7 @@ const INVENTORY_MOVEMENT_LABELS: Record<InventoryMovementType, string> = {
   adjustment: 'Ajuste',
   count: 'Conteo',
   sale: 'Venta',
+  sale_return: 'Devolución',
   transfer_in: 'Traslado recibido',
   transfer_out: 'Traslado enviado',
 };
@@ -119,6 +120,7 @@ const MOVEMENT_BADGE: Record<InventoryMovementType, string> = {
   adjustment: 'mj-badge-warning',
   count: 'mj-badge-info',
   sale: 'mj-badge-info',
+  sale_return: 'mj-badge-success',
   transfer_in: 'mj-badge-success',
   transfer_out: 'mj-badge-warning',
 };
@@ -697,6 +699,7 @@ export function ReportsPreviewScreen({
             { title: 'Ventas', width: 10, kind: 'integer', value: (r) => r.sales_count },
             { title: 'Descuentos Bs', width: 14, kind: 'money', value: (r) => r.discount_cents ?? 0 },
             { title: 'Total Bs', width: 14, kind: 'money', value: (r) => r.total_cents },
+            { title: 'Devuelto Bs', width: 14, kind: 'money', value: (r) => r.returned_cents ?? 0 },
           ],
         );
       } else if (stagnantView) {
@@ -722,6 +725,8 @@ export function ReportsPreviewScreen({
             { title: 'Unidades', width: 11, kind: 'integer', value: (r) => r.units },
             { title: 'Descuento Bs', width: 14, kind: 'money', value: (r) => r.discount_cents ?? 0 },
             { title: 'Total Bs', width: 14, kind: 'money', value: (r) => r.total_cents },
+            { title: 'Unidades devueltas', width: 18, kind: 'integer', value: (r) => r.returned_units ?? 0 },
+            { title: 'Devuelto Bs', width: 14, kind: 'money', value: (r) => r.returned_cents ?? 0 },
           ],
         );
       } else if (activeTab === 'cash') {
@@ -1215,6 +1220,7 @@ export function ReportsPreviewScreen({
                       <option value="adjustment">Ajuste</option>
                       <option value="count">Conteo</option>
                       <option value="sale">Venta</option>
+                      <option value="sale_return">Devolución</option>
                       <option value="transfer_in">Traslado recibido</option>
                       <option value="transfer_out">Traslado enviado</option>
                     </select>
@@ -1321,6 +1327,20 @@ export function ReportsPreviewScreen({
                         </div>
                       </div>
 
+                      {(salesReport.summary.returns_count ?? 0) > 0 && (
+                        <div className="mj-stat-card">
+                          <div>
+                            <div className="mj-stat-label">Devoluciones y anulaciones</div>
+                            <div className="mj-stat-value" style={{ fontSize: 23 }}>
+                              −{money(salesReport.summary.returned_cents ?? 0)}
+                            </div>
+                            <div className="mj-stat-note">
+                              Venta neta: {money(salesReport.summary.net_cents ?? 0)}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       {typeof salesReport.summary.cash_cents === 'number' && (
                         <div className="mj-stat-card">
                           <div>
@@ -1396,6 +1416,7 @@ export function ReportsPreviewScreen({
                               <th className="is-num">Ventas</th>
                               <th className="is-num">Descuentos</th>
                               <th className="is-num">Total vendido</th>
+                              <th className="is-num">Devuelto</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1416,6 +1437,9 @@ export function ReportsPreviewScreen({
                                 </td>
                                 <td data-label="Total vendido" className="is-num" style={{ fontWeight: 800 }}>
                                   {money(row.total_cents)}
+                                </td>
+                                <td data-label="Devuelto" className="is-num">
+                                  {money(row.returned_cents ?? 0)}
                                 </td>
                               </tr>
                             ))}
@@ -1528,6 +1552,9 @@ export function ReportsPreviewScreen({
                                 <td data-label="Producto">{row.name || '—'}</td>
                                 <td data-label="Unidades vendidas" className="is-num" style={{ fontWeight: 700 }}>
                                   {row.units} u.
+                                  {(row.returned_units ?? 0) > 0 && (
+                                    <div className="cb-muted-sm">{row.returned_units} u. devueltas</div>
+                                  )}
                                 </td>
                                 <td data-label="Descuento" className="is-num">
                                   {money(row.discount_cents ?? 0)}
@@ -1565,7 +1592,7 @@ export function ReportsPreviewScreen({
                             ? ([['qr_sale', 'Ventas por QR (banco)', cashReport.summary.qr_sale]] as const)
                             : []),
                           ['in', 'Ingresos manuales', cashReport.summary.in],
-                          ['out', 'Egresos manuales', cashReport.summary.out],
+                          ['out', 'Retiros y devoluciones en efectivo', cashReport.summary.out],
                           ['closing', 'Efectivo contado en cierres', cashReport.summary.closing],
                         ] as const
                       ).map(([key, label, bucket]) => {

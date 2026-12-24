@@ -75,6 +75,7 @@ class LocalPrintPilot {
             $lines[]='DESCUENTO 10%: -'.$this->money($saleDiscCents);
         }
         $lines[]='TOTAL: '.$this->money((int)$s->total_cents);
+        if ((int)$s->credit_cents > 0) $lines[]='PAGADO CON DEVOLUCION: -'.$this->money((int)$s->credit_cents);
         if ($s->payment_method==='cash') {
             $lines[]='EFECTIVO: '.$this->money((int)$s->received_cents);
             $lines[]='CAMBIO: '.$this->money((int)$s->change_cents);

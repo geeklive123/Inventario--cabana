@@ -28,7 +28,7 @@ class PrintAgentController extends Controller {
             ->join('registers','registers.id','=','register_sessions.register_id')->join('users','users.id','=','register_sessions.user_id')
             ->where('sales.id',$item->sale_id)->where('registers.id',$device->register_id)
             ->select('sales.id','sales.total_cents','sales.received_cents','sales.change_cents','sales.payment_method','sales.created_at',
-                'sales.discount_cents','sales.subtotal_before_discount_cents','sales.cash_amount_cents','sales.qr_amount_cents','sales.card_amount_cents',
+                'sales.discount_cents','sales.subtotal_before_discount_cents','sales.cash_amount_cents','sales.qr_amount_cents','sales.card_amount_cents','sales.credit_cents',
                 'registers.name as register_name','users.name as cashier')->first();
         abort_unless($sale,404);
         $lines=DB::table('sale_lines')->where('sale_id',$sale->id)->orderBy('id')

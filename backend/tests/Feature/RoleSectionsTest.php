@@ -29,11 +29,11 @@ class RoleSectionsTest extends TestCase {
 
     public function test_defaults_and_only_admin_can_change_them(): void {
         $this->as('admin');
-        $this->assertEqualsCanonicalizing(['catalog','edit-prices','users','dashboard','pos-quick-price','bulk-prices','product-labels','reports','exchange-rates','qr-review','branches','audit-log','print'],$this->getJson('/api/me')->json('sections'));
+        $this->assertEqualsCanonicalizing(['catalog','edit-prices','users','dashboard','pos-quick-price','returns','bulk-prices','product-labels','reports','exchange-rates','qr-review','branches','audit-log','print'],$this->getJson('/api/me')->json('sections'));
         $matrix=$this->getJson('/api/admin/role-sections')->assertOk();
         $this->assertSame(['admin','warehouse','cashier'],array_column($matrix->json('roles'),'key'));
-        $this->assertCount(16,$matrix->json('views'));
-        $this->assertCount(16,$matrix->json('roles.0.cells'));
+        $this->assertCount(17,$matrix->json('views'));
+        $this->assertCount(17,$matrix->json('roles.0.cells'));
         foreach (['cashier','warehouse'] as $role) {
             $this->as($role);
             $this->getJson('/api/admin/role-sections')->assertForbidden();

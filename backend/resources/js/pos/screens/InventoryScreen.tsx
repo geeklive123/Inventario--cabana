@@ -233,6 +233,12 @@ function movementTypeMeta(type: InventoryMovementRecord['type']): {
         origin: 'Corrección manual',
         badgeClass: 'mj-badge-warning',
       };
+    case 'sale_return':
+      return {
+        label: 'Devolución',
+        origin: 'Venta anulada o devuelta',
+        badgeClass: 'mj-badge-success',
+      };
     case 'transfer_in':
       return {
         label: 'Traslado recibido',

@@ -20,6 +20,8 @@ class PosIdempotency {
             // Los mismos roles que pueden mover stock: repetir la solicitud tras un corte de red no es un permiso nuevo.
             if (!in_array(DB::table('users')->where('id',$user)->value('role'),InventoryService::WRITE_ROLES,true)) abort(403);
             $branch=$payload['branch_id'];
+        } elseif ($operation === 'sale_return') {
+            $branch=app(SaleReturnService::class)->authorize($user,$payload['sale_id'])->branch_id;
         } elseif ($operation === 'force_close') {
             if (!$admin()) abort(403);
             $branch=DB::table('register_sessions')->join('registers','register_sessions.register_id','=','registers.id')

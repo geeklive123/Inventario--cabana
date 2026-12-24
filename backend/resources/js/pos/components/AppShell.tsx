@@ -32,6 +32,7 @@ import {
   SidebarCollapseIcon,
   TagIcon,
   UsersIcon,
+  ReceiptIcon,
 } from './Icons';
 
 interface AppShellProps {
@@ -76,7 +77,7 @@ function useMediaQuery(query: string): boolean {
 }
 
 /** Nombres cortos para que en la barra del celular entren en un renglón. */
-const BAR_LABELS: Partial<Record<AppScreen, string>> = { pos: 'PDV', 'qr-payments': 'Pagos QR' };
+const BAR_LABELS: Partial<Record<AppScreen, string>> = { pos: 'PDV', sales: 'Ventas', 'qr-payments': 'Pagos QR' };
 
 const SIDEBAR_PREF_KEY = 'cabana:sidebar-collapsed';
 
@@ -118,6 +119,7 @@ const ADMIN_OPERATION_ITEMS: NavItem[] = [
 
 /** Breve descripción de cada sección en la hoja "Más" del móvil. */
 const MORE_HINTS: Partial<Record<AppScreen, string>> = {
+  sales: 'Buscar una venta, anularla, devolver o cambiar productos',
   'admin-exchange-rates': 'Tipos de cambio Compra, Público y Mayorista',
   'admin-qr-incidents': 'Cobros por revisar, por turno y conexión del banco',
   'admin-print': 'Dispositivos y trabajos de impresión',
@@ -127,6 +129,7 @@ const MORE_HINTS: Partial<Record<AppScreen, string>> = {
 };
 
 const ADMIN_ITEMS: NavItem[] = [
+  { screen: 'sales', label: 'Ventas y devoluciones', icon: <ReceiptIcon /> },
   { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
   { screen: 'admin-qr-incidents', label: 'Cobros QR', icon: <QrCodeIcon /> },
   { screen: 'admin-users', label: 'Usuarios y roles', icon: <UsersIcon /> },
@@ -190,6 +193,7 @@ export function AppShell({
     { screen: 'pos', label: 'Punto de venta', icon: <CartIcon /> },
     { screen: 'qr-payments', label: 'Pagos QR de caja', icon: <QrCodeIcon /> },
     { screen: 'cash-sessions', label: 'Mi turno', icon: <CashIcon /> },
+    { screen: 'sales', label: 'Ventas y devoluciones', icon: <ReceiptIcon /> },
     { screen: 'catalog-products', label: 'Productos', icon: <PackageIcon /> },
     { screen: 'admin-exchange-rates', label: 'Tipos de cambio', icon: <TagIcon /> },
     { screen: 'admin-audit-log', label: 'Bitácora', icon: <HistoryIcon /> },

@@ -73,6 +73,7 @@ namespace CabanaPrint {
    }
    b.AppendLine(new string('-',cols)); if (sale.ContainsKey("discount_cents") && Num(sale["discount_cents"])>0) b.AppendLine("Descuento: -"+Money(sale["discount_cents"]));
    b.AppendLine("TOTAL: "+Money(sale["total_cents"]));
+   if (sale.ContainsKey("credit_cents") && Num(sale["credit_cents"])>0) b.AppendLine("Pagado con devolucion: -"+Money(sale["credit_cents"]));
    if (Clean(sale["payment_method"])=="cash") { b.AppendLine("Efectivo: "+Money(sale["received_cents"])); b.AppendLine("Cambio: "+Money(sale["change_cents"])); }
    if (Clean(sale["payment_method"])=="mixed") { b.AppendLine("Efectivo: "+Money(sale["cash_amount_cents"])); b.AppendLine("QR: "+Money(sale["qr_amount_cents"])); }
    b.AppendLine("¡Gracias por su compra!"); b.Append("\n\n\n");

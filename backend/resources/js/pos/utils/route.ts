@@ -9,6 +9,7 @@ const PATHS: Partial<Record<AppScreen, string>> = {
   pos: 'vender',
   'qr-payments': 'pagos-qr-caja',
   'cash-sessions': 'mi-turno',
+  sales: 'ventas',
   inventory: 'stock',
   'admin-exchange-rates': 'tipos-de-cambio',
   'admin-bulk-prices': 'precios-masivos',

@@ -47,7 +47,17 @@ export function printSale(sale: SaleDetailResponse): void {
     row(root, 'Descuento 10%', `-${formatCentsToBolivianos(discountCents)}`);
   }
   row(root, 'TOTAL', formatCentsToBolivianos(sale.total_cents), 'cb-print-row cb-print-total');
-  if (sale.payment_method === 'qr') {
+  if ((sale.returned_cents ?? 0) > 0) {
+    row(root, sale.return_status === 'voided' ? 'VENTA ANULADA' : 'Devuelto', `-${formatCentsToBolivianos(sale.returned_cents ?? 0)}`);
+  }
+  const creditCents = sale.credit_cents ?? 0;
+  if (creditCents > 0) {
+    row(root, `Cambio de venta #${sale.exchanged_from_sale_id ?? ''}`, `-${formatCentsToBolivianos(creditCents)}`);
+    row(root, 'Diferencia pagada', formatCentsToBolivianos(sale.total_cents - creditCents));
+  }
+  if (creditCents > 0 && creditCents >= sale.total_cents) {
+    row(root, 'Pago', 'Con productos devueltos');
+  } else if (sale.payment_method === 'qr') {
     row(root, 'Pago', 'QR');
   } else if (sale.payment_method === 'card') {
     const cardPaid = sale.card_amount_cents ?? sale.received_cents ?? sale.total_cents;

@@ -153,11 +153,14 @@ class PosService {
         }, 3);
     }
     /** El llamador mantiene la transacción y bloquea sesión y productos. */
-    public function recordSale(int $user,int $session,int $branch,array $lines,int $total,string $method,?int $received=null,?int $attemptId=null): int {
+    public function recordSale(int $user,int $session,int $branch,array $lines,int $total,string $method,?int $received=null,?int $attemptId=null,int $credit=0): int {
+            // $credit: parte pagada con productos devueltos en un cambio. Solo $due es dinero que entra.
+            $due=$total-$credit;
             if (DB::transactionLevel()===0
                 || !in_array($method,['cash','card','qr','mixed'],true)
-                || ($method==='cash' && ($received===null || $attemptId!==null))
-                || ($method==='card' && ($received===null || $received!==$total || $attemptId!==null))
+                || $credit<0 || $due<0 || ($credit>0 && !in_array($method,['cash','card'],true))
+                || ($method==='cash' && ($received===null || $received<$due || $attemptId!==null))
+                || ($method==='card' && ($received===null || $received!==$due || $attemptId!==null))
                 || ($method==='qr' && ($received!==null || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrResolutionAllowed())))
                 || ($method==='mixed' && ($received===null || $received<1 || $received>=$total || !$attemptId || (!app()->environment('testing') && !app(QrRuntimeGate::class)->isRealQrResolutionAllowed())))) {
                 $this->fail('Operación de venta inválida.');
@@ -221,14 +224,14 @@ class PosService {
                     'delta_units'=>$before === null ? null : -$line['units'],'quantity_units'=>$line['units'],'created_at'=>now()];
             }
             if ($sumLines !== $total) $this->fail('El total de líneas no coincide con el total de la venta.');
-            $cashAmountCents=match($method) { 'cash'=>$total, 'mixed'=>(int)$received, default=>0 };
+            $cashAmountCents=match($method) { 'cash'=>$due, 'mixed'=>(int)$received, default=>0 };
             $qrAmountCents=match($method) { 'qr'=>$total, 'mixed'=>$total-(int)$received, default=>0 };
-            $cardAmountCents=$method==='card' ? $total : 0;
-            $changeCents=$method==='cash' ? ((int)$received-$total) : (in_array($method,['mixed','card'],true) ? 0 : null);
+            $cardAmountCents=$method==='card' ? $due : 0;
+            $changeCents=$method==='cash' ? ((int)$received-$due) : (in_array($method,['mixed','card'],true) ? 0 : null);
             $sale=DB::table('sales')->insertGetId([
                 'register_session_id'=>$session,'subtotal_before_discount_cents'=>$subtotalBeforeDiscount,
                 'discount_cents'=>$saleDiscountCents,'discount_user_id'=>$saleDiscountUserId,
-                'total_cents'=>$total,'cash_amount_cents'=>$cashAmountCents,'qr_amount_cents'=>$qrAmountCents,'card_amount_cents'=>$cardAmountCents,
+                'total_cents'=>$total,'credit_cents'=>$credit,'cash_amount_cents'=>$cashAmountCents,'qr_amount_cents'=>$qrAmountCents,'card_amount_cents'=>$cardAmountCents,
                 'received_cents'=>$received,'change_cents'=>$changeCents,
                 'payment_method'=>$method,'qr_payment_attempt_id'=>$attemptId,'created_at'=>now(),'updated_at'=>now(),
             ]);
@@ -300,17 +303,19 @@ class PosService {
         if (!ctype_digit($value) || strlen($value)>strlen($max) || (strlen($value)===strlen($max) && strcmp($value,$max)>0)) $this->fail('Total de caja excedido.');
         return (int)$value;
     }
-    public function totals(object $s): array {
-        $agg=DB::table('sales')->where('register_session_id',$s->id)->selectRaw(
-            "COALESCE(SUM(CASE WHEN payment_method='cash' THEN total_cents WHEN payment_method='mixed' THEN COALESCE(cash_amount_cents,0) ELSE 0 END),0) AS cash_cents, ".
+    /** Con $lock lee lo último confirmado: necesario si se esperó por la caja dentro de la misma transacción. */
+    public function totals(object $s, bool $lock=false): array {
+        $rows=fn(string $table)=>DB::table($table)->where('register_session_id',$s->id)->when($lock,fn($q)=>$q->lockForUpdate());
+        $agg=$rows('sales')->selectRaw(
+            "COALESCE(SUM(CASE WHEN payment_method='cash' THEN total_cents-credit_cents WHEN payment_method='mixed' THEN COALESCE(cash_amount_cents,0) ELSE 0 END),0) AS cash_cents, ".
             "COALESCE(SUM(CASE WHEN payment_method='card' THEN COALESCE(card_amount_cents,total_cents) ELSE 0 END),0) AS card_cents, ".
             "COALESCE(SUM(CASE WHEN payment_method='qr' THEN total_cents WHEN payment_method='mixed' THEN COALESCE(qr_amount_cents,0) ELSE 0 END),0) AS qr_cents"
         )->first();
         $cash=$this->amount($agg->cash_cents ?? 0);
         $card=$this->amount($agg->card_cents ?? 0);
         $qr=$this->amount($agg->qr_cents ?? 0);
-        $in=$this->amount(DB::table('cash_movements')->where('register_session_id',$s->id)->where('type','in')->sum('amount_cents'));
-        $out=$this->amount(DB::table('cash_movements')->where('register_session_id',$s->id)->where('type','out')->sum('amount_cents'));
+        $in=$this->amount($rows('cash_movements')->where('type','in')->sum('amount_cents'));
+        $out=$this->amount($rows('cash_movements')->where('type','out')->sum('amount_cents'));
         $opening=$this->amount($s->opening_cents);
         if ($cash>self::MAX_JSON_INTEGER || $card>self::MAX_JSON_INTEGER || $qr>self::MAX_JSON_INTEGER || $in>self::MAX_JSON_INTEGER || $out>self::MAX_JSON_INTEGER) $this->fail('Total de caja excedido.');
         if ($opening>PHP_INT_MAX-$cash || $opening+$cash>PHP_INT_MAX-$in) $this->fail('Total de caja excedido.');
@@ -361,7 +366,7 @@ class PosService {
             $r=DB::table('registers')->where('id',$s->register_id)->first(); $this->authorized($admin,$r->branch_id);
             if ($s->closed_at !== null) $this->fail('La caja ya está cerrada.');
             if (DB::table('qr_payment_attempts')->where('active_session_id',$session)->exists()) abort(409,'Hay un intento QR pendiente de resolución.');
-            $totals=$this->totals($s); $difference=$counted-$totals['expected_cash_cents'];
+            $totals=$this->totals($s,true); $difference=$counted-$totals['expected_cash_cents'];
             $audit=['difference_note'=>$difference !== 0 ? $reason : null,'closed_by_user_id'=>$admin,'close_reason'=>$reason,'forced_close'=>true];
             DB::table('register_sessions')->where('id',$session)->update(['closed_at'=>now(),'counted_cents'=>$counted,'expected_cents'=>$totals['expected_cash_cents'],'difference_cents'=>$difference]+$audit);
             if ($difference !== 0) PushAlerts::cashDifference($session);

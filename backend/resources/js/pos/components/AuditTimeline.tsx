@@ -55,6 +55,9 @@ const ACTIONS: Record<string, string> = {
   'register.updated': 'renombró la caja',
   'register_session.force_closed': 'cerró desde administración la caja',
   'sale.card_confirmed': 'confirmó el cobro con tarjeta de',
+  'sale.voided': 'anuló la',
+  'sale.returned': 'registró una devolución de la',
+  'sale.exchanged': 'registró un cambio de productos de la',
   'qr.dismissed': 'marcó como no cobrado un',
   'receipt.created': 'registró la',
   'transfer.created': 'registró el',
@@ -72,6 +75,9 @@ const ATTENTION = new Set([
   'user.password_reset',
   'register_session.force_closed',
   'qr.dismissed',
+  'sale.voided',
+  'sale.returned',
+  'sale.exchanged',
   'bank.settings_saved',
 ]);
 
@@ -117,6 +123,10 @@ const META_LABELS: Record<string, string> = {
   update_cost: 'Actualizó costos',
   unit_usd_cents: 'Precio USD',
   payment_method: 'Método de pago',
+  refund_method: 'Dinero devuelto',
+  refund_cents: 'Importe devuelto',
+  charged_cents: 'Diferencia cobrada',
+  new_sale_id: 'Venta nueva',
   total_cents: 'Total venta',
   received_cents: 'Monto cobrado',
   register: 'Caja',
@@ -132,6 +142,8 @@ const MONEY_FIELDS = new Set([
   'difference_cents',
   'total_cents',
   'received_cents',
+  'refund_cents',
+  'charged_cents',
 ]);
 const USD_FIELDS = new Set(['cost_usd_cents', 'retail_usd_cents', 'wholesale_usd_cents', 'unit_usd_cents']);
 const PRICE_FIELDS = new Set([
@@ -155,6 +167,7 @@ function formatValue(field: string, value: AuditChange['from']): string {
   if (field === 'wholesale_min_units') return `${value} u.`;
   if (field === 'image_count') return `${value} ${value === 1 ? 'foto' : 'fotos'}`;
   if (field === 'environment') return value === 'production' ? 'Producción' : value === 'certification' ? 'Certificación' : String(value);
+  if (field === 'refund_method') return value === 'cash' ? 'Efectivo de caja' : value === 'none' ? 'Sin dinero que devolver' : 'Por fuera de la caja';
   if (field === 'payment_method') {
     return value === 'card'
       ? 'Tarjeta'

@@ -52,6 +52,7 @@ interface RegisterRow extends AdminRegister {
 interface TodaySummary {
   salesCount: number;
   totalCents: number;
+  returnedCents: number;
   units: number;
   topProducts: BranchProductsReportRow[];
 }
@@ -59,6 +60,7 @@ interface TodaySummary {
 const EMPTY_TODAY: TodaySummary = {
   salesCount: 0,
   totalCents: 0,
+  returnedCents: 0,
   units: 0,
   topProducts: [],
 };
@@ -118,6 +120,7 @@ export function DashboardScreen({
       const summary: TodaySummary = {
         salesCount: 0,
         totalCents: 0,
+        returnedCents: 0,
         units: 0,
         topProducts: [],
       };
@@ -161,6 +164,7 @@ export function DashboardScreen({
         if (sales.status === 'fulfilled') {
           summary.salesCount += sales.value.summary.sales_count;
           summary.totalCents += sales.value.summary.total_cents;
+          summary.returnedCents += sales.value.summary.returned_cents ?? 0;
         } else partialFailure = true;
         if (products.status === 'fulfilled') {
           summary.units += products.value.summary.units;
@@ -303,7 +307,9 @@ export function DashboardScreen({
           note={
             loading
               ? 'Consultando…'
-              : `${today.salesCount} ${today.salesCount === 1 ? 'venta' : 'ventas'}`
+              : `${today.salesCount} ${today.salesCount === 1 ? 'venta' : 'ventas'}${
+                  today.returnedCents > 0 ? ` · Devuelto ${formatCentsToBolivianos(today.returnedCents)}` : ''
+                }`
           }
           goLabel="Ver ventas en Reportes"
           onGo={hasSection('reports') ? () => onNavigate('admin-reports') : undefined}
