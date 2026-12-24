@@ -46,6 +46,7 @@ import {
   type PendingIdempotentSlot,
 } from '../utils/idempotency';
 import { formatServerDateTime } from '../utils/datetime';
+import { returnBadge } from '../utils/saleReturns';
 import { formatCentsToBolivianos, formatNullableCents, parseMoneyInput } from '../utils/money';
 
 interface CashSessionsScreenProps {
@@ -1110,11 +1111,23 @@ export function CashSessionsScreen({
                                                 ? 'Tarjeta'
                                                 : 'Efectivo'}
                                         </span>
+                                        {returnBadge(sale.return_status) && (
+                                          <span className={`mj-badge ${returnBadge(sale.return_status)?.badge}`}>
+                                            {returnBadge(sale.return_status)?.label}
+                                          </span>
+                                        )}
                                       </div>
                                       <div className="cb-muted-sm">{formatDateTime(sale.created_at)}</div>
                                     </div>
                                   </td>
-                                  <td className="mj-money" data-label="Total" style={{ fontWeight: 800 }}>{formatCentsToBolivianos(sale.total_cents)}</td>
+                                  <td className="mj-money" data-label="Total" style={{ fontWeight: 800 }}>
+                                    {formatCentsToBolivianos(sale.total_cents)}
+                                    {(sale.credit_cents ?? 0) > 0 && (
+                                      <div className="cb-muted-sm">
+                                        Con devolución: −{formatCentsToBolivianos(sale.credit_cents ?? 0)}
+                                      </div>
+                                    )}
+                                  </td>
                                   <td className="mj-money" data-label="Recibido">{formatNullableCents(sale.received_cents, 'No disponible')}</td>
                                   <td className="mj-money" data-label="Cambio">{formatNullableCents(sale.change_cents, 'No disponible')}</td>
                                   <td className="is-stack-actions" style={{ textAlign: 'right' }}>
@@ -1244,7 +1257,16 @@ export function CashSessionsScreen({
         />
       )}
 
-      <SaleDetailModal sale={selectedSaleDetail} onClose={() => setSelectedSaleDetail(null)} />
+      <SaleDetailModal
+        sale={selectedSaleDetail}
+        onClose={() => setSelectedSaleDetail(null)}
+        onChanged={(updated) => {
+          setSelectedSaleDetail(updated);
+          if (activeBranch) {
+            void loadBranchOverview(activeBranch.id, activeBranch.name, statusFilter, sessionsPage, inspectedSession?.id);
+          }
+        }}
+      />
     </div>
   );
 }

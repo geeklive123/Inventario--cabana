@@ -3058,7 +3058,9 @@ export function PosScreen({
                           {recentSessionSalesCheck.map((s) => (
                             <li key={s.id}>
                               Venta #{s.id} · {formatServerTime(s.created_at)} · Total{' '}
-                              {formatCentsToBolivianos(s.total_cents)} · Recibido{' '}
+                              {formatCentsToBolivianos(s.total_cents)}
+                              {(s.credit_cents ?? 0) > 0 && ` · Con devolución −${formatCentsToBolivianos(s.credit_cents ?? 0)}`}
+                              {' · Recibido '}
                               {formatNullableCents(s.received_cents)} ·{' '}
                               <button
                                 type="button"
@@ -3441,6 +3443,7 @@ export function PosScreen({
       <SaleDetailModal
         sale={inspectedSaleDetail}
         onClose={() => setInspectedSaleDetail(null)}
+        onChanged={setInspectedSaleDetail}
       />
 
       {activeQrAttempt && (
