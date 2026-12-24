@@ -3,6 +3,7 @@ namespace App\Http\Controllers;
 
 use App\Services\PosIdempotency;
 use App\Services\PosService;
+use App\Services\SaleReturnService;
 use App\Support\TextInput;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -77,18 +78,20 @@ class RegisterSessionController extends Controller {
     public function sales(Request $request, PosService $pos, int $session) {
         $pos->sessionForRead($request->user()->id,$session); $data=$this->pagination($request);
         $page=DB::table('sales')->where('register_session_id',$session)->orderByDesc('id')
-            ->paginate((int)($data['per_page'] ?? 25),['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','card_amount_cents','received_cents','change_cents','payment_method','created_at'],'page',(int)($data['page'] ?? 1));
-        $page->appends($request->query()); $this->integers($page,['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','cash_amount_cents','qr_amount_cents','card_amount_cents','received_cents','change_cents']);
+            ->paginate((int)($data['per_page'] ?? 25),['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','credit_cents','cash_amount_cents','qr_amount_cents','card_amount_cents','received_cents','change_cents','payment_method','created_at'],'page',(int)($data['page'] ?? 1));
+        $page->appends($request->query()); $this->integers($page,['id','register_session_id','subtotal_before_discount_cents','discount_cents','discount_user_id','total_cents','credit_cents','cash_amount_cents','qr_amount_cents','card_amount_cents','received_cents','change_cents']);
         $isAdmin=$request->user()->role === 'admin';
         $lines=$this->lines($page->getCollection()->pluck('id')->all(),$isAdmin)->groupBy('sale_id');
-        $page->setCollection($page->getCollection()->map(function ($row) use ($lines) {
+        $returns=app(SaleReturnService::class)->summaries($page->getCollection()->pluck('id')->all());
+        $page->setCollection($page->getCollection()->map(function ($row) use ($lines,$returns) {
+            $row->return_status=$returns[$row->id]['status']; $row->returned_cents=$returns[$row->id]['returned_cents'];
             $row->lines=($lines->get($row->id) ?? collect())->map(function ($line) { $line=clone $line; unset($line->sale_id); return $line; })->values();
             return $row;
         }));
         return response()->json($page);
     }
     private function lines(array $saleIds, bool $isAdmin=false) {
-        $columns=['sale_id','product_id','sku','name','units','price_tier','base_unit_price_cents','discount_percent','discount_cents','discount_user_id','unit_price_cents','subtotal_cents','presentation','presentation_quantity'];
+        $columns=['id','sale_id','product_id','sku','name','units','price_tier','base_unit_price_cents','discount_percent','discount_cents','discount_user_id','unit_price_cents','subtotal_cents','presentation','presentation_quantity'];
         if ($isAdmin) {
             $columns[]='base_usd_cents';
             $columns[]='exchange_rate_scaled';
@@ -96,7 +99,7 @@ class RegisterSessionController extends Controller {
         return DB::table('sale_lines')->whereIn('sale_id',$saleIds)
             ->select($columns)->orderBy('id')->get()
             ->map(function ($line) use ($isAdmin) {
-                foreach (['sale_id','product_id','units','unit_price_cents','subtotal_cents'] as $field) $line->$field=(int)$line->$field;
+                foreach (['id','sale_id','product_id','units','unit_price_cents','subtotal_cents'] as $field) $line->$field=(int)$line->$field;
                 $line->base_unit_price_cents=$line->base_unit_price_cents === null ? null : (int)$line->base_unit_price_cents;
                 $line->discount_percent=(int)($line->discount_percent ?? 0);
                 $line->discount_cents=(int)($line->discount_cents ?? 0);
@@ -114,9 +117,13 @@ class RegisterSessionController extends Controller {
         $pos->sessionForRead($request->user()->id,(int)$row->register_session_id);
         // Datos del encabezado de la nota de venta impresa.
         $place=DB::table('register_sessions as s')->join('registers as r','r.id','=','s.register_id')->join('branches as b','b.id','=','r.branch_id')
-            ->join('users as u','u.id','=','s.user_id')->where('s.id',$row->register_session_id)->select('b.name as branch','r.name as register','u.name as cashier')->first();
+            ->join('users as u','u.id','=','s.user_id')->where('s.id',$row->register_session_id)->select('b.id as branch_id','b.name as branch','r.name as register','u.name as cashier')->first();
         $isAdmin=$request->user()->role === 'admin';
-        $lines=$this->lines([$sale],$isAdmin)->map(function ($line) { unset($line->sale_id); return $line; })->values();
+        $returns=app(SaleReturnService::class); $history=$returns->history($sale); $state=$returns->summaries([$sale])[$sale];
+        $back=collect($history)->flatMap(fn($r)=>$r['lines'])->groupBy('sale_line_id')->map(fn($rows)=>$rows->sum('units'));
+        $lines=$this->lines([$sale],$isAdmin)->map(function ($line) use ($back) {
+            unset($line->sale_id); $line->returned_units=(int)$back->get($line->id,0); return $line;
+        })->values();
         $discountUserId=$row->discount_user_id === null ? null : (int)$row->discount_user_id;
         return response()->json(['id'=>(int)$row->id,'register_session_id'=>(int)$row->register_session_id,
             'subtotal_before_discount_cents'=>$row->subtotal_before_discount_cents === null ? null : (int)$row->subtotal_before_discount_cents,
@@ -129,6 +136,8 @@ class RegisterSessionController extends Controller {
             'card_amount_cents'=>$row->card_amount_cents === null ? null : (int)$row->card_amount_cents,
             'received_cents'=>$row->received_cents === null ? null : (int)$row->received_cents,
             'change_cents'=>$row->change_cents === null ? null : (int)$row->change_cents,'payment_method'=>$row->payment_method,'created_at'=>$row->created_at,
-            'branch_name'=>$place->branch ?? null,'register_name'=>$place->register ?? null,'cashier_name'=>$place->cashier ?? null,'lines'=>$lines]);
+            'branch_name'=>$place->branch ?? null,'register_name'=>$place->register ?? null,'cashier_name'=>$place->cashier ?? null,'branch_id'=>isset($place->branch_id) ? (int)$place->branch_id : null,
+            'return_status'=>$state['status'],'returned_cents'=>$state['returned_cents'],'returns'=>$history,
+            'credit_cents'=>(int)$row->credit_cents,'exchanged_from_sale_id'=>$returns->exchangedFrom($sale),'lines'=>$lines]);
     }
 }

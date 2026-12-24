@@ -67,6 +67,9 @@ Route::middleware(['auth', EnsureActiveUser::class, RestrictWarehouseAccess::cla
     Route::post('/register-sessions/{session}/movements', [RegisterSessionController::class, 'addMovement']);
     Route::get('/register-sessions/{session}/sales', [RegisterSessionController::class, 'sales']);
     Route::get('/sales/{sale}', [RegisterSessionController::class, 'sale']);
+    Route::post('/sales/{sale}/returns', [\App\Http\Controllers\SaleReturnController::class, 'store'])->middleware(RequireSection::class.':returns');
+    Route::post('/sales/{sale}/exchange-quote', [\App\Http\Controllers\SaleReturnController::class, 'quote'])->middleware(RequireSection::class.':returns');
+    Route::get('/branches/{branch}/sales', [\App\Http\Controllers\SaleReturnController::class, 'index'])->middleware(RequireSection::class.':returns');
     Route::get('/branches/{branch}/register-sessions', [RegisterSessionController::class, 'index']);
     Route::post('/sales', [PosController::class, 'sell']);
     Route::post('/register-sessions/{session}/close', [PosController::class, 'close']);

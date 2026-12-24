@@ -86,13 +86,28 @@ class ReportController extends Controller
         return $query;
     }
 
+    /**
+     * Devoluciones por la fecha en que se hicieron, atribuidas a la caja y la cajera de la venta.
+     * Lo vendido no cambia hacia atrás: un período ya informado sigue dando el mismo total.
+     */
+    private function returnsQuery(int $branch, array $p)
+    {
+        $query = DB::table('sale_returns as sr')->join('sales','sales.id','=','sr.sale_id')
+            ->join('register_sessions as rs','sales.register_session_id','=','rs.id')
+            ->join('registers as r','rs.register_id','=','r.id')->join('users as u','rs.user_id','=','u.id')
+            ->where('r.branch_id',$branch)->where('sr.created_at','>=',$p['start'])->where('sr.created_at','<',$p['end']);
+        if (isset($p['register_id'])) $query->where('r.id',$p['register_id']);
+        if (isset($p['cashier_id'])) $query->where('rs.user_id',$p['cashier_id']);
+        return $query;
+    }
+
     public function sales(Request $request, int $branch)
     {
         $this->access($request,$branch,true);
         $p=$this->params($request,['register_id'=>'sometimes|integer|min:1','cashier_id'=>'sometimes|integer|min:1']);
         return $this->snapshot(function () use ($request,$branch,$p) {
             $base=$this->salesQuery($branch,$p);
-            $cashExpr="CASE WHEN sales.payment_method='cash' THEN sales.total_cents WHEN sales.payment_method='mixed' THEN COALESCE(sales.cash_amount_cents,0) ELSE 0 END";
+            $cashExpr="CASE WHEN sales.payment_method='cash' THEN sales.total_cents-sales.credit_cents WHEN sales.payment_method='mixed' THEN COALESCE(sales.cash_amount_cents,0) ELSE 0 END";
             $cardExpr="CASE WHEN sales.payment_method='card' THEN COALESCE(sales.card_amount_cents,sales.total_cents) ELSE 0 END";
             $qrExpr="CASE WHEN sales.payment_method='qr' THEN sales.total_cents WHEN sales.payment_method='mixed' THEN COALESCE(sales.qr_amount_cents,0) ELSE 0 END";
             $total=(clone $base)->selectRaw("COUNT(*) AS sales_count, COALESCE(SUM(sales.total_cents),0) AS total_cents, COALESCE(SUM(sales.discount_cents),0) AS discount_cents, COALESCE(SUM($cashExpr),0) AS cash_cents, COALESCE(SUM($cardExpr),0) AS card_cents, COALESCE(SUM($qrExpr),0) AS qr_cents")->first();
@@ -102,16 +117,22 @@ class ReportController extends Controller
             else throw ValidationException::withMessages(['report'=>'Motor de reportes no compatible.']);
             // Subconsulta proyectando sale_date con un solo enlace de parámetro: compatible con ONLY_FULL_GROUP_BY estricto en MySQL 8 y con SQLite.
             $rowsSub=(clone $base)->selectRaw(
-                "$dateExpr AS sale_date, r.id AS register_id, r.name AS register_name, u.id AS cashier_id, u.name AS cashier_name, COALESCE(sales.discount_cents,0) AS discount_cents, ($cashExpr) AS cash_cents, ($cardExpr) AS card_cents, ($qrExpr) AS qr_cents, sales.total_cents AS total_cents",
+                "$dateExpr AS sale_date, r.id AS register_id, r.name AS register_name, u.id AS cashier_id, u.name AS cashier_name, 1 AS sales_count, COALESCE(sales.discount_cents,0) AS discount_cents, ($cashExpr) AS cash_cents, ($cardExpr) AS card_cents, ($qrExpr) AS qr_cents, sales.total_cents AS total_cents, 0 AS returned_cents",
                 [$offset]
             );
+            $returns=$this->returnsQuery($branch,$p);
+            $returned=(clone $returns)->selectRaw('COUNT(*) AS returns_count, COALESCE(SUM(sr.total_cents),0) AS returned_cents')->first();
+            $rowsSub->unionAll($returns->selectRaw(
+                str_replace('sales.created_at','sr.created_at',$dateExpr).' AS sale_date, r.id, r.name, u.id, u.name, 0, 0, 0, 0, 0, 0, sr.total_cents',[$offset]
+            ));
             $query=DB::query()->fromSub($rowsSub,'sr')
-                ->selectRaw('sr.sale_date, sr.register_id, sr.register_name, sr.cashier_id, sr.cashier_name, COUNT(*) AS sales_count, COALESCE(SUM(sr.discount_cents),0) AS discount_cents, COALESCE(SUM(sr.cash_cents),0) AS cash_cents, COALESCE(SUM(sr.card_cents),0) AS card_cents, COALESCE(SUM(sr.qr_cents),0) AS qr_cents, SUM(sr.total_cents) AS total_cents')
+                ->selectRaw('sr.sale_date, sr.register_id, sr.register_name, sr.cashier_id, sr.cashier_name, SUM(sr.sales_count) AS sales_count, COALESCE(SUM(sr.discount_cents),0) AS discount_cents, COALESCE(SUM(sr.cash_cents),0) AS cash_cents, COALESCE(SUM(sr.card_cents),0) AS card_cents, COALESCE(SUM(sr.qr_cents),0) AS qr_cents, SUM(sr.total_cents) AS total_cents, SUM(sr.returned_cents) AS returned_cents')
                 ->groupBy('sr.sale_date','sr.register_id','sr.register_name','sr.cashier_id','sr.cashier_name')
                 ->orderBy('sr.sale_date')->orderBy('sr.register_id')->orderBy('sr.cashier_id');
             return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
-                'summary'=>['sales_count'=>$this->integer($total->sales_count),'total_cents'=>$this->integer($total->total_cents),'discount_cents'=>$this->integer($total->discount_cents),'cash_cents'=>$this->integer($total->cash_cents),'card_cents'=>$this->integer($total->card_cents),'qr_cents'=>$this->integer($total->qr_cents)],
-                'details'=>$this->page($query,$request,$p,['register_id','cashier_id','sales_count','discount_cents','cash_cents','card_cents','qr_cents','total_cents'])]);
+                'summary'=>['sales_count'=>$this->integer($total->sales_count),'total_cents'=>$this->integer($total->total_cents),'discount_cents'=>$this->integer($total->discount_cents),'cash_cents'=>$this->integer($total->cash_cents),'card_cents'=>$this->integer($total->card_cents),'qr_cents'=>$this->integer($total->qr_cents),
+                    'returns_count'=>$this->integer($returned->returns_count),'returned_cents'=>$this->integer($returned->returned_cents),'net_cents'=>$this->integer($total->total_cents-$returned->returned_cents)],
+                'details'=>$this->page($query,$request,$p,['register_id','cashier_id','sales_count','discount_cents','cash_cents','card_cents','qr_cents','total_cents','returned_cents'])]);
         });
     }
 
@@ -122,24 +143,30 @@ class ReportController extends Controller
         return $this->snapshot(function () use ($request,$branch,$p) {
             $base=$this->salesQuery($branch,$p)->join('sale_lines as l','l.sale_id','=','sales.id');
             $total=(clone $base)->selectRaw('COALESCE(SUM(l.units),0) AS units, COALESCE(SUM(l.discount_cents),0) AS discount_cents, COALESCE(SUM(l.subtotal_cents),0) AS total_cents')->first();
-            $query=(clone $base)->selectRaw('l.sku, MAX(l.name) AS name, COUNT(DISTINCT l.product_id) AS product_count, SUM(l.units) AS units, COALESCE(SUM(l.discount_cents),0) AS discount_cents, SUM(l.subtotal_cents) AS total_cents')
+            $returns=$this->returnsQuery($branch,$p)->join('sale_return_lines as rl','rl.sale_return_id','=','sr.id')->join('sale_lines as l','l.id','=','rl.sale_line_id');
+            $returned=(clone $returns)->selectRaw('COALESCE(SUM(rl.units),0) AS units, COALESCE(SUM(rl.amount_cents),0) AS cents')->first();
+            $rows=(clone $base)->selectRaw('l.sku, l.name, l.product_id, l.units, COALESCE(l.discount_cents,0) AS discount_cents, l.subtotal_cents AS total_cents, 0 AS returned_units, 0 AS returned_cents')
+                ->unionAll($returns->selectRaw('l.sku, l.name, l.product_id, 0, 0, 0, rl.units, rl.amount_cents'));
+            $query=DB::query()->fromSub($rows,'l')->selectRaw('l.sku, MAX(l.name) AS name, COUNT(DISTINCT l.product_id) AS product_count, SUM(l.units) AS units, SUM(l.discount_cents) AS discount_cents, SUM(l.total_cents) AS total_cents, SUM(l.returned_units) AS returned_units, SUM(l.returned_cents) AS returned_cents')
                 ->groupBy('l.sku')->orderByDesc('units')->orderByDesc('total_cents')->orderBy('l.sku');
             return response()->json(['branch_id'=>$branch,'from'=>$p['from'],'to'=>$p['to'],'timezone'=>self::REPORT_TIMEZONE,
-                'summary'=>['units'=>$this->integer($total->units),'discount_cents'=>$this->integer($total->discount_cents),'total_cents'=>$this->integer($total->total_cents)],
-                'details'=>$this->page($query,$request,$p,['product_count','units','discount_cents','total_cents'])]);
+                'summary'=>['units'=>$this->integer($total->units),'discount_cents'=>$this->integer($total->discount_cents),'total_cents'=>$this->integer($total->total_cents),
+                    'returned_units'=>$this->integer($returned->units),'returned_cents'=>$this->integer($returned->cents)],
+                'details'=>$this->page($query,$request,$p,['product_count','units','discount_cents','total_cents','returned_units','returned_cents'])]);
         });
     }
 
-    /** Productos activos sin ninguna venta en el período en esta sucursal. Solo lectura. */
+    /** Productos activos sin ninguna venta en el período en esta sucursal. Una venta anulada no cuenta. Solo lectura. */
     public function stagnantProducts(Request $request, int $branch)
     {
         $this->access($request,$branch,true);
         $p=$this->params($request);
         return $this->snapshot(function () use ($request,$branch,$p) {
-            $sold=$this->salesQuery($branch,$p)->join('sale_lines as l','l.sale_id','=','sales.id')->select('l.product_id')->whereNotNull('l.product_id');
+            $void=fn($q)=>$q->selectRaw('1')->from('sale_returns as v')->whereColumn('v.sale_id','ll.sale_id')->where('v.kind','void');
+            $sold=$this->salesQuery($branch,$p)->join('sale_lines as ll','ll.sale_id','=','sales.id')->whereNotExists($void)->select('ll.product_id')->whereNotNull('ll.product_id');
             $lastSale=DB::table('sale_lines as ll')->join('sales as s','ll.sale_id','=','s.id')
                 ->join('register_sessions as lrs','s.register_session_id','=','lrs.id')->join('registers as lr','lrs.register_id','=','lr.id')
-                ->where('lr.branch_id',$branch)->whereColumn('ll.product_id','p.id')->selectRaw('MAX(s.created_at)');
+                ->where('lr.branch_id',$branch)->whereColumn('ll.product_id','p.id')->whereNotExists($void)->selectRaw('MAX(s.created_at)');
             $base=DB::table('products as p')
                 ->leftJoin('stocks as st',fn($j)=>$j->on('st.product_id','=','p.id')->where('st.branch_id','=',$branch))
                 ->where('p.active',true)->whereNotIn('p.id',$sold);
@@ -161,7 +188,7 @@ class ReportController extends Controller
         $common='rs.id AS session_id, r.id AS register_id, r.name AS register_name, cashier.id AS cashier_id, cashier.name AS cashier_name';
         $opening=$sessions()->selectRaw("rs.id AS event_id, 'opening' AS event_type, rs.opened_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, rs.opening_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
         $sale=$sessions()->join('sales as s','s.register_session_id','=','rs.id')->where('s.payment_method','cash')
-            ->selectRaw("s.id AS event_id, 'cash_sale' AS event_type, s.created_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, s.total_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
+            ->selectRaw("s.id AS event_id, 'cash_sale' AS event_type, s.created_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, s.total_cents-s.credit_cents AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
         $card=$sessions()->join('sales as s','s.register_session_id','=','rs.id')->where('s.payment_method','card')
             ->selectRaw("s.id AS event_id, 'card_sale' AS event_type, s.created_at AS occurred_at, $common, cashier.id AS actor_id, cashier.name AS actor_name, COALESCE(s.card_amount_cents,s.total_cents) AS amount_cents, NULL AS expected_cents, NULL AS difference_cents, NULL AS reason");
         $qr=$sessions()->join('sales as s','s.register_session_id','=','rs.id')->where('s.payment_method','qr')
@@ -205,7 +232,7 @@ class ReportController extends Controller
     {
         $this->access($request,$branch);
         $p=$this->params($request,['product_id'=>'sometimes|integer|min:1','user_id'=>'sometimes|integer|min:1',
-            'type'=>'sometimes|in:initial,mode_change,entry,adjustment,count,sale,transfer_in,transfer_out']);
+            'type'=>'sometimes|in:initial,mode_change,entry,adjustment,count,sale,sale_return,transfer_in,transfer_out']);
         $query=DB::table('inventory_movements as m')->join('products as p','m.product_id','=','p.id')->join('users as u','m.user_id','=','u.id')
             ->where('m.branch_id',$branch)->where('m.created_at','>=',$p['start'])->where('m.created_at','<',$p['end']);
         if (!in_array($request->user()->role,['admin','warehouse'],true)) $query->where('p.active',true);
